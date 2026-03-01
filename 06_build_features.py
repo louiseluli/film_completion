@@ -28,23 +28,20 @@ import argparse
 import json
 import logging
 import sqlite3
-import sys
 import time
-from datetime import datetime, timezone
-from typing import Any
+from datetime import UTC, datetime
 
 import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.preprocessing import normalize
 
 from config import (
+    AWARD_CEREMONY_NAMES,
     DB_PATH,
     GENRE_ALIAS,
     IMDB_GENRES,
     KEYWORD_TF_IDF_MAX_FEATURES,
-    SENTENCE_MODEL_NAME,
     MOOD_KEYWORD_GROUPS,
-    AWARD_CEREMONY_NAMES,
+    SENTENCE_MODEL_NAME,
 )
 
 # ── Logging ──────────────────────────────────────────────
@@ -201,7 +198,7 @@ def _build_genre_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray
         ordered_tconsts = [t for t in tconst_list if t in wd_label_docs]
         if ordered_tconsts:
             corpus = [" ".join(wd_label_docs.get(t, [])) for t in ordered_tconsts]
-            vectorizer = TfidfVectorizer(max_features=50, stop_words="english")
+            vectorizer = TfidfVectorizer(max_features=50, stop_words="english", min_df=3)
             try:
                 tfidf_matrix = vectorizer.fit_transform(corpus)
                 tfidf_dim = tfidf_matrix.shape[1]
@@ -233,7 +230,7 @@ def _build_keyword_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarr
     Returns: (tconst→vector mapping, vector_dim)
     """
     rows = conn.execute("""
-        SELECT tk.tconst, GROUP_CONCAT(tk.keyword, ' ')
+        SELECT tk.tconst, GROUP_CONCAT(tk.keyword, '|')
         FROM title_keywords tk
         GROUP BY tk.tconst
     """).fetchall()
@@ -243,7 +240,13 @@ def _build_keyword_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarr
         return {}, 0
 
     tconsts = [r[0] for r in rows]
-    corpus = [r[1] or "" for r in rows]
+    # Split on '|' and rejoin with spaces — preserves multi-word keywords
+    # as individual tokens for TF-IDF (e.g., "science fiction" stays intact)
+    corpus = []
+    for r in rows:
+        raw = r[1] or ""
+        keywords = [kw.strip().replace(" ", "_") for kw in raw.split("|") if kw.strip()]
+        corpus.append(" ".join(keywords))
 
     vectorizer = TfidfVectorizer(
         max_features=KEYWORD_TF_IDF_MAX_FEATURES,
@@ -310,7 +313,9 @@ def _build_text_embeddings(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarr
             parts.append(r[1])  # overview
         if r[4]:
             parts.append(f"Genres: {r[4]}")
-        texts.append(". ".join(parts))
+        # Strip trailing periods to avoid ". ." artifacts
+        cleaned = [p.rstrip(".").strip() for p in parts if p]
+        texts.append(". ".join(cleaned) + "." if cleaned else "")
 
     log.info("Loading sentence-transformer model '%s'...", SENTENCE_MODEL_NAME)
     model = SentenceTransformer(SENTENCE_MODEL_NAME)
@@ -855,6 +860,87 @@ def _build_quality_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarr
     return vectors, dim
 
 
+# ── Watch2Vec ────────────────────────────────────────────
+
+def _build_watch2vec(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray], int]:
+    """Build Watch2Vec embeddings (64d) via genre co-occurrence + TruncatedSVD.
+
+    Titles sharing genres get +1.0 per shared genre in a sparse affinity matrix.
+    TruncatedSVD reduces to 64 dimensions, then L2 normalizes.
+    """
+    from scipy.sparse import lil_matrix
+    from sklearn.decomposition import TruncatedSVD
+
+    from config import WATCH2VEC_DIM
+
+    dim = WATCH2VEC_DIM
+
+    # Load genres for all titles with features
+    rows = conn.execute("""
+        SELECT tf.tconst, t.genres
+        FROM title_features tf
+        JOIN titles t ON t.tconst = tf.tconst
+        WHERE t.genres IS NOT NULL
+        LIMIT 20000
+    """).fetchall()
+
+    if len(rows) < dim + 10:
+        log.warning("Too few titles (%d) for Watch2Vec; skipping.", len(rows))
+        return {}, 0
+
+    tconsts = [r["tconst"] for r in rows]
+    tconst_idx = {t: i for i, t in enumerate(tconsts)}
+    n = len(tconsts)
+
+    # Parse genres
+    title_genres: dict[str, set[str]] = {}
+    genre_titles: dict[str, list[int]] = {}
+    for r in rows:
+        genres = {g.strip() for g in r["genres"].split(",") if g.strip()}
+        title_genres[r["tconst"]] = genres
+        for g in genres:
+            genre_titles.setdefault(g, []).append(tconst_idx[r["tconst"]])
+
+    # Build sparse affinity matrix via genre co-occurrence
+    log.info("Building genre co-occurrence matrix for %d titles...", n)
+    affinity = lil_matrix((n, n), dtype=np.float32)
+    for g, indices in genre_titles.items():
+        for i in range(len(indices)):
+            for j in range(i + 1, len(indices)):
+                affinity[indices[i], indices[j]] += 1.0
+                affinity[indices[j], indices[i]] += 1.0
+
+    affinity_csr = affinity.tocsr()
+
+    # TruncatedSVD
+    actual_dim = min(dim, n - 1, affinity_csr.shape[1] - 1)
+    if actual_dim < 2:
+        log.warning("Not enough data for Watch2Vec SVD.")
+        return {}, 0
+
+    log.info("Running TruncatedSVD (n_components=%d)...", actual_dim)
+    svd = TruncatedSVD(n_components=actual_dim, random_state=42)
+    embeddings = svd.fit_transform(affinity_csr)
+
+    # L2 normalize
+    norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
+    norms[norms == 0] = 1.0
+    embeddings = embeddings / norms
+
+    # Pad to target dim if needed
+    if actual_dim < dim:
+        padding = np.zeros((n, dim - actual_dim), dtype=np.float32)
+        embeddings = np.hstack([embeddings, padding])
+
+    vectors: dict[str, np.ndarray] = {}
+    for i, t in enumerate(tconsts):
+        vectors[t] = embeddings[i].astype(np.float32)
+
+    log.info("Built Watch2Vec embeddings for %d titles (dim=%d, explained_var=%.3f)",
+             len(vectors), dim, svd.explained_variance_ratio_.sum())
+    return vectors, dim
+
+
 # ── Main build pipeline ────────────────────────────────
 
 def build_all_features(conn: sqlite3.Connection, force: bool = False):
@@ -912,6 +998,11 @@ def build_all_features(conn: sqlite3.Connection, force: bool = False):
     log.info("Building quality vectors...")
     quality_vectors, quality_dim = _build_quality_vectors(conn)
 
+    # ── 8. Watch2Vec embeddings ──
+    log.info("─" * 50)
+    log.info("Building Watch2Vec embeddings...")
+    watch2vec_vectors, w2v_dim = _build_watch2vec(conn)
+
     # ── Merge and store ──
     log.info("─" * 50)
     log.info("Storing feature vectors...")
@@ -925,6 +1016,7 @@ def build_all_features(conn: sqlite3.Connection, force: bool = False):
     all_tconsts.update(person_sets.keys())
     all_tconsts.update(mood_vectors.keys())
     all_tconsts.update(quality_vectors.keys())
+    all_tconsts.update(watch2vec_vectors.keys())
 
     if not force:
         all_tconsts -= existing
@@ -941,8 +1033,9 @@ def build_all_features(conn: sqlite3.Connection, force: bool = False):
     zero_meta = np.zeros(meta_dim, dtype=np.float32) if meta_dim > 0 else None
     zero_mood = np.zeros(mood_dim, dtype=np.float32) if mood_dim > 0 else None
     zero_quality = np.zeros(quality_dim, dtype=np.float32) if quality_dim > 0 else None
+    zero_w2v = np.zeros(w2v_dim, dtype=np.float32) if w2v_dim > 0 else None
 
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     batch = []
     for t in all_tconsts:
         gv = genre_vectors.get(t)
@@ -952,6 +1045,7 @@ def build_all_features(conn: sqlite3.Connection, force: bool = False):
         ps = person_sets.get(t)
         mo = mood_vectors.get(t)
         qu = quality_vectors.get(t)
+        wv = watch2vec_vectors.get(t)
 
         batch.append((
             t,
@@ -962,14 +1056,15 @@ def build_all_features(conn: sqlite3.Connection, force: bool = False):
             json.dumps(ps) if ps else None,
             _to_blob(mo) if mo is not None else (_to_blob(zero_mood) if zero_mood is not None else None),
             _to_blob(qu) if qu is not None else (_to_blob(zero_quality) if zero_quality is not None else None),
+            _to_blob(wv) if wv is not None else (_to_blob(zero_w2v) if zero_w2v is not None else None),
             now,
         ))
 
     conn.executemany("""
         INSERT OR REPLACE INTO title_features
             (tconst, genre_vector, keyword_vector, text_embedding, metadata_vector,
-             person_set, mood_vector, quality_vector, built_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             person_set, mood_vector, quality_vector, watch2vec, built_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, batch)
     conn.commit()
 

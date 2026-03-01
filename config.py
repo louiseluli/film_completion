@@ -117,3 +117,7 @@ AWARD_CEREMONY_NAMES = [
     "Cannes",
     "Venice Film Festival",
 ]
+
+# ── Watch2Vec ──
+WATCH2VEC_DIM = 64
+GENRE_TFIDF_MIN_DF = 3
