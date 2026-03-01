@@ -1154,6 +1154,10 @@ def main():
                         help="Show feature coverage statistics")
     parser.add_argument("--analyze", action="store_true",
                         help="Run data quality analysis")
+    parser.add_argument("--skip-autoencoder", action="store_true",
+                        help="Skip autoencoder training (requires PyTorch)")
+    parser.add_argument("--build-clusters", action="store_true",
+                        help="Build taste clusters after features")
     args = parser.parse_args()
 
     conn = sqlite3.connect(DB_PATH)
@@ -1167,6 +1171,35 @@ def main():
             analyze_data_quality(conn)
         else:
             build_all_features(conn, force=args.force)
+
+            # Optional: autoencoder embeddings
+            if not args.skip_autoencoder:
+                try:
+                    from features.autoencoder import build_nn_embeddings
+
+                    nn_vectors, nn_dim = build_nn_embeddings(conn)
+                    if nn_vectors:
+                        log.info("Storing %d autoencoder embeddings...", len(nn_vectors))
+                        batch = [
+                            (_to_blob(v), t) for t, v in nn_vectors.items()
+                        ]
+                        conn.executemany(
+                            "UPDATE title_features SET nn_embedding = ? WHERE tconst = ?",
+                            batch,
+                        )
+                        conn.commit()
+                        log.info("Autoencoder embeddings stored.")
+                except Exception:
+                    log.exception("Autoencoder training failed (non-fatal).")
+
+            # Optional: taste clusters
+            if args.build_clusters:
+                try:
+                    from features.taste_clusters import build_taste_clusters
+
+                    build_taste_clusters(conn)
+                except Exception:
+                    log.exception("Taste cluster building failed (non-fatal).")
     finally:
         conn.close()
 
