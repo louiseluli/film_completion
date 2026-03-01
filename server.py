@@ -17,21 +17,21 @@ Endpoints:
     DELETE /api/title/{tconst}/watched — mark a title as unwatched
     PUT  /api/watched/batch           — batch toggle watched status
 """
-from contextlib import contextmanager
-from datetime import datetime
-from typing import List, Optional
+import csv
 import json
 import logging
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-import csv
-import sqlite3
 
-from config import DB_PATH, USER_CSV_PATH, TMDB_IMAGE_BASE, GENRE_ALIAS
+from config import DB_PATH, GENRE_ALIAS, TMDB_IMAGE_BASE, USER_CSV_PATH
 from db_migrations import apply_migrations
-from recommender import get_similar, get_personalised_recommendations
+from presets import list_presets
+from recommender import get_personalised_recommendations, get_similar
 
 log = logging.getLogger(__name__)
 
@@ -669,15 +669,15 @@ def get_person(nconst: str):
 @app.get("/api/person/{nconst}/filmography")
 def get_filmography(
     nconst: str,
-    genres: Optional[str] = None,
-    yearFrom: Optional[int] = None,
-    yearTo: Optional[int] = None,
-    titleType: Optional[str] = None,
-    excludeTypes: Optional[str] = "tvEpisode,tvSeries,tvSpecial",
-    excludeGenres: Optional[str] = "Documentary",
-    watchedOnly: Optional[bool] = None,
-    sortBy: Optional[str] = "year",
-    sortOrder: Optional[str] = "asc",
+    genres: str | None = None,
+    yearFrom: int | None = None,
+    yearTo: int | None = None,
+    titleType: str | None = None,
+    excludeTypes: str | None = "tvEpisode,tvSeries,tvSpecial",
+    excludeGenres: str | None = "Documentary",
+    watchedOnly: bool | None = None,
+    sortBy: str | None = "year",
+    sortOrder: str | None = "asc",
 ):
     """Full filmography for a person (principals + crew), with filters."""
     with get_db() as conn:
@@ -828,15 +828,15 @@ def get_filmography(
 @app.get("/api/intersection")
 def get_intersection(
     nconsts: str = Query(..., description="Comma-separated nconst IDs"),
-    genres: Optional[str] = None,
-    yearFrom: Optional[int] = None,
-    yearTo: Optional[int] = None,
-    titleType: Optional[str] = None,
-    excludeTypes: Optional[str] = "tvEpisode,tvSeries,tvSpecial",
-    excludeGenres: Optional[str] = "Documentary",
-    watchedOnly: Optional[bool] = None,
-    sortBy: Optional[str] = "year",
-    sortOrder: Optional[str] = "asc",
+    genres: str | None = None,
+    yearFrom: int | None = None,
+    yearTo: int | None = None,
+    titleType: str | None = None,
+    excludeTypes: str | None = "tvEpisode,tvSeries,tvSpecial",
+    excludeGenres: str | None = "Documentary",
+    watchedOnly: bool | None = None,
+    sortBy: str | None = "year",
+    sortOrder: str | None = "asc",
 ):
     """Find films that ALL specified persons have worked on together."""
     nconst_list = [n.strip() for n in nconsts.split(",") if n.strip()]
@@ -1034,7 +1034,8 @@ def get_title(tconst: str):
 @app.post("/api/enrich/title/{tconst}")
 def enrich_title_endpoint(tconst: str):
     """Trigger on-demand enrichment for a title (fetches TMDB + DDD)."""
-    from enrich_module import ensure_schema, enrich_title as do_enrich_title
+    from enrich_module import enrich_title as do_enrich_title
+    from enrich_module import ensure_schema
 
     with get_db() as conn:
         row = conn.execute("SELECT tconst FROM titles WHERE tconst = ?", (tconst,)).fetchone()
@@ -1052,7 +1053,8 @@ def enrich_title_endpoint(tconst: str):
 @app.post("/api/enrich/person/{nconst}")
 def enrich_person_endpoint(nconst: str):
     """Trigger on-demand enrichment for a person (fetches TMDB + completes filmography)."""
-    from enrich_module import ensure_schema, enrich_person as do_enrich_person, complete_person_filmography
+    from enrich_module import complete_person_filmography, ensure_schema
+    from enrich_module import enrich_person as do_enrich_person
 
     with get_db() as conn:
         row = conn.execute("SELECT nconst FROM persons WHERE nconst = ?", (nconst,)).fetchone()
@@ -1075,7 +1077,8 @@ def enrich_person_endpoint(nconst: str):
 @app.post("/api/enrich/cinemorgue/title/{tconst}")
 def enrich_cinemorgue_title_endpoint(tconst: str):
     """On-demand Cinemorgue enrichment for a title (scrapes character deaths)."""
-    from cinemorgue_module import ensure_schema as cm_schema, enrich_title_deaths
+    from cinemorgue_module import enrich_title_deaths
+    from cinemorgue_module import ensure_schema as cm_schema
 
     with get_db() as conn:
         row = conn.execute("SELECT tconst FROM titles WHERE tconst = ?", (tconst,)).fetchone()
@@ -1091,7 +1094,8 @@ def enrich_cinemorgue_title_endpoint(tconst: str):
 @app.post("/api/enrich/cinemorgue/person/{nconst}")
 def enrich_cinemorgue_person_endpoint(nconst: str):
     """On-demand Cinemorgue enrichment for a person (scrapes death filmography)."""
-    from cinemorgue_module import ensure_schema as cm_schema, enrich_person_deaths
+    from cinemorgue_module import enrich_person_deaths
+    from cinemorgue_module import ensure_schema as cm_schema
 
     with get_db() as conn:
         row = conn.execute("SELECT nconst FROM persons WHERE nconst = ?", (nconst,)).fetchone()
@@ -1148,7 +1152,11 @@ def _browse_titles(conn, tconsts: list[str], *, limit: int = 200) -> list[dict]:
 # ─────────────────────────────────────────────────────────
 
 @app.get("/api/title/{tconst}/similar")
-def title_similar(tconst: str, n: int = Query(12, ge=1, le=50)):
+def title_similar(
+    tconst: str,
+    n: int = Query(12, ge=1, le=50),
+    preset: str = Query("default"),
+):
     """Find similar titles based on ML feature vectors.
 
     Returns up to `n` similar unwatched titles with similarity
@@ -1161,30 +1169,39 @@ def title_similar(tconst: str, n: int = Query(12, ge=1, le=50)):
             raise HTTPException(404, f"Title {tconst} not found.")
 
         try:
-            results = get_similar(conn, tconst, n=n)
+            results = get_similar(conn, tconst, n=n, preset=preset)
         except Exception as e:
             log.exception("Error computing similar titles for %s", tconst)
             return {"tconst": tconst, "similar": [], "error": str(e)}
 
-    return {"tconst": tconst, "similar": results}
+    return {"tconst": tconst, "similar": results, "preset": preset}
 
 
 @app.get("/api/recommendations")
-def recommendations(n: int = Query(30, ge=1, le=100)):
+def recommendations(
+    n: int = Query(30, ge=1, le=100),
+    preset: str = Query("default"),
+):
     """Personalised recommendation sections.
 
     Returns themed sections: "Because you watched…",
     "Directors you might like", "Hidden gems",
-    "Expand your horizons".
+    "Expand your horizons", "Same vibe", "Award winners".
     """
     with get_db() as conn:
         try:
-            result = get_personalised_recommendations(conn, n=n)
+            result = get_personalised_recommendations(conn, n=n, preset=preset)
         except Exception as e:
             log.exception("Error computing recommendations")
             return {"sections": [], "totalRecommendations": 0, "error": str(e)}
 
     return result
+
+
+@app.get("/api/presets")
+def get_presets():
+    """Return all recommendation presets with descriptions and weights."""
+    return list_presets()
 
 
 # ─────────────────────────────────────────────────────────
@@ -1193,18 +1210,18 @@ def recommendations(n: int = Query(30, ge=1, le=100)):
 
 @app.get("/api/discover")
 def discover(
-    genres: Optional[str] = None,
-    keywords: Optional[str] = None,
-    persons: Optional[str] = None,
-    yearFrom: Optional[int] = None,
-    yearTo: Optional[int] = None,
-    ratingMin: Optional[float] = None,
-    votesMin: Optional[int] = None,
-    titleType: Optional[str] = "movie",
-    watchedOnly: Optional[bool] = None,
-    excludeGenres: Optional[str] = "Documentary",
-    sortBy: Optional[str] = "rating",
-    sortOrder: Optional[str] = "desc",
+    genres: str | None = None,
+    keywords: str | None = None,
+    persons: str | None = None,
+    yearFrom: int | None = None,
+    yearTo: int | None = None,
+    ratingMin: float | None = None,
+    votesMin: int | None = None,
+    titleType: str | None = "movie",
+    watchedOnly: bool | None = None,
+    excludeGenres: str | None = "Documentary",
+    sortBy: str | None = "rating",
+    sortOrder: str | None = "desc",
     limit: int = Query(100, ge=1, le=500),
 ):
     """Search/discover movies by genre, keywords, people, years, rating, etc.
@@ -1473,7 +1490,7 @@ def _sync_csv_add(tconst: str, title_info: dict) -> None:
     """Append a tconst to user_ratings.csv if not already present (duplicate-proof)."""
     existing = set()
     try:
-        with open(USER_CSV_PATH, "r", encoding="utf-8") as fh:
+        with open(USER_CSV_PATH, encoding="utf-8") as fh:
             for row in csv.DictReader(fh):
                 c = row.get("Const", "").strip()
                 if c:
@@ -1523,7 +1540,7 @@ def _sync_csv_add(tconst: str, title_info: dict) -> None:
 def _sync_csv_remove(tconst: str) -> None:
     """Remove a tconst from user_ratings.csv (duplicate-proof)."""
     try:
-        with open(USER_CSV_PATH, "r", encoding="utf-8") as fh:
+        with open(USER_CSV_PATH, encoding="utf-8") as fh:
             reader = csv.DictReader(fh)
             fieldnames = reader.fieldnames
             rows = [row for row in reader if row.get("Const", "").strip() != tconst]
@@ -1603,7 +1620,7 @@ def mark_unwatched(tconst: str):
 # ─────────────────────────────────────────────────────────
 
 class BatchWatchedRequest(BaseModel):
-    tconsts: List[str]
+    tconsts: list[str]
     watched: bool  # True = mark all as watched, False = unwatch all
 
 
