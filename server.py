@@ -197,12 +197,15 @@ def _get_title_enrichment(conn, tconst: str) -> dict | None:
 
 def _get_title_triggers(conn, tconst: str) -> list[dict]:
     """Return content triggers grouped by category."""
-    rows = conn.execute(
-        """SELECT category, topic_name, slug, yes_votes, no_votes, result, top_comment
-           FROM title_triggers WHERE tconst = ?
-           ORDER BY category, topic_name""",
-        (tconst,),
-    ).fetchall()
+    try:
+        rows = conn.execute(
+            """SELECT category, topic_name, slug, yes_votes, no_votes, result, top_comment
+               FROM title_triggers WHERE tconst = ?
+               ORDER BY category, topic_name""",
+            (tconst,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
     return [
         {
             "category": r["category"],
@@ -228,12 +231,15 @@ def _get_title_keywords(conn, tconst: str) -> list[dict]:
 
 def _get_title_images(conn, tconst: str) -> dict:
     """Return images grouped by type."""
-    rows = conn.execute(
-        """SELECT type, file_path, width, height, vote_average, vote_count
-           FROM title_images WHERE tconst = ?
-           ORDER BY vote_average DESC""",
-        (tconst,),
-    ).fetchall()
+    try:
+        rows = conn.execute(
+            """SELECT type, file_path, width, height, vote_average, vote_count
+               FROM title_images WHERE tconst = ?
+               ORDER BY vote_average DESC""",
+            (tconst,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {"backdrops": [], "posters": [], "logos": []}
     result = {"backdrops": [], "posters": [], "logos": []}
     for r in rows:
         img_type = r["type"] + "s"  # 'backdrop' → 'backdrops'
@@ -491,7 +497,7 @@ def _attach_poster_urls(conn, films: list[dict]):
 
 
 @app.get("/api/search/person")
-def search_person(q: str = Query(..., min_length=2), limit: int = 15):
+def search_person(q: str = Query(..., min_length=2), limit: int = 15) -> dict:
     """Search for persons by name or nconst.
 
     Uses FTS5 full-text search with prefix matching for fast,
@@ -558,7 +564,7 @@ def search_person(q: str = Query(..., min_length=2), limit: int = 15):
 # ─────────────────────────────────────────────────────────
 
 @app.get("/api/search/title")
-def search_title(q: str = Query(..., min_length=2), limit: int = 20):
+def search_title(q: str = Query(..., min_length=2), limit: int = 20) -> dict:
     """Search for titles by name or tconst.
 
     Uses multi-word LIKE matching for flexibility (FTS5 is not
@@ -632,7 +638,7 @@ def search_title(q: str = Query(..., min_length=2), limit: int = 20):
 # ─────────────────────────────────────────────────────────
 
 @app.get("/api/person/{nconst}")
-def get_person(nconst: str):
+def get_person(nconst: str) -> dict:
     """Get a single person's details, including enrichment if available."""
     with get_db() as conn:
         row = conn.execute(
@@ -678,7 +684,7 @@ def get_filmography(
     watchedOnly: bool | None = None,
     sortBy: str | None = "year",
     sortOrder: str | None = "asc",
-):
+) -> dict:
     """Full filmography for a person (principals + crew), with filters."""
     with get_db() as conn:
         # ── Auto-complete filmography if person is enriched ──
@@ -837,7 +843,7 @@ def get_intersection(
     watchedOnly: bool | None = None,
     sortBy: str | None = "year",
     sortOrder: str | None = "asc",
-):
+) -> dict:
     """Find films that ALL specified persons have worked on together."""
     nconst_list = [n.strip() for n in nconsts.split(",") if n.strip()]
     if len(nconst_list) < 2:
@@ -929,7 +935,7 @@ def get_intersection(
 # ─────────────────────────────────────────────────────────
 
 @app.get("/api/title/{tconst}")
-def get_title(tconst: str):
+def get_title(tconst: str) -> dict:
     """Full title details including enrichment, triggers, keywords, and images."""
     with get_db() as conn:
         row = conn.execute("""
@@ -1032,7 +1038,7 @@ def get_title(tconst: str):
 # ─────────────────────────────────────────────────────────
 
 @app.post("/api/enrich/title/{tconst}")
-def enrich_title_endpoint(tconst: str):
+def enrich_title_endpoint(tconst: str) -> dict:
     """Trigger on-demand enrichment for a title (fetches TMDB + DDD)."""
     from enrich_module import enrich_title as do_enrich_title
     from enrich_module import ensure_schema
@@ -1051,7 +1057,7 @@ def enrich_title_endpoint(tconst: str):
 
 
 @app.post("/api/enrich/person/{nconst}")
-def enrich_person_endpoint(nconst: str):
+def enrich_person_endpoint(nconst: str) -> dict:
     """Trigger on-demand enrichment for a person (fetches TMDB + completes filmography)."""
     from enrich_module import complete_person_filmography, ensure_schema
     from enrich_module import enrich_person as do_enrich_person
@@ -1075,7 +1081,7 @@ def enrich_person_endpoint(nconst: str):
 
 
 @app.post("/api/enrich/cinemorgue/title/{tconst}")
-def enrich_cinemorgue_title_endpoint(tconst: str):
+def enrich_cinemorgue_title_endpoint(tconst: str) -> dict:
     """On-demand Cinemorgue enrichment for a title (scrapes character deaths)."""
     from cinemorgue_module import enrich_title_deaths
     from cinemorgue_module import ensure_schema as cm_schema
@@ -1092,7 +1098,7 @@ def enrich_cinemorgue_title_endpoint(tconst: str):
 
 
 @app.post("/api/enrich/cinemorgue/person/{nconst}")
-def enrich_cinemorgue_person_endpoint(nconst: str):
+def enrich_cinemorgue_person_endpoint(nconst: str) -> dict:
     """On-demand Cinemorgue enrichment for a person (scrapes death filmography)."""
     from cinemorgue_module import enrich_person_deaths
     from cinemorgue_module import ensure_schema as cm_schema
@@ -1157,7 +1163,7 @@ def title_similar(
     request: Request,
     n: int = Query(12, ge=1, le=50),
     preset: str = Query("default"),
-):
+) -> dict:
     """Find similar titles based on ML feature vectors.
 
     Returns up to `n` similar unwatched titles with similarity
@@ -1196,7 +1202,7 @@ def title_similar(
 def recommendations(
     n: int = Query(30, ge=1, le=100),
     preset: str = Query("default"),
-):
+) -> dict:
     """Personalised recommendation sections.
 
     Returns themed sections: "Because you watched…",
@@ -1214,7 +1220,7 @@ def recommendations(
 
 
 @app.get("/api/presets")
-def get_presets():
+def get_presets() -> dict:
     """Return all recommendation presets with descriptions and weights."""
     return list_presets()
 
@@ -1242,7 +1248,7 @@ def discover(
     qualityMin: float | None = None,
     mood: str | None = None,
     limit: int = Query(100, ge=1, le=500),
-):
+) -> dict:
     """Search/discover movies by genre, keywords, people, years, rating, etc.
 
     Parameters:
@@ -1410,7 +1416,7 @@ def discover(
 
 
 @app.get("/api/keywords/search")
-def search_keywords(q: str = Query(..., min_length=2)):
+def search_keywords(q: str = Query(..., min_length=2)) -> list[dict]:
     """Search for keywords by name (autocomplete)."""
     with get_db() as conn:
         rows = conn.execute(
@@ -1480,7 +1486,7 @@ def browse_trigger(slug: str, limit: int = 200):
 # ─────────────────────────────────────────────────────────
 
 @app.get("/api/stats")
-def get_stats():
+def get_stats() -> dict:
     """Global user statistics."""
     with get_db() as conn:
         total_watched  = conn.execute("SELECT COUNT(*) AS n FROM titles WHERE isWatched = 1").fetchone()["n"]
@@ -1499,7 +1505,7 @@ def get_stats():
 # ─────────────────────────────────────────────────────────
 
 @app.get("/api/genres")
-def get_genres():
+def get_genres() -> dict:
     """List all distinct genre values from the database, with canonical normalization."""
     with get_db() as conn:
         rows = conn.execute("SELECT DISTINCT genres FROM titles WHERE genres IS NOT NULL").fetchall()
@@ -1744,7 +1750,7 @@ class NoteRequest(BaseModel):
 
 
 @app.post("/api/title/{tconst}/tags")
-def add_tag(tconst: str, body: TagRequest):
+def add_tag(tconst: str, body: TagRequest) -> dict:
     """Add a tag to a title. Normalized to lowercase, max 50 chars."""
     tag = body.tag.strip().lower()[:50]
     if not tag:
@@ -1765,7 +1771,7 @@ def add_tag(tconst: str, body: TagRequest):
 
 
 @app.get("/api/title/{tconst}/tags")
-def get_title_tags(tconst: str):
+def get_title_tags(tconst: str) -> list[dict]:
     """List all tags for a title."""
     with get_db() as conn:
         rows = conn.execute(
@@ -1776,7 +1782,7 @@ def get_title_tags(tconst: str):
 
 
 @app.delete("/api/title/{tconst}/tags/{tag}")
-def remove_tag(tconst: str, tag: str):
+def remove_tag(tconst: str, tag: str) -> dict:
     """Remove a tag from a title."""
     with get_db() as conn:
         conn.execute("DELETE FROM user_tags WHERE tconst = ? AND tag = ?", (tconst, tag.lower()))
@@ -1785,7 +1791,7 @@ def remove_tag(tconst: str, tag: str):
 
 
 @app.get("/api/tags")
-def list_all_tags():
+def list_all_tags() -> list[dict]:
     """List all tags with counts."""
     with get_db() as conn:
         rows = conn.execute(
@@ -1795,7 +1801,7 @@ def list_all_tags():
 
 
 @app.get("/api/title/{tconst}/note")
-def get_note(tconst: str):
+def get_note(tconst: str) -> dict:
     """Get note for a title."""
     with get_db() as conn:
         row = conn.execute(
@@ -1807,7 +1813,7 @@ def get_note(tconst: str):
 
 
 @app.put("/api/title/{tconst}/note")
-def save_note(tconst: str, body: NoteRequest):
+def save_note(tconst: str, body: NoteRequest) -> dict:
     """Create or update a note for a title."""
     with get_db() as conn:
         row = conn.execute("SELECT tconst FROM titles WHERE tconst = ?", (tconst,)).fetchone()
