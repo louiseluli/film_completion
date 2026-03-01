@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useParams, Link } from "react-router-dom";
 import {
   getTitleDetail,
@@ -9,6 +9,7 @@ import {
   enrichCinemorgueTitle,
   getPresets,
 } from "../api";
+import TagsNotes from "./TagsNotes";
 
 // ── Trigger category icons ──
 const CATEGORY_ICONS = {
@@ -303,6 +304,26 @@ export default function TitleDetail() {
   const [similarLoading, setSimilarLoading] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState('default');
   const [availablePresets, setAvailablePresets] = useState({});
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [customWeights, setCustomWeights] = useState(null);
+  const customWeightsRef = useRef(null);
+  const debounceRef = useRef(null);
+
+  const SCORER_LABELS = {
+    genre: 'Genre', keyword: 'Keyword', text: 'Text', metadata: 'Metadata',
+    person: 'Person', mood: 'Mood', quality: 'Quality', nn: 'Neural', watch2vec: 'Watch2Vec',
+  };
+
+  const handleWeightChange = (scorer, value) => {
+    const next = { ...(customWeights || {}), [scorer]: Number(value) };
+    setCustomWeights(next);
+    customWeightsRef.current = next;
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      // Trigger re-fetch by updating state from ref
+      setCustomWeights({ ...customWeightsRef.current });
+    }, 500);
+  };
 
   const handleToggle = async () => {
     if (toggling || !title) return;
@@ -357,11 +378,11 @@ export default function TitleDetail() {
   useEffect(() => {
     if (!title) return;
     setSimilarLoading(true);
-    getSimilarTitles(tconst, 12, selectedPreset)
+    getSimilarTitles(tconst, 12, selectedPreset, customWeights)
       .then(data => setSimilarFilms(data.similar || []))
       .catch(() => setSimilarFilms([]))
       .finally(() => setSimilarLoading(false));
-  }, [tconst, selectedPreset]);
+  }, [tconst, selectedPreset, customWeights]);
 
   // Update browser tab title
   useEffect(() => {
@@ -758,6 +779,12 @@ export default function TitleDetail() {
         </div>
       )}
 
+      {/* Tags & Notes */}
+      <div className="bg-fc-card border border-fc-border rounded-xl p-6">
+        <h2 className="font-display text-xl text-fc-text mb-4">Tags & Notes</h2>
+        <TagsNotes tconst={tconst} />
+      </div>
+
       {/* Similar Films */}
       {(similarFilms.length > 0 || similarLoading) && (
         <div className="bg-fc-card border border-fc-border rounded-xl p-6">
@@ -777,6 +804,45 @@ export default function TitleDetail() {
               </select>
             )}
           </div>
+
+          {/* Advanced weight sliders */}
+          <div className="mb-4">
+            <button
+              onClick={() => setShowAdvanced(v => !v)}
+              className="text-xs text-fc-text-sec hover:text-fc-gold transition-colors flex items-center gap-1"
+            >
+              <span className={`transform transition-transform ${showAdvanced ? 'rotate-90' : ''}`}>▶</span>
+              Advanced Weights
+            </button>
+            {showAdvanced && (
+              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2 p-4 border border-fc-border rounded-lg bg-fc-bg-sec">
+                {Object.entries(SCORER_LABELS).map(([key, label]) => {
+                  const val = customWeights?.[key] ?? Math.round((availablePresets[selectedPreset]?.[key] ?? 0.1) * 100);
+                  return (
+                    <div key={key} className="flex items-center gap-2">
+                      <label className="text-xs text-fc-text-sec w-20 shrink-0">{label}</label>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={val}
+                        onChange={e => handleWeightChange(key, e.target.value)}
+                        className="flex-1 h-1.5 accent-fc-gold"
+                      />
+                      <span className="text-xs text-fc-text-sec w-8 text-right">{val}%</span>
+                    </div>
+                  );
+                })}
+                <button
+                  onClick={() => setCustomWeights(null)}
+                  className="text-xs text-fc-text-sec hover:text-fc-gold underline mt-1"
+                >
+                  Reset to preset
+                </button>
+              </div>
+            )}
+          </div>
+
           {similarLoading ? (
             <p className="text-fc-text-sec text-sm animate-pulse">Finding similar titles…</p>
           ) : (

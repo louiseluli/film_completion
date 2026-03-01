@@ -126,8 +126,14 @@ export function browseTrigger(slug) {
 
 // ─── Recommendations ───
 
-export function getSimilarTitles(tconst, n = 12, preset = 'default') {
-  return request(`${BASE}/title/${tconst}/similar?n=${n}&preset=${encodeURIComponent(preset)}`);
+export function getSimilarTitles(tconst, n = 12, preset = 'default', customWeights = null) {
+  let url = `${BASE}/title/${tconst}/similar?n=${n}&preset=${encodeURIComponent(preset)}`;
+  if (customWeights) {
+    Object.entries(customWeights).forEach(([k, v]) => {
+      url += `&w_${k}=${v}`;
+    });
+  }
+  return request(url);
 }
 
 export function getRecommendations(n = 30, preset = 'default') {
@@ -192,6 +198,7 @@ export function discover(filters = {}) {
   if (filters.language) params.set("language", filters.language);
   if (filters.hasAwards) params.set("hasAwards", filters.hasAwards);
   if (filters.qualityMin) params.set("qualityMin", filters.qualityMin);
+  if (filters.mood) params.set("mood", filters.mood);
   return request(`${BASE}/discover?${params}`);
 }
 

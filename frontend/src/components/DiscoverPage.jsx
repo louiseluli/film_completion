@@ -296,6 +296,7 @@ export default function DiscoverPage() {
   const [sortBy, setSortBy] = useState("rating");
   const [sortOrder, setSortOrder] = useState("desc");
   const [watchedOnly, setWatchedOnly] = useState(false);
+  const [mood, setMood] = useState("");
   const [results, setResults] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -325,6 +326,7 @@ export default function DiscoverPage() {
         sortBy,
         sortOrder,
         watchedOnly,
+        mood: mood || null,
         titleType: "movie,tvMovie",
         excludeGenres: "Documentary",
         limit: 100,
@@ -336,7 +338,7 @@ export default function DiscoverPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedGenres, selectedKeywords, selectedPersons, yearFrom, yearTo, ratingMin, votesMin, sortBy, sortOrder, watchedOnly]);
+  }, [selectedGenres, selectedKeywords, selectedPersons, yearFrom, yearTo, ratingMin, votesMin, sortBy, sortOrder, watchedOnly, mood]);
 
   const handleWatchedChange = useCallback((tconst, isWatched) => {
     setResults(prev => {
@@ -359,6 +361,7 @@ export default function DiscoverPage() {
     setSortBy("rating");
     setSortOrder("desc");
     setWatchedOnly(false);  // default: show unwatched
+    setMood("");
     setResults(null);
     setHasSearched(false);
   };
@@ -507,6 +510,25 @@ export default function DiscoverPage() {
                   <option value="asc">Ascending</option>
                 </select>
               </div>
+            </div>
+
+            {/* Mood filter */}
+            <div>
+              <label className="text-xs text-fc-text-sec block mb-1.5">Mood / Vibe</label>
+              <select
+                value={mood}
+                onChange={e => setMood(e.target.value)}
+                className="w-full bg-fc-bg-sec border border-fc-border rounded px-2 py-1.5
+                           text-sm text-fc-text focus:outline-none focus:border-fc-gold/50"
+              >
+                <option value="">Any mood</option>
+                <option value="dark">Dark</option>
+                <option value="uplifting">Uplifting</option>
+                <option value="tense">Tense</option>
+                <option value="funny">Funny</option>
+                <option value="romantic">Romantic</option>
+                <option value="scary">Scary</option>
+              </select>
             </div>
 
             {/* Watched toggle */}

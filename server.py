@@ -24,11 +24,11 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from config import DB_PATH, GENRE_ALIAS, TMDB_IMAGE_BASE, USER_CSV_PATH
+from config import DB_PATH, GENRE_ALIAS, MOOD_KEYWORD_GROUPS, TMDB_IMAGE_BASE, USER_CSV_PATH
 from db_migrations import apply_migrations
 from presets import list_presets
 from recommender import get_personalised_recommendations, get_similar
@@ -1154,6 +1154,7 @@ def _browse_titles(conn, tconsts: list[str], *, limit: int = 200) -> list[dict]:
 @app.get("/api/title/{tconst}/similar")
 def title_similar(
     tconst: str,
+    request: Request,
     n: int = Query(12, ge=1, le=50),
     preset: str = Query("default"),
 ):
@@ -1161,7 +1162,19 @@ def title_similar(
 
     Returns up to `n` similar unwatched titles with similarity
     scores and human-readable match reasons.
+    Accepts optional w_<scorer>=<float> query params for custom weights.
     """
+    # Collect custom weights from w_* query params
+    custom_weights = {}
+    for key, val in request.query_params.items():
+        if key.startswith("w_"):
+            scorer_name = key[2:]
+            try:
+                custom_weights[scorer_name] = float(val) / 100.0
+            except ValueError:
+                pass
+    custom_weights = custom_weights or None
+
     with get_db() as conn:
         # Verify the title exists
         row = conn.execute("SELECT tconst FROM titles WHERE tconst = ?", (tconst,)).fetchone()
@@ -1169,7 +1182,9 @@ def title_similar(
             raise HTTPException(404, f"Title {tconst} not found.")
 
         try:
-            results = get_similar(conn, tconst, n=n, preset=preset)
+            results = get_similar(
+                conn, tconst, n=n, preset=preset, custom_weights=custom_weights,
+            )
         except Exception as e:
             log.exception("Error computing similar titles for %s", tconst)
             return {"tconst": tconst, "similar": [], "error": str(e)}
@@ -1225,6 +1240,7 @@ def discover(
     language: str | None = None,
     hasAwards: bool | None = None,
     qualityMin: float | None = None,
+    mood: str | None = None,
     limit: int = Query(100, ge=1, le=500),
 ):
     """Search/discover movies by genre, keywords, people, years, rating, etc.
@@ -1328,6 +1344,18 @@ def discover(
                 keyword_join += f" JOIN title_keywords {alias} ON t.tconst = {alias}.tconst AND LOWER({alias}.keyword) LIKE ?"
                 kw_params.append(f"%{kw}%")
 
+        # Mood filter: match titles with keywords from the mood group
+        mood_join = ""
+        mood_params = []
+        if mood and mood in MOOD_KEYWORD_GROUPS:
+            mood_keywords = MOOD_KEYWORD_GROUPS[mood]
+            mood_placeholders = ",".join("?" * len(mood_keywords))
+            mood_join = (
+                f" JOIN title_keywords mk ON t.tconst = mk.tconst"
+                f" AND LOWER(mk.keyword) IN ({mood_placeholders})"
+            )
+            mood_params = [kw.lower() for kw in mood_keywords]
+
         where_clause = " AND ".join(conditions)
 
         sort_col = {
@@ -1347,13 +1375,14 @@ def discover(
             {enrichment_join}
             {awards_join}
             {keyword_join}
+            {mood_join}
             {person_join}
             WHERE {where_clause}
             ORDER BY {sort_col} {order} NULLS LAST
             LIMIT ?
         """
-        # Params order: keyword JOINs → person JOINs → WHERE conditions → LIMIT
-        all_params = kw_params + person_params + params + [limit]
+        # Params order: keyword JOINs → mood JOINs → person JOINs → WHERE conditions → LIMIT
+        all_params = kw_params + mood_params + person_params + params + [limit]
 
         rows = conn.execute(sql, all_params).fetchall()
 
