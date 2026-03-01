@@ -82,3 +82,11 @@ RECOMMENDER_MMR_GENRE_BONUS = 0.05 # MMR bonus for unseen genre
 RECOMMENDER_MMR_LANGUAGE_BONUS = 0.03  # MMR bonus for unseen language
 SENTENCE_MODEL_NAME = "all-MiniLM-L6-v2"
 KEYWORD_TF_IDF_MAX_FEATURES = 500  # top-N keyword terms for TF-IDF
+
+# ── Composite rating weights (for multi-source fusion) ──
+COMPOSITE_RATING_WEIGHTS = {
+    "imdb": 0.40,
+    "tmdb": 0.20,
+    "rt": 0.20,
+    "metacritic": 0.20,
+}

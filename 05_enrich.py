@@ -1669,31 +1669,66 @@ def populate_genre_mapping(conn: sqlite3.Connection):
 
 # ── Composite rating ──────────────────────────────────────
 
-def composite_rating(imdb_rating: float | None, imdb_votes: int | None,
-                     tmdb_average: float | None, tmdb_votes: int | None) -> float | None:
-    """Compute a weighted composite rating from IMDb and TMDB scores.
+def composite_rating(
+    imdb_rating: float | None,
+    imdb_votes: int | None,
+    tmdb_average: float | None,
+    tmdb_votes: int | None,
+    rt_score: float | None = None,
+    metacritic_score: float | None = None,
+) -> float | None:
+    """Compute a weighted composite rating fusing IMDb + TMDB + RT + Metacritic.
 
-    Both are on a 1-10 scale. TMDB vote_average is already 0-10.
-    We use a Bayesian-weighted mean, favoring the source with more votes.
-    Returns a float on a 0-10 scale, or None if no ratings available.
+    All scores normalized to 0-10 scale.
+    Default weights: IMDb 0.40, TMDB 0.20, RT 0.20, Metacritic 0.20.
+    Missing sources are excluded and weights renormalized.
     """
-    scores = []
-    if imdb_rating and imdb_votes and imdb_votes > 0:
-        scores.append((imdb_rating, imdb_votes))
-    if tmdb_average and tmdb_votes and tmdb_votes > 0:
-        scores.append((tmdb_average, tmdb_votes))
+    from config import COMPOSITE_RATING_WEIGHTS
 
-    if not scores:
+    sources: list[tuple[float, float]] = []  # (score_0_10, weight)
+    weights = COMPOSITE_RATING_WEIGHTS
+
+    if imdb_rating and imdb_votes and imdb_votes > 0:
+        sources.append((imdb_rating, weights.get("imdb", 0.40)))
+    if tmdb_average and tmdb_votes and tmdb_votes > 0:
+        sources.append((tmdb_average, weights.get("tmdb", 0.20)))
+    if rt_score is not None and rt_score > 0:
+        # RT score is 0-100, normalize to 0-10
+        sources.append((rt_score / 10.0, weights.get("rt", 0.20)))
+    if metacritic_score is not None and metacritic_score > 0:
+        # Metacritic is 0-100, normalize to 0-10
+        sources.append((metacritic_score / 10.0, weights.get("metacritic", 0.20)))
+
+    if not sources:
         return None
 
-    # Weighted average by vote count
-    total_weight = sum(votes for _, votes in scores)
-    weighted_sum = sum(rating * votes for rating, votes in scores)
-    return round(weighted_sum / total_weight, 2) if total_weight > 0 else None
+    # Renormalize weights for available sources
+    total_weight = sum(w for _, w in sources)
+    weighted_sum = sum(score * (w / total_weight) for score, w in sources)
+    return round(weighted_sum, 2)
+
+
+def _parse_review_score(score_str: str | None) -> float | None:
+    """Parse a review score string like '85%' or '8.5/10' to a 0-100 float."""
+    if not score_str:
+        return None
+    score_str = score_str.strip()
+    try:
+        if "%" in score_str:
+            return float(score_str.replace("%", ""))
+        if "/" in score_str:
+            num, denom = score_str.split("/")
+            return float(num) / float(denom) * 100
+        return float(score_str)
+    except (ValueError, ZeroDivisionError):
+        return None
 
 
 def compute_composite_ratings(conn: sqlite3.Connection):
-    """Compute and store composite ratings for all enriched titles."""
+    """Compute and store composite ratings for all enriched titles.
+
+    Fuses IMDb + TMDB + Rotten Tomatoes + Metacritic scores.
+    """
     log.info("Computing composite ratings…")
 
     # Ensure the column exists
@@ -1701,6 +1736,26 @@ def compute_composite_ratings(conn: sqlite3.Connection):
         conn.execute("ALTER TABLE title_enrichment ADD COLUMN composite_rating REAL")
     except sqlite3.OperationalError:
         pass  # column already exists
+
+    # Load RT and Metacritic scores from title_review_scores
+    rt_scores: dict[str, float] = {}
+    mc_scores: dict[str, float] = {}
+    try:
+        review_rows = conn.execute(
+            """SELECT tconst, source_name, score
+               FROM title_review_scores"""
+        ).fetchall()
+        for rr in review_rows:
+            parsed = _parse_review_score(rr["score"])
+            if parsed is None:
+                continue
+            src = (rr["source_name"] or "").lower()
+            if "rotten" in src or "tomato" in src:
+                rt_scores[rr["tconst"]] = parsed
+            elif "metacritic" in src:
+                mc_scores[rr["tconst"]] = parsed
+    except sqlite3.OperationalError:
+        pass  # table may not exist
 
     rows = conn.execute(
         """SELECT e.tconst, r.averageRating, r.numVotes,
@@ -1714,6 +1769,8 @@ def compute_composite_ratings(conn: sqlite3.Connection):
         rating = composite_rating(
             row["averageRating"], row["numVotes"],
             row["tmdb_vote_average"], row["tmdb_vote_count"],
+            rt_score=rt_scores.get(row["tconst"]),
+            metacritic_score=mc_scores.get(row["tconst"]),
         )
         if rating is not None:
             conn.execute(
@@ -1723,7 +1780,7 @@ def compute_composite_ratings(conn: sqlite3.Connection):
             updated += 1
 
     conn.commit()
-    log.info("Composite ratings: %d titles updated.", updated)
+    log.info("Composite ratings: %d titles updated (using IMDb+TMDB+RT+Metacritic).", updated)
 
 
 # ── CLI ─────────────────────────────────────────────────────
