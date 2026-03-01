@@ -1,11 +1,24 @@
 # Data
 data/raw/
 data/*.db
+data/*.tsv.gz
 
 # Python
 __pycache__/
 *.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
 .env
+
+# Dev tooling
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+htmlcov/
+.coverage
 
 # Node
 frontend/node_modules/
@@ -13,3 +26,7 @@ frontend/build/
 
 # OS
 .DS_Store
+Thumbs.db
+
+# Progress log (not committed — personal tracking)
+PROGRESS.md

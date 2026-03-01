@@ -1,0 +1,10 @@
+line-length = 100
+target-version = "py311"
+
+[lint]
+select = ["E", "F", "W", "I", "UP"]
+ignore = ["E501"]
+
+[lint.isort]
+known-first-party = ["config", "recommender", "scorers", "presets", "parse_user_csv",
+                      "enrich_module", "cinemorgue_module", "db_migrations", "features"]
