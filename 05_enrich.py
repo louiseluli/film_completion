@@ -1,0 +1,2324 @@
+#!/usr/bin/env python3
+"""
+Enrich film_completion.db with data from TMDB and Does the Dog Die.
+
+Creates enrichment tables if they don't exist, then fetches metadata
+for given titles/persons.  Can be run as a CLI for batch enrichment or
+imported as a library by the server for on-demand (lazy) enrichment.
+
+Usage:
+    python 05_enrich.py --titles tt0120338 tt0093773
+    python 05_enrich.py --persons nm0000138
+    python 05_enrich.py --all-watched          # enrich every watched title
+"""
+
+import argparse
+import json
+import logging
+import sqlite3
+import sys
+import time
+from datetime import datetime, timezone
+
+import requests
+
+from config import (
+    DB_PATH,
+    DDD_API_KEY,
+    GENRE_ALIAS,
+    IMDB_GENRES,
+    TMDB_API_KEY,
+    TMDB_IMAGE_BASE,
+    TMDB_READ_TOKEN,
+)
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s  %(levelname)-8s  %(message)s",
+    datefmt="%H:%M:%S",
+)
+log = logging.getLogger(__name__)
+
+# ── Rate-limit helpers ──────────────────────────────────────
+
+_TMDB_DELAY = 0.26          # ~4 req/s (TMDB allows 40/10s)
+_DDD_DELAY  = 0.50          # conservative
+_last_tmdb  = 0.0
+_last_ddd   = 0.0
+_backoff    = 0.0           # extra delay after 429
+
+
+def _throttle_tmdb():
+    global _last_tmdb, _backoff
+    delay = max(_TMDB_DELAY, _backoff)
+    elapsed = time.time() - _last_tmdb
+    if elapsed < delay:
+        time.sleep(delay - elapsed)
+    _last_tmdb = time.time()
+
+
+def _throttle_ddd():
+    global _last_ddd
+    elapsed = time.time() - _last_ddd
+    if elapsed < _DDD_DELAY:
+        time.sleep(_DDD_DELAY - elapsed)
+    _last_ddd = time.time()
+
+
+def _handle_rate_limit(response):
+    """If we got HTTP 429, back off and return True (caller should retry)."""
+    global _backoff
+    if response.status_code == 429:
+        retry_after = int(response.headers.get("Retry-After", 5))
+        _backoff = max(_backoff, retry_after + 1)
+        log.warning("⚠  Rate-limited (429). Backing off %ds…", _backoff)
+        time.sleep(_backoff)
+        return True
+    # Successful request → decay backoff
+    if _backoff > 0:
+        _backoff = max(0, _backoff - 0.05)
+    return False
+
+
+# ── TMDB helpers ────────────────────────────────────────────
+
+TMDB_HEADERS = {
+    "Authorization": f"Bearer {TMDB_READ_TOKEN}",
+    "Accept": "application/json",
+}
+
+
+def _tmdb_get(url: str, label: str = "") -> dict | None:
+    """GET a TMDB URL with throttle, retry on 429, and error handling."""
+    for attempt in range(3):
+        _throttle_tmdb()
+        try:
+            r = requests.get(url, headers=TMDB_HEADERS, timeout=15)
+        except requests.RequestException as exc:
+            log.warning("TMDB %s network error: %s", label, exc)
+            time.sleep(2 ** attempt)
+            continue
+        if _handle_rate_limit(r):
+            continue  # retry after backoff
+        if r.status_code != 200:
+            log.warning("TMDB %s → %s", label, r.status_code)
+            return None
+        return r.json()
+    log.warning("TMDB %s failed after 3 attempts.", label)
+    return None
+
+
+def tmdb_find_by_imdb(imdb_id: str) -> dict | None:
+    """Use TMDB /find to look up a title or person by their IMDb ID."""
+    url = f"https://api.themoviedb.org/3/find/{imdb_id}?external_source=imdb_id"
+    return _tmdb_get(url, f"/find/{imdb_id}")
+
+
+def tmdb_movie_detail(tmdb_id: int) -> dict | None:
+    """Full movie details with credits, keywords, images, videos, external IDs, and recommendations."""
+    url = (
+        f"https://api.themoviedb.org/3/movie/{tmdb_id}"
+        "?append_to_response=credits,keywords,images,videos,external_ids,recommendations"
+        "&include_image_language=en,null"
+    )
+    return _tmdb_get(url, f"/movie/{tmdb_id}")
+
+
+def tmdb_person_detail(tmdb_id: int) -> dict | None:
+    """Person biography, photo, place of birth, images, and movie credits."""
+    url = (
+        f"https://api.themoviedb.org/3/person/{tmdb_id}"
+        "?append_to_response=images,movie_credits"
+    )
+    return _tmdb_get(url, f"/person/{tmdb_id}")
+
+
+def tmdb_movie_external_ids(tmdb_id: int) -> dict | None:
+    """Get external IDs (including IMDb) for a TMDB movie."""
+    url = f"https://api.themoviedb.org/3/movie/{tmdb_id}/external_ids"
+    return _tmdb_get(url, f"/movie/{tmdb_id}/external_ids")
+
+
+# ── DDD helpers ─────────────────────────────────────────────
+
+DDD_HEADERS = {"X-API-KEY": DDD_API_KEY, "Accept": "application/json"}
+
+
+def ddd_search(name: str) -> dict | None:
+    """Search Does the Dog Die by title name."""
+    _throttle_ddd()
+    url = f"https://www.doesthedogdie.com/dddsearch?q={requests.utils.quote(name)}"
+    r = requests.get(url, headers=DDD_HEADERS, timeout=15)
+    if r.status_code != 200:
+        log.warning("DDD search '%s' → %s", name, r.status_code)
+        return None
+    return r.json()
+
+
+def ddd_media(media_id: int) -> dict | None:
+    """Full trigger data for a DDD media entry."""
+    _throttle_ddd()
+    url = f"https://www.doesthedogdie.com/media/{media_id}"
+    r = requests.get(url, headers=DDD_HEADERS, timeout=15)
+    if r.status_code != 200:
+        log.warning("DDD /media/%s → %s", media_id, r.status_code)
+        return None
+    return r.json()
+
+
+def ddd_find_by_imdb(imdb_id: str, title_name: str) -> dict | None:
+    """Find the DDD media entry matching an IMDb tconst.
+
+    Searches by name, then cross-references the imdbId field.
+    """
+    search_data = ddd_search(title_name)
+    if not search_data:
+        return None
+    items = search_data.get("items", [])
+    # Try exact IMDb match first
+    for item in items:
+        if item.get("imdbId") == imdb_id:
+            return ddd_media(item["id"])
+    # Fallback: first movie result
+    for item in items:
+        if item.get("itemType", {}).get("name") == "Movie":
+            return ddd_media(item["id"])
+    return None
+
+
+# ── Wikidata helpers ────────────────────────────────────────
+
+_WD_DELAY = 1.0  # Wikidata rate limit: be conservative
+_last_wd = 0.0
+_WD_API = "https://www.wikidata.org/w/api.php"
+
+# Known reviewer QIDs for score normalization
+_REVIEWER_QIDS = {
+    "Q105584": "Rotten Tomatoes",
+    "Q37312": "IMDb",
+    "Q150248": "Metacritic",
+    "Q2638147": "AllMovie",
+}
+
+
+def _throttle_wikidata():
+    global _last_wd
+    elapsed = time.time() - _last_wd
+    if elapsed < _WD_DELAY:
+        time.sleep(_WD_DELAY - elapsed)
+    _last_wd = time.time()
+
+
+def wikidata_get_entity(qid: str) -> dict | None:
+    """Fetch a single Wikidata entity by QID."""
+    _throttle_wikidata()
+    try:
+        r = requests.get(
+            _WD_API,
+            params={"action": "wbgetentities", "ids": qid, "format": "json"},
+            headers={"User-Agent": "FilmCompletionBot/1.0"},
+            timeout=15,
+        )
+    except requests.RequestException as exc:
+        log.warning("Wikidata %s network error: %s", qid, exc)
+        return None
+    if r.status_code != 200:
+        log.warning("Wikidata %s → %s", qid, r.status_code)
+        return None
+    data = r.json()
+    entities = data.get("entities", {})
+    return entities.get(qid)
+
+
+def wikidata_get_labels(qids: list[str]) -> dict[str, str]:
+    """Batch-fetch English labels for a list of QIDs.
+
+    Returns {qid: label} mapping. Fetches up to 50 at a time
+    (Wikidata API limit).
+    """
+    labels = {}
+    for i in range(0, len(qids), 50):
+        batch = qids[i : i + 50]
+        _throttle_wikidata()
+        try:
+            r = requests.get(
+                _WD_API,
+                params={
+                    "action": "wbgetentities",
+                    "ids": "|".join(batch),
+                    "props": "labels",
+                    "languages": "en",
+                    "format": "json",
+                },
+                headers={"User-Agent": "FilmCompletionBot/1.0"},
+                timeout=15,
+            )
+        except requests.RequestException as exc:
+            log.warning("Wikidata batch labels error: %s", exc)
+            continue
+        if r.status_code != 200:
+            log.warning("Wikidata batch labels → %s", r.status_code)
+            continue
+        for qid_key, ent in r.json().get("entities", {}).items():
+            lbl = ent.get("labels", {}).get("en", {}).get("value")
+            if lbl:
+                labels[qid_key] = lbl
+    return labels
+
+
+def _wd_get_claim_qids(entity: dict, prop: str) -> list[str]:
+    """Extract QID values from a Wikidata property's claims."""
+    qids = []
+    for claim in entity.get("claims", {}).get(prop, []):
+        snak = claim.get("mainsnak", {})
+        if snak.get("datatype") == "wikibase-item":
+            val = snak.get("datavalue", {}).get("value", {})
+            qid = val.get("id")
+            if qid:
+                qids.append(qid)
+    return qids
+
+
+def _wd_parse_qualifier(claim: dict, prop: str) -> str | None:
+    """Extract a single qualifier value (QID or string) from a claim."""
+    for q in claim.get("qualifiers", {}).get(prop, []):
+        dv = q.get("datavalue", {})
+        if dv.get("type") == "wikibase-entityid":
+            return dv["value"].get("id")
+        if dv.get("type") == "string":
+            return dv.get("value")
+        if dv.get("type") == "time":
+            # Extract year from +YYYY-MM-DDT00:00:00Z
+            time_val = dv.get("value", {}).get("time", "")
+            if time_val:
+                try:
+                    return time_val[1:5]  # "+2024-01-01..." → "2024"
+                except (IndexError, ValueError):
+                    pass
+    return None
+
+
+def _normalize_score(raw: str) -> float | None:
+    """Normalize review score strings to a 0-100 scale.
+
+    Examples:
+        "80%" → 80.0
+        "7.1/10" → 71.0
+        "47/100" → 47.0
+        "3.5/5" → 70.0
+    """
+    if not raw:
+        return None
+    raw = raw.strip()
+    # Percentage: "80%"
+    if raw.endswith("%"):
+        try:
+            return float(raw[:-1])
+        except ValueError:
+            return None
+    # Fraction: "7.1/10", "47/100", "3.5/5"
+    if "/" in raw:
+        parts = raw.split("/", 1)
+        try:
+            num = float(parts[0])
+            denom = float(parts[1])
+            if denom > 0:
+                return round(num / denom * 100, 1)
+        except ValueError:
+            return None
+    # Plain number — assume out of 10
+    try:
+        val = float(raw)
+        if val <= 10:
+            return val * 10
+        return val
+    except ValueError:
+        return None
+
+
+# ── Schema ──────────────────────────────────────────────────
+
+ENRICHMENT_SCHEMA = """
+-- One-to-one: enrichment data per title
+CREATE TABLE IF NOT EXISTS title_enrichment (
+    tconst          TEXT PRIMARY KEY,
+    tmdb_id         INTEGER,
+    overview        TEXT,
+    tagline         TEXT,
+    poster_path     TEXT,
+    backdrop_path   TEXT,
+    collection_id   INTEGER,
+    collection_name TEXT,
+    budget          INTEGER,
+    revenue         INTEGER,
+    spoken_languages TEXT,      -- JSON array of {iso, name}
+    tmdb_genres     TEXT,       -- JSON array of genre names (TMDB)
+    origin_country  TEXT,       -- JSON array of ISO country codes
+    original_language TEXT,     -- ISO 639-1 code
+    tmdb_vote_average REAL,    -- TMDB community rating (0-10)
+    tmdb_vote_count INTEGER,   -- TMDB number of votes
+    tmdb_popularity REAL,      -- TMDB popularity score
+    wikidata_id     TEXT,       -- Wikidata QID (e.g. Q200804)
+    composite_rating REAL,     -- Weighted IMDb+TMDB rating (0-10)
+    enriched_at     TEXT
+);
+
+-- TMDB keywords (many-to-many, normalized)
+CREATE TABLE IF NOT EXISTS title_keywords (
+    tconst      TEXT NOT NULL,
+    keyword_id  INTEGER NOT NULL,
+    keyword     TEXT NOT NULL,
+    PRIMARY KEY (tconst, keyword_id)
+);
+CREATE INDEX IF NOT EXISTS idx_title_keywords_keyword_id ON title_keywords(keyword_id);
+
+-- TMDB images: backdrops, posters, logos
+CREATE TABLE IF NOT EXISTS title_images (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    tconst      TEXT NOT NULL,
+    type        TEXT NOT NULL,       -- 'backdrop' | 'poster' | 'logo'
+    file_path   TEXT NOT NULL,
+    width       INTEGER,
+    height      INTEGER,
+    vote_average REAL,
+    vote_count  INTEGER,
+    iso_639_1   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_title_images_tconst ON title_images(tconst);
+
+-- DDD content triggers (many-to-many)
+CREATE TABLE IF NOT EXISTS title_triggers (
+    tconst      TEXT NOT NULL,
+    topic_id    INTEGER NOT NULL,
+    category    TEXT,
+    topic_name  TEXT,
+    slug        TEXT,
+    yes_votes   INTEGER DEFAULT 0,
+    no_votes    INTEGER DEFAULT 0,
+    result      TEXT,               -- 'yes' | 'no' | 'unknown'
+    top_comment TEXT,
+    PRIMARY KEY (tconst, topic_id)
+);
+CREATE INDEX IF NOT EXISTS idx_title_triggers_tconst ON title_triggers(tconst);
+CREATE INDEX IF NOT EXISTS idx_title_triggers_slug ON title_triggers(slug);
+
+-- One-to-one: enrichment data per person
+CREATE TABLE IF NOT EXISTS person_enrichment (
+    nconst          TEXT PRIMARY KEY,
+    tmdb_id         INTEGER,
+    profile_path    TEXT,
+    biography       TEXT,
+    birthday        TEXT,
+    deathday        TEXT,
+    gender          INTEGER,          -- 0=not set, 1=female, 2=male, 3=non-binary
+    also_known_as   TEXT,             -- JSON array of alternate names
+    place_of_birth  TEXT,
+    homepage        TEXT,
+    enriched_at     TEXT
+);
+
+-- TMDB profile images for a person
+CREATE TABLE IF NOT EXISTS person_images (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    nconst      TEXT NOT NULL,
+    file_path   TEXT NOT NULL,
+    width       INTEGER,
+    height      INTEGER,
+    vote_average REAL,
+    vote_count  INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_person_images_nconst ON person_images(nconst);
+
+-- TMDB recommendations (pre-computed similar movies)
+CREATE TABLE IF NOT EXISTS title_recommendations (
+    tconst              TEXT NOT NULL,
+    recommended_tconst  TEXT,           -- IMDb ID if resolvable, else NULL
+    recommended_tmdb_id INTEGER NOT NULL,
+    title               TEXT,
+    vote_average        REAL,
+    vote_count          INTEGER,
+    PRIMARY KEY (tconst, recommended_tmdb_id)
+);
+CREATE INDEX IF NOT EXISTS idx_title_recs_tconst ON title_recommendations(tconst);
+CREATE INDEX IF NOT EXISTS idx_title_recs_recommended ON title_recommendations(recommended_tconst);
+
+-- Wikidata genres (many-to-many, granular sub-genres)
+CREATE TABLE IF NOT EXISTS title_wikidata_genres (
+    tconst      TEXT NOT NULL,
+    genre_qid   TEXT NOT NULL,          -- e.g. Q188473
+    genre_label TEXT,                   -- e.g. "action film"
+    PRIMARY KEY (tconst, genre_qid)
+);
+CREATE INDEX IF NOT EXISTS idx_wd_genres_tconst ON title_wikidata_genres(tconst);
+CREATE INDEX IF NOT EXISTS idx_wd_genres_qid ON title_wikidata_genres(genre_qid);
+
+-- Awards received and nominations (from Wikidata P166 + P1411)
+CREATE TABLE IF NOT EXISTS title_awards (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    tconst      TEXT NOT NULL,
+    award_qid   TEXT NOT NULL,          -- e.g. Q393686
+    award_label TEXT,                   -- e.g. "Academy Award for Best Visual Effects"
+    result      TEXT NOT NULL,          -- 'won' or 'nominated'
+    ceremony_qid TEXT,                  -- e.g. Q257443 (60th Academy Awards)
+    ceremony_label TEXT,
+    year        TEXT,                   -- from P585 qualifier
+    UNIQUE(tconst, award_qid, result)
+);
+CREATE INDEX IF NOT EXISTS idx_title_awards_tconst ON title_awards(tconst);
+
+-- External review scores (from Wikidata P444)
+CREATE TABLE IF NOT EXISTS title_review_scores (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    tconst      TEXT NOT NULL,
+    source_qid  TEXT NOT NULL,          -- e.g. Q105584 (Rotten Tomatoes)
+    source_name TEXT,                   -- resolved label
+    score       TEXT NOT NULL,          -- raw string e.g. "80%" or "7.1/10"
+    score_normalized REAL,             -- normalized to 0-100 scale
+    review_count INTEGER,              -- number of reviews if available
+    determination_qid TEXT,             -- e.g. Tomatometer vs average rating
+    retrieved_at TEXT,                  -- P585 qualifier date
+    UNIQUE(tconst, source_qid, determination_qid)
+);
+CREATE INDEX IF NOT EXISTS idx_title_scores_tconst ON title_review_scores(tconst);
+
+-- Unified genre mapping across IMDb, TMDB, and Wikidata
+CREATE TABLE IF NOT EXISTS genre_mapping (
+    canonical_name TEXT NOT NULL,       -- e.g. "Action"
+    source         TEXT NOT NULL,       -- 'imdb' | 'tmdb' | 'wikidata'
+    source_id      TEXT,                -- TMDB genre id, Wikidata QID, or NULL for IMDb
+    source_label   TEXT NOT NULL,       -- original label from source
+    PRIMARY KEY (source, source_label)
+);
+
+-- Pre-computed ML feature vectors for recommendation engine
+CREATE TABLE IF NOT EXISTS title_features (
+    tconst          TEXT PRIMARY KEY,
+    genre_vector    BLOB,               -- numpy float32 array
+    keyword_vector  BLOB,               -- TF-IDF sparse → dense float32 array
+    text_embedding  BLOB,               -- sentence-transformer 384-dim float32 array
+    metadata_vector BLOB,               -- decade/runtime/language/country buckets float32
+    person_set      TEXT,               -- JSON array of top-5 nconsts
+    built_at        TEXT
+);
+
+-- Cinemorgue character deaths
+CREATE TABLE IF NOT EXISTS cinemorgue_deaths (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    tconst          TEXT,
+    nconst          TEXT,
+    actor_name      TEXT NOT NULL,
+    character_name  TEXT,
+    film_title      TEXT,
+    film_year       INTEGER,
+    death_description TEXT,
+    death_sex       TEXT,               -- 'male' | 'female'
+    qualifiers      TEXT,
+    source_page     TEXT,
+    source_type     TEXT,               -- 'film' or 'artist'
+    scraped_at      TEXT DEFAULT (datetime('now')),
+    UNIQUE(actor_name, film_title, film_year, character_name)
+);
+CREATE INDEX IF NOT EXISTS idx_cm_deaths_tconst ON cinemorgue_deaths(tconst);
+CREATE INDEX IF NOT EXISTS idx_cm_deaths_nconst ON cinemorgue_deaths(nconst);
+CREATE INDEX IF NOT EXISTS idx_cm_deaths_film   ON cinemorgue_deaths(film_title, film_year);
+
+CREATE TABLE IF NOT EXISTS cinemorgue_death_categories (
+    actor_name  TEXT NOT NULL,
+    nconst      TEXT,
+    category    TEXT NOT NULL,
+    PRIMARY KEY (actor_name, category)
+);
+CREATE INDEX IF NOT EXISTS idx_cm_cat_nconst ON cinemorgue_death_categories(nconst);
+
+CREATE TABLE IF NOT EXISTS cinemorgue_scraped (
+    page_name   TEXT PRIMARY KEY,
+    page_type   TEXT NOT NULL,
+    scraped_at  TEXT DEFAULT (datetime('now'))
+);
+"""
+
+
+def ensure_schema(conn: sqlite3.Connection):
+    """Create enrichment tables if they don't exist, and migrate existing schema."""
+    conn.executescript(ENRICHMENT_SCHEMA)
+
+    # Migrate existing title_enrichment tables: add new columns if missing
+    _MIGRATION_COLS = [
+        ("origin_country", "TEXT"),
+        ("original_language", "TEXT"),
+        ("tmdb_vote_average", "REAL"),
+        ("tmdb_vote_count", "INTEGER"),
+        ("tmdb_popularity", "REAL"),
+        ("wikidata_id", "TEXT"),
+        ("composite_rating", "REAL"),
+    ]
+    existing_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(title_enrichment)").fetchall()
+    }
+    for col_name, col_type in _MIGRATION_COLS:
+        if col_name not in existing_cols:
+            conn.execute(f"ALTER TABLE title_enrichment ADD COLUMN {col_name} {col_type}")
+            log.info("Migrated: added column title_enrichment.%s", col_name)
+
+    # Migrate person_enrichment: add filmography_completed flag
+    person_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(person_enrichment)").fetchall()
+    }
+    if "filmography_completed" not in person_cols:
+        conn.execute("ALTER TABLE person_enrichment ADD COLUMN filmography_completed INTEGER DEFAULT 0")
+        log.info("Migrated: added column person_enrichment.filmography_completed")
+
+    conn.commit()
+    log.info("Enrichment schema ready.")
+
+
+# ── Enrichment logic ────────────────────────────────────────
+
+def _normalize_genre(name: str) -> str:
+    """Map IMDb/TMDB genre name to canonical form."""
+    return GENRE_ALIAS.get(name, name)
+
+
+def _merge_genres(imdb_csv: str | None, tmdb_list: list[dict]) -> list[str]:
+    """Merge IMDb and TMDB genres into a deduplicated sorted list."""
+    seen = set()
+    merged = []
+    # IMDb genres first
+    if imdb_csv:
+        for g in imdb_csv.split(","):
+            norm = _normalize_genre(g.strip())
+            if norm and norm.lower() not in seen:
+                seen.add(norm.lower())
+                merged.append(norm)
+    # TMDB genres
+    for g in tmdb_list:
+        norm = _normalize_genre(g["name"])
+        if norm.lower() not in seen:
+            seen.add(norm.lower())
+            merged.append(norm)
+    return merged
+
+
+def _merge_languages(imdb_akas_langs: list[str], tmdb_languages: list[dict]) -> str:
+    """Merge spoken languages from IMDb AKAs and TMDB into a JSON array."""
+    seen = set()
+    result = []
+    # From TMDB (has both iso and english_name)
+    for lang in tmdb_languages:
+        iso = lang.get("iso_639_1", "")
+        name = lang.get("english_name", lang.get("name", iso))
+        if iso and iso.lower() not in seen:
+            seen.add(iso.lower())
+            result.append({"iso": iso, "name": name})
+    # From IMDb AKAs — just ISO codes, no friendly name available
+    for iso in imdb_akas_langs:
+        if iso and iso.lower() not in seen and iso != "\\N":
+            seen.add(iso.lower())
+            result.append({"iso": iso, "name": iso.upper()})
+    return json.dumps(result, ensure_ascii=False)
+
+
+def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) -> dict | None:
+    """Enrich a single title. Returns the enrichment dict or None on failure."""
+    # Check cache
+    if not force:
+        existing = conn.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", (tconst,)
+        ).fetchone()
+        if existing:
+            log.debug("Title %s already enriched, skipping.", tconst)
+            return dict(existing)
+
+    # Get title info from our DB
+    title_row = conn.execute(
+        "SELECT primaryTitle, genres FROM titles WHERE tconst = ?", (tconst,)
+    ).fetchone()
+    if not title_row:
+        log.warning("Title %s not found in DB.", tconst)
+        return None
+
+    title_name = title_row["primaryTitle"]
+    imdb_genres = title_row["genres"]
+    log.info("Enriching title: %s (%s)", title_name, tconst)
+
+    # ── TMDB ──
+    find_result = tmdb_find_by_imdb(tconst)
+    tmdb_id = None
+    detail = None
+    if find_result:
+        movies = find_result.get("movie_results", [])
+        if movies:
+            tmdb_id = movies[0]["id"]
+            detail = tmdb_movie_detail(tmdb_id)
+
+    # ── Get IMDb AKA languages ──
+    aka_langs = [
+        r["language"] for r in conn.execute(
+            "SELECT DISTINCT language FROM title_akas WHERE titleId = ? AND language IS NOT NULL",
+            (tconst,),
+        ).fetchall()
+    ]
+
+    # ── Build enrichment record ──
+    now = datetime.now(timezone.utc).isoformat()
+
+    if detail:
+        collection = detail.get("belongs_to_collection") or {}
+        tmdb_genres_list = detail.get("genres", [])
+        merged_genres = _merge_genres(imdb_genres, tmdb_genres_list)
+        spoken_langs = _merge_languages(aka_langs, detail.get("spoken_languages", []))
+        wikidata_id = (detail.get("external_ids") or {}).get("wikidata_id")
+
+        enrichment = {
+            "tconst": tconst,
+            "tmdb_id": tmdb_id,
+            "overview": detail.get("overview", ""),
+            "tagline": detail.get("tagline", ""),
+            "poster_path": detail.get("poster_path", ""),
+            "backdrop_path": detail.get("backdrop_path", ""),
+            "collection_id": collection.get("id"),
+            "collection_name": collection.get("name"),
+            "budget": detail.get("budget"),
+            "revenue": detail.get("revenue"),
+            "spoken_languages": spoken_langs,
+            "tmdb_genres": json.dumps([g["name"] for g in tmdb_genres_list]),
+            "origin_country": json.dumps(detail.get("origin_country", [])),
+            "original_language": detail.get("original_language", ""),
+            "tmdb_vote_average": detail.get("vote_average"),
+            "tmdb_vote_count": detail.get("vote_count"),
+            "tmdb_popularity": detail.get("popularity"),
+            "wikidata_id": wikidata_id,
+            "enriched_at": now,
+        }
+
+        # Update the genres column on titles with merged genres
+        merged_csv = ",".join(merged_genres)
+        conn.execute("UPDATE titles SET genres = ? WHERE tconst = ?", (merged_csv, tconst))
+
+        # Keywords
+        for kw in detail.get("keywords", {}).get("keywords", []):
+            conn.execute(
+                "INSERT OR REPLACE INTO title_keywords (tconst, keyword_id, keyword) VALUES (?, ?, ?)",
+                (tconst, kw["id"], kw["name"]),
+            )
+
+        # Images
+        conn.execute("DELETE FROM title_images WHERE tconst = ?", (tconst,))
+        for img_type in ("backdrops", "posters", "logos"):
+            for img in detail.get("images", {}).get(img_type, []):
+                conn.execute(
+                    """INSERT INTO title_images (tconst, type, file_path, width, height,
+                       vote_average, vote_count, iso_639_1)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        tconst,
+                        img_type.rstrip("s"),  # 'backdrops' → 'backdrop'
+                        img["file_path"],
+                        img.get("width"),
+                        img.get("height"),
+                        img.get("vote_average"),
+                        img.get("vote_count"),
+                        img.get("iso_639_1"),
+                    ),
+                )
+        log.info("  TMDB: %d keywords, %d images stored.",
+                 len(detail.get("keywords", {}).get("keywords", [])),
+                 sum(len(detail.get("images", {}).get(t, [])) for t in ("backdrops", "posters", "logos")))
+    else:
+        log.warning("  No TMDB data found for %s.", tconst)
+        enrichment = {
+            "tconst": tconst,
+            "tmdb_id": None,
+            "overview": "",
+            "tagline": "",
+            "poster_path": "",
+            "backdrop_path": "",
+            "collection_id": None,
+            "collection_name": None,
+            "budget": None,
+            "revenue": None,
+            "spoken_languages": _merge_languages(aka_langs, []),
+            "tmdb_genres": "[]",
+            "origin_country": "[]",
+            "original_language": None,
+            "tmdb_vote_average": None,
+            "tmdb_vote_count": None,
+            "tmdb_popularity": None,
+            "wikidata_id": None,
+            "enriched_at": now,
+        }
+
+    # ── Store TMDB recommendations ──
+    if detail:
+        recs = detail.get("recommendations", {}).get("results", [])
+        if recs:
+            conn.execute("DELETE FROM title_recommendations WHERE tconst = ?", (tconst,))
+            for rec in recs:
+                rec_imdb = None  # We don't have IMDb IDs for recs without extra API calls
+                conn.execute(
+                    """INSERT OR IGNORE INTO title_recommendations
+                       (tconst, recommended_tconst, recommended_tmdb_id, title,
+                        vote_average, vote_count)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (tconst, rec_imdb, rec["id"], rec.get("title", ""),
+                     rec.get("vote_average"), rec.get("vote_count")),
+                )
+            log.info("  TMDB: %d recommendations stored.", len(recs))
+
+    # ── Insert enrichment ──
+    conn.execute(
+        """INSERT OR REPLACE INTO title_enrichment
+           (tconst, tmdb_id, overview, tagline, poster_path, backdrop_path,
+            collection_id, collection_name, budget, revenue,
+            spoken_languages, tmdb_genres, origin_country, original_language,
+            tmdb_vote_average, tmdb_vote_count, tmdb_popularity, wikidata_id,
+            enriched_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            enrichment["tconst"], enrichment["tmdb_id"],
+            enrichment["overview"], enrichment["tagline"],
+            enrichment["poster_path"], enrichment["backdrop_path"],
+            enrichment["collection_id"], enrichment["collection_name"],
+            enrichment["budget"], enrichment["revenue"],
+            enrichment["spoken_languages"], enrichment["tmdb_genres"],
+            enrichment["origin_country"], enrichment["original_language"],
+            enrichment["tmdb_vote_average"], enrichment["tmdb_vote_count"],
+            enrichment["tmdb_popularity"], enrichment["wikidata_id"],
+            enrichment["enriched_at"],
+        ),
+    )
+
+    # ── DDD triggers ──
+    conn.execute("DELETE FROM title_triggers WHERE tconst = ?", (tconst,))
+    ddd_data = ddd_find_by_imdb(tconst, title_name)
+    if ddd_data:
+        stats = ddd_data.get("topicItemStats", [])
+        inserted = 0
+        for item in stats:
+            topic_id = item.get("TopicId")
+            yes = item.get("yesSum", 0)
+            no = item.get("noSum", 0)
+            if yes > no:
+                result = "yes"
+            elif no > yes:
+                result = "no"
+            else:
+                result = "unknown"
+
+            comment = item.get("comment", "")
+            conn.execute(
+                """INSERT OR REPLACE INTO title_triggers
+                   (tconst, topic_id, category, topic_name, slug,
+                    yes_votes, no_votes, result, top_comment)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    tconst, topic_id,
+                    item.get("TopicCategory", {}).get("name", ""),
+                    item.get("doesName", ""),
+                    item.get("slug", ""),
+                    yes, no, result,
+                    comment if comment else None,
+                ),
+            )
+            inserted += 1
+        log.info("  DDD: %d trigger topics stored (%d yes, %d no).",
+                 inserted,
+                 sum(1 for s in stats if s.get("yesSum", 0) > s.get("noSum", 0)),
+                 sum(1 for s in stats if s.get("noSum", 0) > s.get("yesSum", 0)))
+    else:
+        log.warning("  No DDD data found for %s.", tconst)
+
+    conn.commit()
+    return enrichment
+
+
+def enrich_title_wikidata(conn: sqlite3.Connection, tconst: str, *, force: bool = False) -> bool:
+    """Enrich a title with Wikidata data (genres, awards, review scores).
+
+    Requires the title to already have been enriched with TMDB (needs wikidata_id).
+    Returns True if data was stored, False otherwise.
+    """
+    # Check if already enriched (has wikidata genres)
+    if not force:
+        existing = conn.execute(
+            "SELECT 1 FROM title_wikidata_genres WHERE tconst = ? LIMIT 1", (tconst,)
+        ).fetchone()
+        if existing:
+            log.debug("Title %s already has Wikidata data, skipping.", tconst)
+            return True
+
+    # Get wikidata_id from title_enrichment
+    row = conn.execute(
+        "SELECT wikidata_id FROM title_enrichment WHERE tconst = ?", (tconst,)
+    ).fetchone()
+    if not row or not row["wikidata_id"]:
+        log.debug("No wikidata_id for %s, skipping Wikidata enrichment.", tconst)
+        return False
+
+    wikidata_id = row["wikidata_id"]
+    log.info("Wikidata enrichment for %s (%s)", tconst, wikidata_id)
+
+    entity = wikidata_get_entity(wikidata_id)
+    if not entity:
+        log.warning("  Could not fetch Wikidata entity %s", wikidata_id)
+        return False
+
+    now = datetime.now(timezone.utc).isoformat()
+
+    # ── P136: Genres ──
+    genre_qids = _wd_get_claim_qids(entity, "P136")
+    if genre_qids:
+        labels = wikidata_get_labels(genre_qids)
+        conn.execute("DELETE FROM title_wikidata_genres WHERE tconst = ?", (tconst,))
+        for qid in genre_qids:
+            label = labels.get(qid, qid)
+            conn.execute(
+                "INSERT OR IGNORE INTO title_wikidata_genres (tconst, genre_qid, genre_label) VALUES (?, ?, ?)",
+                (tconst, qid, label),
+            )
+        log.info("  Wikidata: %d genres stored.", len(genre_qids))
+
+    # ── P166: Awards received ──
+    awards_stored = 0
+    for claim in entity.get("claims", {}).get("P166", []):
+        snak = claim.get("mainsnak", {})
+        award_qid = snak.get("datavalue", {}).get("value", {}).get("id")
+        if not award_qid:
+            continue
+        ceremony_qid = _wd_parse_qualifier(claim, "P805")
+        year = _wd_parse_qualifier(claim, "P585")
+        conn.execute(
+            """INSERT INTO title_awards
+               (tconst, award_qid, award_label, result, ceremony_qid, ceremony_label, year)
+               VALUES (?, ?, ?, 'won', ?, ?, ?)""",
+            (tconst, award_qid, "", ceremony_qid, "", year),
+        )
+        awards_stored += 1
+
+    # ── P1411: Nominations ──
+    for claim in entity.get("claims", {}).get("P1411", []):
+        snak = claim.get("mainsnak", {})
+        award_qid = snak.get("datavalue", {}).get("value", {}).get("id")
+        if not award_qid:
+            continue
+        ceremony_qid = _wd_parse_qualifier(claim, "P805")
+        year = _wd_parse_qualifier(claim, "P585")
+        conn.execute(
+            """INSERT INTO title_awards
+               (tconst, award_qid, award_label, result, ceremony_qid, ceremony_label, year)
+               VALUES (?, ?, ?, 'nominated', ?, ?, ?)""",
+            (tconst, award_qid, "", ceremony_qid, "", year),
+        )
+        awards_stored += 1
+
+    if awards_stored:
+        # Batch-resolve award and ceremony labels
+        award_rows = conn.execute(
+            "SELECT DISTINCT award_qid FROM title_awards WHERE tconst = ? AND award_label = ''",
+            (tconst,),
+        ).fetchall()
+        ceremony_rows = conn.execute(
+            "SELECT DISTINCT ceremony_qid FROM title_awards WHERE tconst = ? AND ceremony_label = '' AND ceremony_qid IS NOT NULL",
+            (tconst,),
+        ).fetchall()
+        all_qids = [r["award_qid"] for r in award_rows] + [r["ceremony_qid"] for r in ceremony_rows]
+        if all_qids:
+            labels = wikidata_get_labels(all_qids)
+            for qid, label in labels.items():
+                conn.execute(
+                    "UPDATE title_awards SET award_label = ? WHERE tconst = ? AND award_qid = ? AND award_label = ''",
+                    (label, tconst, qid),
+                )
+                conn.execute(
+                    "UPDATE title_awards SET ceremony_label = ? WHERE tconst = ? AND ceremony_qid = ? AND ceremony_label = ''",
+                    (label, tconst, qid),
+                )
+        log.info("  Wikidata: %d awards/nominations stored.", awards_stored)
+
+    # ── P444: Review scores ──
+    scores_stored = 0
+    for claim in entity.get("claims", {}).get("P444", []):
+        snak = claim.get("mainsnak", {})
+        raw_score = snak.get("datavalue", {}).get("value")
+        if not raw_score:
+            continue
+        # String score value
+        if isinstance(raw_score, dict):
+            raw_score = raw_score.get("amount", str(raw_score))
+        raw_score = str(raw_score)
+
+        reviewer_qid = _wd_parse_qualifier(claim, "P447")
+        determination_qid = _wd_parse_qualifier(claim, "P459")
+        reviewer_name = _REVIEWER_QIDS.get(reviewer_qid, reviewer_qid) if reviewer_qid else None
+        review_count_raw = _wd_parse_qualifier(claim, "P7887")  # number of reviews/ratings
+
+        normalized = _normalize_score(raw_score)
+
+        conn.execute(
+            """INSERT OR REPLACE INTO title_review_scores
+               (tconst, source_qid, source_name, score, score_normalized,
+                review_count, determination_qid, retrieved_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (tconst, reviewer_qid, reviewer_name, raw_score, normalized,
+             review_count_raw, determination_qid, now),
+        )
+        scores_stored += 1
+
+    if scores_stored:
+        log.info("  Wikidata: %d review scores stored.", scores_stored)
+
+    conn.commit()
+    return True
+
+
+def enrich_person(conn: sqlite3.Connection, nconst: str, *, force: bool = False) -> dict | None:
+    """Enrich a single person with TMDB data.
+
+    Stores: biography, birthday, deathday, gender, also_known_as,
+    place_of_birth, homepage, profile photo, and all profile images.
+    """
+    if not force:
+        existing = conn.execute(
+            "SELECT * FROM person_enrichment WHERE nconst = ?", (nconst,)
+        ).fetchone()
+        if existing:
+            log.debug("Person %s already enriched, skipping.", nconst)
+            return dict(existing)
+
+    person_row = conn.execute(
+        "SELECT primaryName FROM persons WHERE nconst = ?", (nconst,)
+    ).fetchone()
+    if not person_row:
+        log.warning("Person %s not found in DB.", nconst)
+        return None
+
+    log.info("Enriching person: %s (%s)", person_row["primaryName"], nconst)
+
+    find_result = tmdb_find_by_imdb(nconst)
+    tmdb_id = None
+    detail = None
+    if find_result:
+        people = find_result.get("person_results", [])
+        if people:
+            tmdb_id = people[0]["id"]
+            detail = tmdb_person_detail(tmdb_id)
+
+    now = datetime.now(timezone.utc).isoformat()
+
+    if detail:
+        aka = detail.get("also_known_as", [])
+        enrichment = {
+            "nconst": nconst,
+            "tmdb_id": tmdb_id,
+            "profile_path": detail.get("profile_path") or "",
+            "biography": detail.get("biography") or "",
+            "birthday": detail.get("birthday") or "",
+            "deathday": detail.get("deathday") or "",
+            "gender": detail.get("gender", 0),
+            "also_known_as": json.dumps(aka, ensure_ascii=False) if aka else "[]",
+            "place_of_birth": detail.get("place_of_birth") or "",
+            "homepage": detail.get("homepage") or "",
+            "enriched_at": now,
+        }
+
+        # Store profile images
+        conn.execute("DELETE FROM person_images WHERE nconst = ?", (nconst,))
+        profiles = detail.get("images", {}).get("profiles", [])
+        for img in profiles:
+            conn.execute(
+                """INSERT INTO person_images
+                   (nconst, file_path, width, height, vote_average, vote_count)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (
+                    nconst,
+                    img["file_path"],
+                    img.get("width"),
+                    img.get("height"),
+                    img.get("vote_average"),
+                    img.get("vote_count"),
+                ),
+            )
+
+        log.info("  TMDB: photo=%s, bio=%d chars, %d images, born=%s.",
+                 detail.get("profile_path", "—"),
+                 len(detail.get("biography", "")),
+                 len(profiles),
+                 detail.get("birthday", "—"))
+    else:
+        log.warning("  No TMDB data found for %s.", nconst)
+        enrichment = {
+            "nconst": nconst,
+            "tmdb_id": None,
+            "profile_path": "",
+            "biography": "",
+            "birthday": "",
+            "deathday": "",
+            "gender": 0,
+            "also_known_as": "[]",
+            "place_of_birth": "",
+            "homepage": "",
+            "enriched_at": now,
+        }
+
+    conn.execute(
+        """INSERT OR REPLACE INTO person_enrichment
+           (nconst, tmdb_id, profile_path, biography, birthday, deathday,
+            gender, also_known_as, place_of_birth, homepage, enriched_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            enrichment["nconst"], enrichment["tmdb_id"],
+            enrichment["profile_path"], enrichment["biography"],
+            enrichment["birthday"], enrichment["deathday"],
+            enrichment["gender"], enrichment["also_known_as"],
+            enrichment["place_of_birth"], enrichment["homepage"],
+            enrichment["enriched_at"],
+        ),
+    )
+    conn.commit()
+    return enrichment
+
+
+def complete_person_filmography(conn: sqlite3.Connection, nconst: str) -> int:
+    """Fill missing principal entries using TMDB movie credits.
+
+    For a person who is already enriched (has a TMDB ID), fetch their movie
+    credits from TMDB and insert any missing principal links into the DB.
+    Returns the number of new principal entries added.
+    """
+    # Get TMDB ID from enrichment
+    row = conn.execute(
+        "SELECT tmdb_id FROM person_enrichment WHERE nconst = ?", (nconst,)
+    ).fetchone()
+    if not row or not row["tmdb_id"]:
+        log.warning("Person %s not enriched or no TMDB ID — cannot complete filmography.", nconst)
+        return 0
+
+    tmdb_id = row["tmdb_id"]
+    log.info("Completing filmography for %s (TMDB %d)…", nconst, tmdb_id)
+
+    # Fetch person detail with movie_credits
+    detail = tmdb_person_detail(tmdb_id)
+    if not detail:
+        log.warning("Could not fetch TMDB person detail for %s.", nconst)
+        return 0
+
+    credits = detail.get("movie_credits", {})
+    cast_credits = credits.get("cast", [])
+    crew_credits = credits.get("crew", [])
+
+    # Build a map of TMDB movie ID → credit info
+    tmdb_movies = {}
+    for c in cast_credits:
+        tmdb_mid = c.get("id")
+        if tmdb_mid and not c.get("adult"):
+            tmdb_movies[tmdb_mid] = {
+                "category": "actor",
+                "characters": json.dumps([c["character"]]) if c.get("character") else None,
+                "order": c.get("order", 999),
+            }
+    for c in crew_credits:
+        tmdb_mid = c.get("id")
+        if tmdb_mid and not c.get("adult"):
+            job = (c.get("job") or "").lower()
+            if job in ("director", "writer", "producer", "executive producer"):
+                cat = "director" if job == "director" else (
+                    "writer" if job == "writer" else "producer"
+                )
+                if tmdb_mid not in tmdb_movies:
+                    tmdb_movies[tmdb_mid] = {
+                        "category": cat,
+                        "characters": None,
+                        "order": 999,
+                    }
+
+    if not tmdb_movies:
+        log.info("No TMDB movie credits found for %s.", nconst)
+        return 0
+
+    log.info("  TMDB reports %d movie credits for %s.", len(tmdb_movies), nconst)
+
+    # Step 1: Check which TMDB IDs we already have mapped via title_enrichment
+    tmdb_to_tconst = {}
+    tmdb_ids_list = list(tmdb_movies.keys())
+    for i in range(0, len(tmdb_ids_list), 500):
+        batch = tmdb_ids_list[i:i+500]
+        placeholders = ",".join("?" * len(batch))
+        rows = conn.execute(
+            f"SELECT tmdb_id, tconst FROM title_enrichment WHERE tmdb_id IN ({placeholders})",
+            batch,
+        ).fetchall()
+        for r in rows:
+            tmdb_to_tconst[r["tmdb_id"]] = r["tconst"]
+
+    # Step 2: For unmapped TMDB IDs, call TMDB external_ids to get IMDb tconst
+    unmapped = [mid for mid in tmdb_ids_list if mid not in tmdb_to_tconst]
+    log.info("  %d/%d already mapped, %d need TMDB external_ids lookup.",
+             len(tmdb_to_tconst), len(tmdb_movies), len(unmapped))
+
+    for mid in unmapped:
+        ext = tmdb_movie_external_ids(mid)
+        if ext and ext.get("imdb_id"):
+            imdb_id = ext["imdb_id"]
+            # Verify it exists in our titles table
+            exists = conn.execute(
+                "SELECT tconst FROM titles WHERE tconst = ?", (imdb_id,)
+            ).fetchone()
+            if exists:
+                tmdb_to_tconst[mid] = imdb_id
+
+    # Step 3: Insert missing principal entries
+    existing_tconsts = set()
+    for r in conn.execute(
+        "SELECT tconst FROM principals WHERE nconst = ?", (nconst,)
+    ).fetchall():
+        existing_tconsts.add(r["tconst"])
+
+    added = 0
+    for tmdb_mid, credit in tmdb_movies.items():
+        tconst = tmdb_to_tconst.get(tmdb_mid)
+        if not tconst or tconst in existing_tconsts:
+            continue
+
+        # Get the max ordering for this title
+        max_ord = conn.execute(
+            "SELECT COALESCE(MAX(ordering), 0) FROM principals WHERE tconst = ?",
+            (tconst,),
+        ).fetchone()[0]
+
+        conn.execute(
+            """INSERT INTO principals (tconst, nconst, ordering, category, job, characters)
+               VALUES (?, ?, ?, ?, NULL, ?)""",
+            (tconst, nconst, max_ord + 1, credit["category"], credit["characters"]),
+        )
+        existing_tconsts.add(tconst)
+        added += 1
+        log.debug("  + %s (%s) → %s", tconst, credit["category"],
+                  credit.get("characters", "—"))
+
+    if added:
+        conn.commit()
+    log.info("  Added %d new principal entries for %s.", added, nconst)
+    return added
+
+
+# ── Genre mapping ──────────────────────────────────────────
+
+# TMDB genre ID → name mapping (movie + TV)
+_TMDB_GENRE_MAP = {
+    # Movie genres
+    28: "Action",
+    12: "Adventure",
+    16: "Animation",
+    35: "Comedy",
+    80: "Crime",
+    99: "Documentary",
+    18: "Drama",
+    10751: "Family",
+    14: "Fantasy",
+    36: "History",
+    27: "Horror",
+    10402: "Music",
+    9648: "Mystery",
+    10749: "Romance",
+    878: "Science Fiction",
+    10770: "TV Movie",
+    53: "Thriller",
+    10752: "War",
+    37: "Western",
+    # TV-only genres
+    10759: "Action & Adventure",
+    10762: "Kids",
+    10763: "News",
+    10764: "Reality",
+    10765: "Sci-Fi & Fantasy",
+    10766: "Soap",
+    10767: "Talk",
+    10768: "War & Politics",
+}
+
+# Wikidata genre QID → canonical name
+# Verified against Wikidata SPARQL (965 film genres, Feb 2026).
+# Only film-relevant genres are included; sub-genres map to the closest
+# canonical name used by IMDb/TMDB where practical.
+_WD_GENRE_MAP = {
+    # ── Core genres (direct IMDb/TMDB equivalents) ──────────
+    "Q188473":   "Action",              # action film
+    "Q319221":   "Adventure",           # adventure film
+    "Q202866":   "Animation",           # animated film
+    "Q157443":   "Comedy",              # comedy film
+    "Q959790":   "Crime",               # crime film
+    "Q93204":    "Documentary",         # documentary film
+    "Q130232":   "Drama",               # drama film
+    "Q1361932":  "Family",              # family film
+    "Q157394":   "Fantasy",             # fantasy film
+    "Q17013749": "History",             # historical film
+    "Q200092":   "Horror",              # horror film
+    "Q842256":   "Musical",             # musical film
+    "Q1200678":  "Mystery",             # mystery film
+    "Q1054574":  "Romance",             # romance film
+    "Q471839":   "Science Fiction",     # science fiction film
+    "Q2484376":  "Thriller",            # thriller film
+    "Q369747":   "War",                 # war film
+    "Q172980":   "Western",             # Western film
+    "Q645928":   "Biography",           # biographical film
+    "Q185867":   "Film Noir",           # film noir
+    "Q1339864":  "Sports",              # sport film
+    "Q24862":    "Short",               # short film
+    "Q596138":   "Educational",         # educational film
+    "Q622812":   "Talk Show",           # talk show
+    # ── Broader Wikidata items sometimes used as P136 ───────
+    "Q11425":    "Animation",           # animation (general)
+    "Q29168811": "Animation",           # animated feature film
+    "Q17517379": "Animation",           # animated short film
+    "Q28968258": "Animation",           # computer-animated film
+    "Q17175676": "Animation",           # animated cartoon
+    "Q4765076":  "Documentary",         # animated documentary
+    "Q24925":    "Science Fiction",     # science fiction (general)
+    "Q132311":   "Fantasy",             # fantasy (general)
+    "Q25372":    "Drama",               # drama (general)
+    "Q40831":    "Comedy",              # comedy (general)
+    "Q83267":    "Crime",               # crime (general)
+    "Q182015":   "Thriller",            # thriller (general)
+    "Q309":      "History",             # history (general)
+    "Q4164344":  "Documentary",         # documentary (general)
+    "Q2743":     "Musical",             # musical (general)
+    "Q638":      "Music",               # music (general)
+    "Q349":      "Sports",              # sport (general)
+    "Q36279":    "Biography",           # biography (general)
+    # ── Sub-genres → nearest canonical parent ───────────────
+    # Action sub-genres
+    "Q78461348": "Action",              # action-adventure film
+    "Q2678111":  "Action Comedy",       # action comedy film
+    "Q3990883":  "Action Thriller",     # action thriller
+    "Q622310":   "Action",              # heroic bloodshed
+    "Q845641":   "Action",              # Hong Kong action cinema
+    "Q20656232": "Action",              # science fiction action film
+    # Adventure sub-genres
+    "Q222639":   "Adventure",           # swashbuckler film
+    "Q2096633":  "Adventure",           # pirate film
+    "Q22982906": "Adventure",           # treasure hunt film
+    # Animation sub-genres
+    "Q1107":     "Animation",           # anime
+    "Q20650540": "Animation",           # anime film
+    "Q184781":   "Animation",           # traditional animation
+    "Q18089587": "Animation",           # stop-motion animated film
+    "Q1401416":  "Animation",           # computer animation
+    # Comedy sub-genres
+    "Q5778924":  "Dark Comedy",         # black comedy film
+    "Q860626":   "Romantic Comedy",     # romantic comedy
+    "Q248583":   "Comedy",              # screwball comedy film
+    "Q624771":   "Comedy",              # slapstick
+    "Q17112331": "Comedy",              # slapstick film
+    "Q193979":   "Comedy",              # farce
+    "Q222926":   "Comedy",              # comedy of manners
+    "Q2991535":  "Comedy",              # comedy of intrigue
+    "Q5151497":  "Comedy",              # comedy of remarriage
+    "Q15804095": "Comedy",              # culture clash comedy
+    "Q3745400":  "Comedy",              # comical film
+    "Q170539":   "Comedy",              # parody
+    "Q622548":   "Comedy",              # parody film
+    "Q459435":   "Comedy",              # mockumentary
+    "Q2991560":  "Comedy",              # sex comedy
+    "Q95952108": "Comedy",              # social comedy film
+    "Q761469":   "Comedy",              # science fiction comedy
+    "Q1637212":  "Comedy",              # fantasy comedy
+    "Q1548170":  "Comedy",              # musical comedy
+    "Q95440291": "Comedy",              # fantasy comedy film
+    "Q118612349":"Romantic Comedy",     # romantic comedy film
+    "Q1033640":  "Romantic Comedy",     # love comedy
+    # Crime sub-genres
+    "Q1788980":  "Crime",               # crime comedy film
+    "Q113485322":"Crime",               # crime drama film
+    "Q19367312": "Crime",               # crime thriller film
+    "Q65966627": "Crime",               # crime thriller
+    "Q7444356":  "Crime",               # gangster film
+    "Q33130924": "Crime",               # mafia film
+    "Q496523":   "Heist",               # heist film
+    "Q25533274": "Crime",               # detective film
+    "Q1494434":  "Crime",               # whodunit
+    "Q2321734":  "Crime",               # police procedural
+    "Q2101714":  "Crime",               # police film
+    "Q109733630":"Crime",               # police procedural film
+    "Q9259710":  "Crime",               # crime documentary
+    "Q3907193":  "Crime",               # polar
+    "Q1740789":  "Crime",               # poliziotteschi
+    "Q5035283":  "Heist",               # caper story
+    # Documentary sub-genres
+    "Q622370":   "Documentary",         # docudrama
+    "Q472637":   "Documentary",         # docufiction
+    "Q1323308":  "Documentary",         # direct cinema
+    "Q1092621":  "Documentary",         # cinéma vérité
+    "Q735478":   "Documentary",         # newsreel
+    "Q1760864":  "Documentary",         # nature documentary
+    "Q110593123":"Documentary",         # music documentary film
+    "Q116512806":"Documentary",         # historical documentary film
+    "Q338632":   "Documentary",         # docu-soap
+    "Q124425556":"Documentary",         # sports documentary
+    "Q121742706":"Documentary",         # short documentary film
+    "Q2670855":  "Documentary",         # travel documentary
+    "Q430525":   "Documentary",         # concert film
+    # Drama sub-genres
+    "Q104559206":"Drama",               # biographical drama film
+    "Q113930130":"Drama",               # biographical sports film
+    "Q65224847": "Drama",               # family drama film
+    "Q116514801":"Drama",               # historical drama film
+    "Q542475":   "Drama",               # period drama film
+    "Q116513497":"Drama",               # period film
+    "Q643873":   "Drama",               # legal drama
+    "Q1786567":  "Drama",               # medical drama
+    "Q135332722":"Drama",               # medical drama film
+    "Q1919632":  "Drama",               # melodrama
+    "Q2305470":  "Drama",               # social drama
+    "Q7551315":  "Drama",               # social problem film
+    "Q7551110":  "Drama",               # social film
+    "Q108102008":"Drama",               # psychological drama
+    "Q63214877": "Drama",               # psychological drama film
+    "Q3038946":  "Drama",               # romantic drama
+    "Q117536422":"Drama",               # romantic drama film
+    "Q5814190":  "Drama",               # rural drama
+    "Q5290180":  "Drama",               # domestic drama
+    "Q102430127":"Drama",               # coming-of-age drama
+    "Q859369":   "Drama",               # comedy drama
+    "Q7168625":  "Drama",               # historical drama
+    "Q116456802":"Drama",               # war drama
+    "Q117830868":"Drama",               # sports drama
+    "Q7210294":  "Drama",               # political drama
+    "Q29621749": "Drama",               # family drama
+    "Q110024700":"Drama",               # fantasy drama
+    "Q108528969":"Drama",               # space drama
+    "Q123777276":"Drama",               # musical drama
+    # Fantasy sub-genres
+    "Q129558045":"Fantasy",             # fantasy epic film
+    "Q5855976":  "Fantasy",             # horror fantasy film
+    "Q1128592":  "Fantasy",             # contemporary fantasy
+    "Q326439":   "Fantasy",             # high fantasy
+    "Q794912":   "Fantasy",             # dark fantasy
+    "Q3332709":  "Fantasy",             # medieval fantasy
+    "Q603291":   "Fantasy",             # historical fantasy
+    "Q930383":   "Fantasy",             # romantic fantasy
+    "Q1080374":  "Fantasy",             # science fantasy
+    "Q1188977":  "Fantasy",             # urban fantasy
+    "Q1999690":  "Fantasy",             # sword and sorcery
+    "Q130130466":"Fantasy",             # sword and sorcery film
+    # History sub-genres
+    "Q3327002":  "History",             # medieval film
+    "Q576131":   "History",             # classical antiquity film
+    "Q10654943": "History",             # knight film
+    "Q28192631": "History",             # Romanian historical film
+    "Q1196408":  "History",             # historical fiction
+    # Horror sub-genres
+    "Q108466999":"Horror",              # comedy horror film
+    "Q224700":   "Horror",              # comedy horror
+    "Q853630":   "Slasher",             # slasher film
+    "Q1538137":  "Horror",              # gore
+    "Q909586":   "Horror",              # splatter film
+    "Q102260466":"Horror",              # body horror film
+    "Q3641550":  "Horror",              # body horror
+    "Q109628205":"Horror",              # found footage horror
+    "Q114413232":"Horror",              # gothic horror film
+    "Q5769663":  "Horror",              # gothic film
+    "Q43911809": "Horror",              # supernatural horror film
+    "Q106095290":"Horror",              # supernatural horror
+    "Q109628222":"Horror",              # cosmic horror film
+    "Q105809369":"Horror",              # cosmic horror
+    "Q604725":   "Horror",              # psychological horror
+    "Q109629396":"Horror",              # psychological horror film
+    "Q104902646":"Horror",              # folk horror film
+    "Q118141790":"Horror",              # folk horror
+    "Q1696148":  "Horror",              # animal horror film
+    "Q2584671":  "Horror",              # Japanese horror
+    "Q2973154":  "Horror",              # Asian horror film
+    "Q2137852":  "Horror",              # vampire film
+    "Q5258881":  "Horror",              # werewolf film
+    "Q3072049":  "Horror",              # zombie film
+    "Q1747837":  "Horror",              # zombie comedy
+    "Q10663882": "Horror",              # science fiction horror film
+    "Q2448865":  "Horror",              # Lovecraftian horror
+    "Q12049743": "Horror",              # romantic horror film
+    "Q109653432":"Horror",              # haunted house film (not in SPARQL but common)
+    "Q112078206":"Horror",              # analog horror
+    "Q116495775":"Horror",              # digital horror film
+    "Q31888058": "Horror",              # ghost film
+    "Q1332055":  "Horror",              # giallo
+    "Q92162007": "Horror",              # erotic horror
+    "Q85805416": "Horror",              # techno-horror
+    # Musical / Music sub-genres
+    "Q643684":   "Musical",             # jukebox musical
+    "Q3868655":  "Musical",             # musicarello
+    "Q126678330":"Musical",             # aqua-musical
+    "Q4839755":  "Musical",             # backstage musical
+    "Q109733358":"Music",               # music-themed film
+    "Q1800833":  "Music",               # rockumentary
+    # Mystery sub-genres
+    "Q6585139":  "Mystery",             # mystery fiction
+    "Q1141200":  "Mystery",             # locked room mystery
+    "Q1093312":  "Mystery",             # historical mystery
+    "Q127339487":"Mystery",             # murder mystery
+    # Romance sub-genres
+    "Q25230421": "Romance",             # Gothic romance film
+    "Q738473":   "Romance",             # romance (general)
+    # Science Fiction sub-genres
+    "Q468478":   "Science Fiction",     # space opera
+    "Q66914288": "Science Fiction",     # space adventure film
+    "Q174526":   "Science Fiction",     # cyberpunk
+    "Q1341831":  "Science Fiction",     # postcyberpunk
+    "Q725757":   "Science Fiction",     # hard science fiction
+    "Q904447":   "Science Fiction",     # military science fiction
+    "Q944250":   "Science Fiction",     # social science fiction
+    "Q4686573":  "Science Fiction",     # adventure science fiction
+    "Q2630193":  "Science Fiction",     # planetary romance
+    "Q20443008": "Science Fiction",     # dystopian film
+    "Q15062348": "Science Fiction",     # dystopian fiction
+    "Q197949":   "Science Fiction",     # post-apocalyptic fiction
+    "Q1341051":  "Science Fiction",     # post-apocalyptic film
+    "Q223685":   "Science Fiction",     # steampunk
+    "Q63860397": "Science Fiction",     # steampunk film
+    "Q2376899":  "Science Fiction",     # dieselpunk
+    "Q858784":   "Science Fiction",     # mecha
+    "Q1894374":  "Science Fiction",     # tech noir
+    "Q116778237":"Science Fiction",     # tech-noir film
+    "Q104765957":"Science Fiction",     # time-travel film
+    "Q182154":   "Science Fiction",     # time travel
+    # Thriller sub-genres
+    "Q590103":   "Thriller",            # psychological thriller
+    "Q109733304":"Thriller",            # psychological thriller film
+    "Q622291":   "Thriller",            # political thriller
+    "Q109733333":"Thriller",            # political thriller film
+    "Q2490520":  "Thriller",            # legal thriller
+    "Q580850":   "Thriller",            # techno-thriller
+    "Q1864294":  "Thriller",            # financial thriller
+    "Q3990887":  "Thriller",            # medical thriller
+    "Q2928728":  "Thriller",            # business thriller
+    "Q2439025":  "Thriller",            # erotic thriller
+    "Q109733294":"Thriller",            # erotic thriller film
+    "Q123517983":"Thriller",            # domestic thriller
+    "Q38608778": "Thriller",            # social thriller film
+    "Q16950433": "Thriller",            # comedy thriller
+    "Q11304653": "Thriller",            # suspense film
+    "Q7362831":  "Thriller",            # romantic thriller
+    "Q107397740":"Thriller",            # supernatural thriller
+    # War sub-genres
+    "Q4774498":  "War",                 # anti-war film
+    "Q23056577": "War",                 # military comedy film
+    "Q11894225": "War",                 # military farce film
+    "Q21803247": "War",                 # military fiction
+    "Q1615638":  "War",                 # submarine film
+    "Q3442060":  "War",                 # partisan film
+    # Western sub-genres
+    "Q212781":   "Western",             # Spaghetti Western
+    "Q491158":   "Western",             # Revisionist Western
+    "Q268854":   "Western",             # Red Western
+    "Q4674071":  "Western",             # acid Western
+    "Q78528852": "Western",             # contemporary Western film
+    "Q4836991":  "Western",             # B western
+    "Q7433678":  "Western",             # science fiction Western
+    "Q4235011":  "Western",             # space Western
+    "Q135246202":"Western",             # space Western film
+    "Q775169":   "Western",             # Weird West
+    "Q108280930":"Western",             # horror western
+    "Q1278107":  "Western",             # Eastern
+    "Q1504407":  "Western",             # Late Western
+    # ── Distinct sub-genres (kept as own canonical name) ────
+    "Q1535153":  "Superhero",           # superhero film
+    "Q2297927":  "Spy",                 # spy film
+    "Q133857225":"Spy",                 # spy comedy film
+    "Q846544":   "Disaster",            # disaster film
+    "Q102429885":"Coming-of-Age",       # coming-of-age film
+    "Q1146335":  "Teen",               # teen film
+    "Q127739154":"Teen",               # teen drama film
+    "Q127738900":"Teen",               # teen horror film
+    "Q2143665":  "Children's",          # children's film
+    "Q652256":   "Epic",                # epic film
+    "Q599558":   "Erotic",              # erotic film
+    "Q116456830":"Erotic",              # erotic drama film
+    "Q185529":   "Erotic",              # pornographic film
+    "Q790192":   "Experimental",        # experimental film
+    "Q1135802":  "Art Film",            # art film
+    "Q459290":   "Independent",         # independent film
+    "Q663106":   "Buddy Film",          # buddy film
+    "Q4984974":  "Buddy Film",          # buddy cop film
+    "Q628165":   "Road Movie",          # road movie
+    "Q1033891":  "Martial Arts",        # martial arts film
+    "Q3072042":  "Martial Arts",        # kung fu film
+    "Q121094324":"Martial Arts",        # martial arts comedy film
+    "Q964061":   "Martial Arts",        # Wire fu
+    "Q169672":   "Martial Arts",        # samurai cinema
+    "Q754803":   "Martial Arts",        # wuxia
+    "Q15858553": "Martial Arts",        # wuxia film
+    "Q629917":   "Martial Arts",        # Jidaigeki
+    "Q1065444":  "Kaiju",               # kaiju
+    "Q1342372":  "Monster",             # monster film
+    "Q2642760":  "Vigilante",           # vigilante film
+    "Q586250":   "Prison",              # prison film
+    "Q3634883":  "Supernatural",        # supernatural film
+    "Q80837":    "Supernatural",        # supernatural (general)
+    "Q7644030":  "Supernatural",        # supernatural fiction
+    "Q336144":   "Anthology",           # anthology film
+    "Q1067324":  "Exploitation",        # exploitation film
+    "Q883179":   "Exploitation",        # blaxploitation film
+    "Q535518":   "Exploitation",        # Nazi exploitation
+    "Q2292320":  "Exploitation",        # sexploitation film
+    "Q1474387":  "Exploitation",        # mondo film
+    "Q638364":   "Exploitation",        # midnight movie
+    "Q1935609":  "Propaganda",          # propaganda film
+    "Q3272147":  "Found Footage",       # found footage
+    "Q1941707":  "Mockbuster",          # mockbuster
+    "Q2254193":  "Revenge",             # rape and revenge film
+    "Q15898171": "Survival",            # survival film
+    "Q28026639": "Holiday",             # Christmas film
+    "Q116918819":"Holiday",             # Halloween film
+    "Q110593120":"Holiday",             # holiday-themed film
+    "Q2973201":  "Political",           # political film
+    "Q9259727":  "Religious",           # religious film
+    "Q115122793":"Religious",           # Christian film
+    "Q20442589": "LGBTQ+",             # LGBT-related film
+    "Q105320349":"LGBTQ+",             # gay-related film
+    "Q110876331":"LGBTQ+",             # lesbian-related film
+    "Q104097073":"LGBTQ+",             # transgender film
+    "Q103888910":"LGBTQ+",             # intersex film
+    "Q128149892":"LGBTQ+",             # queer film
+    "Q2724311":  "LGBTQ+",             # new queer cinema
+    "Q223770":   "B Movie",             # B movie
+    "Q1117103":  "B Movie",             # Z movie
+    "Q506240":   "TV Movie",            # television film
+    "Q226730":   "Silent Film",         # silent film
+    "Q20667187": "Silent Film",         # silent short film
+    "Q731194":   "Crime",               # yakuza film
+    "Q895583":   "Sports",              # boxing film
+    "Q3076696":  "Sports",              # association football film
+    "Q111278985":"Sports",              # American football film
+    "Q111279477":"Sports",              # athletics film
+    "Q108212954":"Sports",              # ice hockey film
+    "Q108258724":"Sports",              # bandy film
+    "Q2281511":  "Sports",              # spokon
+    "Q2075808":  "Romance",             # chick flick
+    "Q47009776": "Science Fiction",     # apocalyptic film
+    "Q819652":   "Adventure",           # mountain film
+    "Q2002987":  "Art Film",            # Novo Cinema
+    "Q1352102":  "Art Film",            # Free Cinema
+    "Q193541":   "Art Film",            # French New Wave
+    "Q13209138": "Art Film",            # auteur film
+    "Q858436":   "Art Film",            # neorealism
+    "Q1108032":  "Independent",         # mumblecore
+    "Q3786423":  "Horror",              # home invasion
+    "Q798555":   "Horror",              # backwoods film
+    "Q5032666":  "Horror",              # cannibal boom
+    "Q1723850":  "Horror",              # cannibal film
+    "Q7256286":  "Horror",              # psycho-biddy
+    "Q882006":   "Drama",               # rubble film
+    "Q304538":   "Drama",               # Heimatfilm
+    "Q2096046":  "Documentary",         # city symphony film
+    "Q457832":   "Comedy",              # stoner film
+    "Q2331945":  "Comedy",              # high school comedy
+    "Q18355406": "Horror",              # Satanic film
+    "Q1194365":  "Erotic",              # pink film
+    "Q2000136":  "Erotic",              # softcore pornography
+    "Q1476435":  "Erotic",              # Golden Age of Porn
+    "Q10475300": "Animation",           # puppet film
+    "Q7189589":  "Comedy",              # physical comedy
+    "Q37450532": "Drama",               # Drame
+    "Q3648909":  "Documentary",         # popular science film
+    "Q6804274":  "Western",             # Australian Western
+    "Q116771830":"Western",             # Goulash Western
+    "Q116771781":"Western",             # Eurowestern
+}
+
+
+def populate_genre_mapping(conn: sqlite3.Connection):
+    """Populate the genre_mapping table with canonical genre mappings across IMDb, TMDB, and Wikidata."""
+    log.info("Populating genre_mapping table…")
+    conn.execute("DELETE FROM genre_mapping")
+
+    # IMDb genres – use the complete official list (IMDB_GENRES) *plus*
+    # any extra genres that already appear in the database.
+    imdb_genres = set(IMDB_GENRES)
+    for row in conn.execute(
+        "SELECT DISTINCT genres FROM titles WHERE genres IS NOT NULL AND genres != ''"
+    ).fetchall():
+        for g in row["genres"].split(","):
+            g = g.strip()
+            if g and g != "\\N":
+                imdb_genres.add(g)
+    for genre in sorted(imdb_genres):
+        canonical = GENRE_ALIAS.get(genre, genre)
+        conn.execute(
+            "INSERT OR IGNORE INTO genre_mapping (canonical_name, source, source_id, source_label) VALUES (?, 'imdb', ?, ?)",
+            (canonical, genre, genre),
+        )
+
+    # TMDB genres (movie + TV)
+    for tmdb_id, name in _TMDB_GENRE_MAP.items():
+        canonical = GENRE_ALIAS.get(name, name)
+        conn.execute(
+            "INSERT OR IGNORE INTO genre_mapping (canonical_name, source, source_id, source_label) VALUES (?, 'tmdb', ?, ?)",
+            (canonical, str(tmdb_id), name),
+        )
+
+    # Wikidata genres
+    for qid, name in _WD_GENRE_MAP.items():
+        canonical = GENRE_ALIAS.get(name, name)
+        conn.execute(
+            "INSERT OR IGNORE INTO genre_mapping (canonical_name, source, source_id, source_label) VALUES (?, 'wikidata', ?, ?)",
+            (canonical, qid, name),
+        )
+
+    count = conn.execute("SELECT COUNT(*) FROM genre_mapping").fetchone()[0]
+    conn.commit()
+    log.info("Genre mapping: %d entries stored.", count)
+
+
+# ── Composite rating ──────────────────────────────────────
+
+def composite_rating(imdb_rating: float | None, imdb_votes: int | None,
+                     tmdb_average: float | None, tmdb_votes: int | None) -> float | None:
+    """Compute a weighted composite rating from IMDb and TMDB scores.
+
+    Both are on a 1-10 scale. TMDB vote_average is already 0-10.
+    We use a Bayesian-weighted mean, favoring the source with more votes.
+    Returns a float on a 0-10 scale, or None if no ratings available.
+    """
+    scores = []
+    if imdb_rating and imdb_votes and imdb_votes > 0:
+        scores.append((imdb_rating, imdb_votes))
+    if tmdb_average and tmdb_votes and tmdb_votes > 0:
+        scores.append((tmdb_average, tmdb_votes))
+
+    if not scores:
+        return None
+
+    # Weighted average by vote count
+    total_weight = sum(votes for _, votes in scores)
+    weighted_sum = sum(rating * votes for rating, votes in scores)
+    return round(weighted_sum / total_weight, 2) if total_weight > 0 else None
+
+
+def compute_composite_ratings(conn: sqlite3.Connection):
+    """Compute and store composite ratings for all enriched titles."""
+    log.info("Computing composite ratings…")
+
+    # Ensure the column exists
+    try:
+        conn.execute("ALTER TABLE title_enrichment ADD COLUMN composite_rating REAL")
+    except sqlite3.OperationalError:
+        pass  # column already exists
+
+    rows = conn.execute(
+        """SELECT e.tconst, r.averageRating, r.numVotes,
+                  e.tmdb_vote_average, e.tmdb_vote_count
+           FROM title_enrichment e
+           LEFT JOIN ratings r ON e.tconst = r.tconst"""
+    ).fetchall()
+
+    updated = 0
+    for row in rows:
+        rating = composite_rating(
+            row["averageRating"], row["numVotes"],
+            row["tmdb_vote_average"], row["tmdb_vote_count"],
+        )
+        if rating is not None:
+            conn.execute(
+                "UPDATE title_enrichment SET composite_rating = ? WHERE tconst = ?",
+                (rating, row["tconst"]),
+            )
+            updated += 1
+
+    conn.commit()
+    log.info("Composite ratings: %d titles updated.", updated)
+
+
+# ── CLI ─────────────────────────────────────────────────────
+
+def _format_duration(seconds: float) -> str:
+    """Human-readable duration."""
+    h, rem = divmod(int(seconds), 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f"{h}h{m:02d}m"
+    if m:
+        return f"{m}m{s:02d}s"
+    return f"{s}s"
+
+
+def _batch_enrich(
+    conn: sqlite3.Connection,
+    ids: list[str],
+    enrich_fn,           # enrich_title or enrich_person
+    *,
+    force: bool = False,
+    label: str = "batch",
+    progress_every: int = 25,
+):
+    """Generic batch enrichment with progress, ETA, and safe interruption.
+
+    Each item is committed individually by the enrich_fn, so we can stop
+    at any time with Ctrl+C and pick up where we left off.
+    """
+    total = len(ids)
+    enriched = 0
+    skipped = 0
+    failed = 0
+    t0 = time.time()
+
+    for i, item_id in enumerate(ids, 1):
+        try:
+            result = enrich_fn(conn, item_id, force=force)
+            if result:
+                enriched += 1
+            else:
+                skipped += 1
+        except KeyboardInterrupt:
+            elapsed = time.time() - t0
+            log.info(
+                "\n⏸  Interrupted after %s! %d/%d done (enriched=%d, skipped=%d, failed=%d)."
+                "\n   Run the same command again to continue — already-enriched items are skipped automatically.",
+                _format_duration(elapsed), i - 1, total, enriched, skipped, failed,
+            )
+            return enriched, skipped, failed
+        except Exception:
+            log.exception("Failed to enrich %s", item_id)
+            failed += 1
+
+        # Progress + ETA
+        if i % progress_every == 0 or i == total:
+            elapsed = time.time() - t0
+            rate = i / elapsed if elapsed > 0 else 0
+            remaining = (total - i) / rate if rate > 0 else 0
+            log.info(
+                "  [%s] %d/%d  (enriched=%d, skip=%d, fail=%d)  "
+                "%.1f/s  elapsed %s  ETA %s",
+                label, i, total, enriched, skipped, failed,
+                rate, _format_duration(elapsed), _format_duration(remaining),
+            )
+
+    elapsed = time.time() - t0
+    log.info(
+        "✅ [%s] Finished %d items in %s (enriched=%d, skipped=%d, failed=%d)",
+        label, total, _format_duration(elapsed), enriched, skipped, failed,
+    )
+    return enriched, skipped, failed
+
+
+# ── Movie-only filter ───────────────────────────────────────
+
+MOVIE_TYPES = ("movie", "tvMovie")      # no tvSeries, tvEpisode, video, short
+
+
+def _already_enriched(conn, table: str, id_col: str) -> set[str]:
+    """Return set of already-enriched IDs from a table."""
+    return {r[id_col] for r in conn.execute(f"SELECT {id_col} FROM {table}").fetchall()}
+
+
+# ── Status dashboard ────────────────────────────────────────
+
+def _show_status(conn):
+    """Print a dashboard of enrichment progress and estimates."""
+    te = conn.execute("SELECT count(*) FROM title_enrichment").fetchone()[0]
+    pe = conn.execute("SELECT count(*) FROM person_enrichment").fetchone()[0]
+    watched = conn.execute("SELECT count(*) FROM titles WHERE isWatched = 1").fetchone()[0]
+    movies_total = conn.execute(
+        "SELECT count(*) FROM titles WHERE titleType IN ('movie','tvMovie')"
+    ).fetchone()[0]
+    persons_total = conn.execute("SELECT count(*) FROM persons").fetchone()[0]
+
+    # New enrichment table counts
+    recs = conn.execute("SELECT count(*) FROM title_recommendations").fetchone()[0]
+    wd_genres = conn.execute("SELECT count(DISTINCT tconst) FROM title_wikidata_genres").fetchone()[0]
+    awards = conn.execute("SELECT count(*) FROM title_awards").fetchone()[0]
+    reviews = conn.execute("SELECT count(*) FROM title_review_scores").fetchone()[0]
+    genre_map = conn.execute("SELECT count(*) FROM genre_mapping").fetchone()[0]
+    with_wikidata = conn.execute(
+        "SELECT count(*) FROM title_enrichment WHERE wikidata_id IS NOT NULL"
+    ).fetchone()[0]
+    with_composite = conn.execute(
+        "SELECT count(*) FROM title_enrichment WHERE composite_rating IS NOT NULL"
+    ).fetchone()[0]
+
+    # Phase 1: watched movies not yet enriched
+    p1 = conn.execute("""
+        SELECT count(*) FROM titles
+        WHERE isWatched = 1 AND tconst NOT IN (SELECT tconst FROM title_enrichment)
+    """).fetchone()[0]
+
+    # Phase 2: filmography movies of enriched persons
+    p2 = conn.execute("""
+        SELECT count(DISTINCT pr.tconst)
+        FROM person_enrichment pe
+        JOIN principals pr ON pr.nconst = pe.nconst
+        JOIN titles t ON t.tconst = pr.tconst
+        WHERE t.titleType IN ('movie','tvMovie')
+          AND t.tconst NOT IN (SELECT tconst FROM title_enrichment)
+    """).fetchone()[0]
+
+    # Phase 3: persons from enriched titles not yet enriched
+    p3 = conn.execute("""
+        SELECT count(DISTINCT pr.nconst)
+        FROM title_enrichment te
+        JOIN principals pr ON pr.tconst = te.tconst
+        JOIN titles t ON t.tconst = te.tconst
+        WHERE t.titleType IN ('movie','tvMovie')
+          AND pr.nconst NOT IN (SELECT nconst FROM person_enrichment)
+    """).fetchone()[0]
+
+    # Phase 4: all remaining movies
+    p4 = conn.execute("""
+        SELECT count(*) FROM titles
+        WHERE titleType IN ('movie','tvMovie')
+          AND tconst NOT IN (SELECT tconst FROM title_enrichment)
+    """).fetchone()[0]
+
+    # Phase 5: Wikidata enrichment remaining
+    p5 = conn.execute("""
+        SELECT count(*) FROM title_enrichment
+        WHERE wikidata_id IS NOT NULL
+          AND tconst NOT IN (SELECT DISTINCT tconst FROM title_wikidata_genres)
+    """).fetchone()[0]
+
+    print(f"""
+╔══════════════════════════════════════════════════════════════╗
+║                  ENRICHMENT STATUS                          ║
+╠══════════════════════════════════════════════════════════════╣
+║  Titles enriched:   {te:>8,}  / {movies_total:>10,} movies     ║
+║  Persons enriched:  {pe:>8,}  / {persons_total:>10,} persons   ║
+║  Watched titles:    {watched:>8,}                               ║
+╠══════════════════════════════════════════════════════════════╣
+║  ADDITIONAL DATA                                            ║
+╠──────────────────────────────────────────────────────────────╣
+║  TMDB recommendations:     {recs:>7,} links                    ║
+║  Wikidata IDs available:   {with_wikidata:>7,}                          ║
+║  Wikidata genres enriched: {wd_genres:>7,} titles                   ║
+║  Awards (won+nominated):   {awards:>7,}                          ║
+║  Review scores:            {reviews:>7,}                          ║
+║  Genre mappings:           {genre_map:>7,}                          ║
+║  Composite ratings:        {with_composite:>7,}                          ║
+╠══════════════════════════════════════════════════════════════╣
+║  ENRICHMENT PHASES          Remaining    Est. time          ║
+╠══════════════════════════════════════════════════════════════╣
+║  P1  Watched titles          {p1:>7,}     {_format_duration(p1 * 1.5):>8}          ║
+║  P2  Filmography titles      {p2:>7,}     {_format_duration(p2 * 1.5):>8}          ║
+║  P3  Cast of enriched films  {p3:>7,}     {_format_duration(p3 * 1.0):>8}          ║
+║  P4  All remaining movies    {p4:>7,}     {_format_duration(p4 * 1.5):>8}          ║
+║  P5  Wikidata enrichment     {p5:>7,}     {_format_duration(p5 * 1.5):>8}          ║
+╠══════════════════════════════════════════════════════════════╣
+║  Use --expand to run P2→P3 in a loop (graph expansion)     ║
+║  Use --all-movies for P4 (complete DB coverage)             ║
+║  Use --batch-wikidata for P5 (Wikidata genres/awards)       ║
+║  Use --genres to populate genre mapping table               ║
+║  Use --composite to compute composite ratings               ║
+║  Use --auto to run everything continuously                  ║
+╚══════════════════════════════════════════════════════════════╝
+""")
+
+
+# ── Collectors ──────────────────────────────────────────────
+
+def _collect_titles(conn, args) -> list[str]:
+    """Build the list of title IDs to enrich."""
+    titles = list(args.titles or [])
+    already = _already_enriched(conn, "title_enrichment", "tconst") if not args.force else set()
+
+    if args.all_watched or args.batch_titles:
+        rows = conn.execute("SELECT tconst FROM titles WHERE isWatched = 1 ORDER BY tconst").fetchall()
+        all_tconsts = [r["tconst"] for r in rows if r["tconst"] not in already]
+        total_watched = len(rows)
+        log.info("Watched titles: %d total, %d already enriched, %d remaining.",
+                 total_watched, total_watched - len(all_tconsts), len(all_tconsts))
+        if args.batch_size > 0:
+            all_tconsts = all_tconsts[:args.batch_size]
+        titles.extend(all_tconsts)
+
+    return titles
+
+
+def _collect_persons(conn, args) -> list[str]:
+    """Build the list of person IDs to enrich."""
+    persons = list(args.persons or [])
+    already = _already_enriched(conn, "person_enrichment", "nconst") if not args.force else set()
+
+    if args.batch_persons:
+        rows = conn.execute("""
+            SELECT DISTINCT p.nconst
+            FROM principals pr
+            JOIN titles t ON t.tconst = pr.tconst
+            JOIN persons p ON p.nconst = pr.nconst
+            WHERE t.isWatched = 1
+            ORDER BY p.creditCount DESC, p.nconst
+        """).fetchall()
+        all_nconsts = [r["nconst"] for r in rows if r["nconst"] not in already]
+        log.info("Persons in watched titles: %d total, %d remaining.",
+                 len(rows), len(all_nconsts))
+        if args.batch_size > 0:
+            all_nconsts = all_nconsts[:args.batch_size]
+        persons.extend(all_nconsts)
+
+    return persons
+
+
+def _collect_expand_titles(conn, batch_size: int) -> list[str]:
+    """Filmography expansion: movies of enriched persons not yet enriched.
+
+    Ordered by how many enriched persons appear in each title (most connected first),
+    so we enrich the most recommendation-relevant movies first.
+    """
+    already = _already_enriched(conn, "title_enrichment", "tconst")
+    rows = conn.execute("""
+        SELECT pr.tconst, count(DISTINCT pr.nconst) as person_count
+        FROM person_enrichment pe
+        JOIN principals pr ON pr.nconst = pe.nconst
+        JOIN titles t ON t.tconst = pr.tconst
+        WHERE t.titleType IN ('movie', 'tvMovie')
+        GROUP BY pr.tconst
+        ORDER BY person_count DESC, pr.tconst
+    """).fetchall()
+    result = [r["tconst"] for r in rows if r["tconst"] not in already]
+    total = len(result)
+    if batch_size > 0:
+        result = result[:batch_size]
+    log.info("Filmography titles: %d remaining (batch %d).", total, len(result))
+    return result
+
+
+def _collect_expand_persons(conn, batch_size: int) -> list[str]:
+    """Graph expansion: persons from enriched movies not yet enriched.
+
+    Ordered by creditCount (most prolific first) for recommendation value.
+    """
+    already = _already_enriched(conn, "person_enrichment", "nconst")
+    rows = conn.execute("""
+        SELECT DISTINCT p.nconst
+        FROM title_enrichment te
+        JOIN principals pr ON pr.tconst = te.tconst
+        JOIN titles t ON t.tconst = te.tconst
+        JOIN persons p ON p.nconst = pr.nconst
+        WHERE t.titleType IN ('movie', 'tvMovie')
+        ORDER BY p.creditCount DESC, p.nconst
+    """).fetchall()
+    result = [r["nconst"] for r in rows if r["nconst"] not in already]
+    total = len(result)
+    if batch_size > 0:
+        result = result[:batch_size]
+    log.info("Persons in enriched movies: %d remaining (batch %d).", total, len(result))
+    return result
+
+
+def _collect_all_movies(conn, batch_size: int) -> list[str]:
+    """All movies in the DB not yet enriched, ordered by numVotes desc."""
+    already = _already_enriched(conn, "title_enrichment", "tconst")
+    rows = conn.execute("""
+        SELECT t.tconst FROM titles t
+        LEFT JOIN ratings r ON r.tconst = t.tconst
+        WHERE t.titleType IN ('movie', 'tvMovie')
+        ORDER BY COALESCE(r.numVotes, 0) DESC, t.tconst
+    """).fetchall()
+    result = [r["tconst"] for r in rows if r["tconst"] not in already]
+    total = len(result)
+    if batch_size > 0:
+        result = result[:batch_size]
+    log.info("All movies: %d remaining (batch %d).", total, len(result))
+    return result
+
+
+# ── Auto / Expand loops ────────────────────────────────────
+
+def _run_expand_loop(conn, batch_size: int, force: bool = False):
+    """Alternate between filmography titles and their persons until nothing remains.
+
+    This is the graph expansion loop:
+    1. Enrich movies of enriched persons (filmographies)
+    2. Enrich persons from enriched movies (new cast/crew)
+    3. Repeat — each round discovers more movies → more persons → more movies…
+    """
+    round_num = 0
+    while True:
+        round_num += 1
+        log.info("━━━ EXPAND round %d ━━━", round_num)
+
+        # Titles from enriched persons' filmographies
+        titles = _collect_expand_titles(conn, batch_size)
+        if titles:
+            log.info("Round %d: enriching %d filmography titles…", round_num, len(titles))
+            _batch_enrich(conn, titles, enrich_title, force=force, label=f"expand-titles-r{round_num}")
+        else:
+            log.info("Round %d: no new filmography titles.", round_num)
+
+        # Persons from enriched titles
+        persons = _collect_expand_persons(conn, batch_size)
+        if persons:
+            log.info("Round %d: enriching %d new persons…", round_num, len(persons))
+            _batch_enrich(conn, persons, enrich_person, force=force, label=f"expand-persons-r{round_num}")
+        else:
+            log.info("Round %d: no new persons.", round_num)
+
+        if not titles and not persons:
+            log.info("✅ Expand complete — no more connected movies/persons to discover.")
+            break
+
+
+def _run_auto(conn, batch_size: int, force: bool = False):
+    """Run the full enrichment pipeline unattended:
+
+    1. Watched titles (if any remaining)
+    2. Persons from watched titles (if any remaining)
+    3. Graph expansion loop (filmographies ↔ cast)
+    4. All remaining movies by popularity
+    """
+    log.info("════ AUTO MODE ════  Ctrl+C to stop anytime, re-run to continue.")
+
+    # Step 1: watched titles
+    already_t = _already_enriched(conn, "title_enrichment", "tconst")
+    watched = [r["tconst"] for r in conn.execute(
+        "SELECT tconst FROM titles WHERE isWatched = 1 ORDER BY tconst"
+    ).fetchall() if r["tconst"] not in already_t]
+    if watched:
+        log.info("AUTO step 1: %d watched titles remaining.", len(watched))
+        _batch_enrich(conn, watched, enrich_title, force=force, label="auto-watched")
+
+    # Step 2: persons from watched titles
+    already_p = _already_enriched(conn, "person_enrichment", "nconst")
+    watched_persons = [r["nconst"] for r in conn.execute("""
+        SELECT DISTINCT p.nconst FROM principals pr
+        JOIN titles t ON t.tconst = pr.tconst
+        JOIN persons p ON p.nconst = pr.nconst
+        WHERE t.isWatched = 1
+        ORDER BY p.creditCount DESC
+    """).fetchall() if r["nconst"] not in already_p]
+    if watched_persons:
+        log.info("AUTO step 2: %d persons from watched titles remaining.", len(watched_persons))
+        _batch_enrich(conn, watched_persons, enrich_person, force=force, label="auto-watched-persons")
+
+    # Step 3: graph expansion
+    log.info("AUTO step 3: graph expansion (filmographies ↔ cast)…")
+    _run_expand_loop(conn, batch_size, force=force)
+
+    # Step 4: all remaining movies by popularity
+    remaining = _collect_all_movies(conn, batch_size=0)
+    if remaining:
+        log.info("AUTO step 4: %d remaining movies in DB.", len(remaining))
+        _batch_enrich(conn, remaining, enrich_title, force=force, label="auto-all-movies")
+
+    # Step 5: Wikidata enrichment for titles with wikidata_id
+    wd_rows = conn.execute("""
+        SELECT te.tconst FROM title_enrichment te
+        WHERE te.wikidata_id IS NOT NULL
+          AND te.tconst NOT IN (SELECT DISTINCT tconst FROM title_wikidata_genres)
+        ORDER BY te.tconst
+    """).fetchall()
+    wd_ids = [r["tconst"] for r in wd_rows]
+    if wd_ids:
+        log.info("AUTO step 5: %d titles for Wikidata enrichment.", len(wd_ids))
+        _batch_enrich(conn, wd_ids, enrich_title_wikidata, force=force, label="auto-wikidata")
+
+    # Step 6: Genre mapping + composite ratings
+    log.info("AUTO step 6: genre mapping + composite ratings…")
+    populate_genre_mapping(conn)
+    compute_composite_ratings(conn)
+
+    log.info("════ AUTO COMPLETE ════")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Enrich titles and persons with TMDB + DDD data.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  # See what's enriched and what remains
+  python 05_enrich.py --status
+
+  # Enrich specific titles/persons
+  python 05_enrich.py --titles tt0120338 tt0093773
+  python 05_enrich.py --persons nm0000138 nm0000093
+
+  # Enrich all watched titles / persons from watched titles
+  python 05_enrich.py --batch-titles
+  python 05_enrich.py --batch-persons
+
+  # Expand: enrich filmographies of known persons, then their cast, repeat
+  python 05_enrich.py --expand
+  python 05_enrich.py --expand --batch-size 1000
+
+  # All remaining movies in the DB (by popularity)
+  python 05_enrich.py --all-movies --batch-size 1000
+
+  # Full autopilot: watched → persons → expand → all movies
+  python 05_enrich.py --auto
+
+  # Wikidata enrichment (genres, awards, review scores)
+  python 05_enrich.py --batch-wikidata
+  python 05_enrich.py --batch-wikidata --batch-size 100
+
+  # Populate genre mapping across IMDb/TMDB/Wikidata
+  python 05_enrich.py --genres
+
+  # Compute composite IMDb+TMDB ratings
+  python 05_enrich.py --composite
+
+  # Preview without API calls
+  python 05_enrich.py --expand --dry-run
+
+Rate limits:
+  TMDB: ~4 req/s (40 per 10s). Each person = 2 calls, each title = 2-4 calls.
+  Estimated speeds: ~1 person/s, ~0.7 titles/s.
+  HTTP 429 responses trigger automatic backoff + retry.
+  Press Ctrl+C to stop anytime — progress is saved after every item.
+  Re-run the same command to continue where you left off.
+""",
+    )
+    parser.add_argument("--titles", nargs="*", metavar="TCONST", help="Title IDs to enrich")
+    parser.add_argument("--persons", nargs="*", metavar="NCONST", help="Person IDs to enrich")
+    parser.add_argument("--all-watched", action="store_true", help="Enrich all watched titles (alias for --batch-titles)")
+    parser.add_argument("--batch-persons", action="store_true",
+                        help="Persons from watched titles (ordered by credit count)")
+    parser.add_argument("--batch-titles", action="store_true",
+                        help="All watched titles")
+    parser.add_argument("--expand", action="store_true",
+                        help="Graph expansion: filmographies of enriched persons → their cast → repeat")
+    parser.add_argument("--all-movies", action="store_true",
+                        help="All movies in the DB (by popularity), excluding TV series/episodes")
+    parser.add_argument("--auto", action="store_true",
+                        help="Full autopilot: watched→persons→expand→all movies")
+    parser.add_argument("--batch-wikidata", action="store_true",
+                        help="Enrich titles with Wikidata data (genres, awards, review scores)")
+    parser.add_argument("--genres", action="store_true",
+                        help="Populate genre mapping table across IMDb/TMDB/Wikidata")
+    parser.add_argument("--composite", action="store_true",
+                        help="Compute composite IMDb+TMDB ratings for all enriched titles")
+    parser.add_argument("--status", action="store_true",
+                        help="Show enrichment progress dashboard")
+    parser.add_argument("--batch-size", type=int, default=500,
+                        help="Max items per batch (default 500, 0=unlimited)")
+    parser.add_argument("--force", action="store_true", help="Re-enrich even if already cached")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Show what would be done without calling APIs")
+    args = parser.parse_args()
+
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 30000")
+    conn.row_factory = sqlite3.Row
+    ensure_schema(conn)
+
+    # ── Status ──
+    if args.status:
+        _show_status(conn)
+        conn.close()
+        return
+
+    # ── Auto mode ──
+    if args.auto:
+        if args.dry_run:
+            _show_status(conn)
+            log.info("[DRY RUN] --auto would run all phases above until complete.")
+            conn.close()
+            return
+        _run_auto(conn, args.batch_size, force=args.force)
+        conn.close()
+        return
+
+    # ── Expand mode ──
+    if args.expand:
+        if args.dry_run:
+            titles = _collect_expand_titles(conn, args.batch_size)
+            persons = _collect_expand_persons(conn, args.batch_size)
+            log.info("[DRY RUN] --expand would enrich %d titles + %d persons this round.", len(titles), len(persons))
+            est = len(titles) * 1.5 + len(persons) * 1.0
+            log.info("  Estimated time for this round: %s", _format_duration(est))
+            conn.close()
+            return
+        _run_expand_loop(conn, args.batch_size, force=args.force)
+        conn.close()
+        return
+
+    # ── All movies ──
+    if args.all_movies:
+        movies = _collect_all_movies(conn, args.batch_size)
+        if args.dry_run:
+            log.info("[DRY RUN] Would enrich %d movies.", len(movies))
+            log.info("  Estimated time: %s", _format_duration(len(movies) * 1.5))
+            conn.close()
+            return
+        if movies:
+            log.info("Enriching %d movies…  (Ctrl+C to stop, re-run to continue)", len(movies))
+            _batch_enrich(conn, movies, enrich_title, force=args.force, label="all-movies")
+        else:
+            log.info("No movies remaining to enrich.")
+        conn.close()
+        return
+
+    # ── Wikidata enrichment ──
+    if args.batch_wikidata:
+        # Find titles with wikidata_id but no Wikidata enrichment yet
+        rows = conn.execute("""
+            SELECT te.tconst FROM title_enrichment te
+            WHERE te.wikidata_id IS NOT NULL
+              AND te.tconst NOT IN (SELECT DISTINCT tconst FROM title_wikidata_genres)
+            ORDER BY te.tconst
+        """).fetchall()
+        ids = [r["tconst"] for r in rows]
+        total = len(ids)
+        if args.batch_size > 0:
+            ids = ids[:args.batch_size]
+        if args.dry_run:
+            log.info("[DRY RUN] Would enrich %d / %d titles with Wikidata data.", len(ids), total)
+            log.info("  Estimated time: %s", _format_duration(len(ids) * 1.5))
+            conn.close()
+            return
+        if ids:
+            log.info("Wikidata enrichment: %d titles (of %d remaining)…", len(ids), total)
+            _batch_enrich(conn, ids, enrich_title_wikidata, force=args.force, label="wikidata")
+        else:
+            log.info("No titles remaining for Wikidata enrichment.")
+        conn.close()
+        return
+
+    # ── Genre mapping ──
+    if args.genres:
+        populate_genre_mapping(conn)
+        conn.close()
+        return
+
+    # ── Composite ratings ──
+    if args.composite:
+        compute_composite_ratings(conn)
+        conn.close()
+        return
+
+    # ── Manual / batch modes ──
+    titles = _collect_titles(conn, args)
+    persons = _collect_persons(conn, args)
+
+    ran_batch = args.all_watched or args.batch_titles or args.batch_persons
+    if not titles and not persons:
+        if ran_batch:
+            log.info("✅ Nothing left to enrich — all items already processed.")
+        else:
+            parser.print_help()
+        conn.close()
+        return
+
+    # ── Dry run ──
+    if args.dry_run:
+        if titles:
+            log.info("[DRY RUN] Would enrich %d titles.", len(titles))
+            log.info("  Estimated time: %s  (~2 TMDB + 1-2 DDD calls each)", _format_duration(len(titles) * 1.5))
+        if persons:
+            log.info("[DRY RUN] Would enrich %d persons.", len(persons))
+            log.info("  Estimated time: %s  (~2 TMDB calls each)", _format_duration(len(persons) * 1.0))
+        conn.close()
+        return
+
+    # ── Titles ──
+    if titles:
+        log.info("Enriching %d titles…  (Ctrl+C to stop, re-run to continue)", len(titles))
+        _batch_enrich(conn, titles, enrich_title, force=args.force, label="titles")
+
+    # ── Persons ──
+    if persons:
+        log.info("Enriching %d persons…  (Ctrl+C to stop, re-run to continue)", len(persons))
+        _batch_enrich(conn, persons, enrich_person, force=args.force, label="persons")
+
+    conn.close()
+    log.info("Done.")
+
+
+if __name__ == "__main__":
+    main()

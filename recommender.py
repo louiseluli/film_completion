@@ -1,0 +1,1031 @@
+"""
+recommender.py – Similarity engine with MMR diversity re-ranking
+              and personalised recommendation sections.
+
+This module provides two main public functions:
+
+    get_similar(conn, tconst, n=12)
+        → list of similar titles for a given title (for title detail page)
+
+    get_personalised_recommendations(conn, n=30)
+        → dict with themed recommendation sections (for discover page)
+
+Architecture:
+    - Feature vectors are loaded from `title_features` table (pre-built
+      by 06_build_features.py).
+    - Two-tier loading: query features + SQL-prefiltered unwatched candidates.
+    - Weighted cosine similarity across 5 feature components.
+    - MMR (Maximal Marginal Relevance) for diversity re-ranking.
+    - Popularity de-biasing to avoid recommending only blockbusters.
+    - Recommends only UNWATCHED titles (from the full 3M+ feature pool).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+import sqlite3
+import time
+from functools import lru_cache
+from typing import Any
+
+import numpy as np
+from sklearn.metrics.pairwise import cosine_similarity
+from sklearn.preprocessing import normalize
+
+from config import (
+    DB_PATH,
+    RECOMMENDER_MMR_LAMBDA,
+    RECOMMENDER_POPULARITY_ALPHA,
+    RECOMMENDER_WEIGHTS,
+    TMDB_IMAGE_BASE,
+)
+
+log = logging.getLogger(__name__)
+
+# ── Constants ────────────────────────────────────────────
+
+COMPONENT_NAMES = ["genre", "keyword", "text", "metadata", "person"]
+BLOB_COLS = ["genre_vector", "keyword_vector", "text_embedding", "metadata_vector"]
+
+
+# ── Feature Loading ─────────────────────────────────────
+
+# Movie types we recommend (no TV episodes, shorts, etc.)
+_MOVIE_TYPES = ("movie", "tvMovie", "tvMiniSeries", "tvSeries")
+
+
+def _load_features_for(conn: sqlite3.Connection, tconsts: list[str] | set[str]) -> dict[str, dict]:
+    """Load feature vectors for a specific set of tconsts.
+
+    Returns: {tconst: {genre_vector: np.array, keyword_vector: ..., ...}}
+    """
+    if not tconsts:
+        return {}
+
+    target_list = list(tconsts)
+    features: dict[str, dict] = {}
+    batch_size = 500
+    for i in range(0, len(target_list), batch_size):
+        batch = target_list[i:i + batch_size]
+        placeholders = ",".join("?" * len(batch))
+        rows = conn.execute(f"""
+            SELECT tconst, genre_vector, keyword_vector, text_embedding,
+                   metadata_vector, person_set
+            FROM title_features
+            WHERE tconst IN ({placeholders})
+        """, batch).fetchall()
+
+        for r in rows:
+            feature = {}
+            for col in BLOB_COLS:
+                blob = r[col]
+                if blob is not None:
+                    feature[col] = np.frombuffer(blob, dtype=np.float32).copy()
+                else:
+                    feature[col] = None
+            ps = r["person_set"]
+            feature["person_set"] = json.loads(ps) if ps else []
+            features[r["tconst"]] = feature
+
+    log.debug("Loaded features for %d / %d requested tconsts", len(features), len(target_list))
+    return features
+
+
+def _find_unwatched_candidates(
+    conn: sqlite3.Connection,
+    query_tconst: str,
+    limit: int = 5000,
+) -> list[str]:
+    """Find unwatched candidate movies pre-filtered by genre overlap + quality.
+
+    Uses SQL to narrow the 3M+ feature pool down to a manageable set
+    of candidates (~1-5K) that share genres with the query title and
+    have decent ratings. Only candidates with existing features are returned.
+    """
+    row = conn.execute("SELECT genres FROM titles WHERE tconst = ?",
+                       (query_tconst,)).fetchone()
+    if not row or not row[0]:
+        # Fallback: top-rated unwatched movies with features
+        rows = conn.execute("""
+            SELECT t.tconst
+            FROM titles t
+            JOIN ratings r ON r.tconst = t.tconst
+            JOIN title_features tf ON tf.tconst = t.tconst
+            WHERE t.isWatched = 0
+              AND t.titleType IN ('movie', 'tvMovie', 'tvMiniSeries', 'tvSeries')
+              AND r.averageRating >= 6.0
+              AND r.numVotes >= 1000
+            ORDER BY r.averageRating DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+        return [r[0] for r in rows]
+
+    query_genres = [g.strip() for g in row[0].split(",") if g.strip()]
+    if not query_genres:
+        return []
+
+    # Build genre-overlap filter
+    genre_clauses = " OR ".join(["t.genres LIKE ?" for _ in query_genres])
+    genre_params = [f"%{g}%" for g in query_genres]
+
+    rows = conn.execute(f"""
+        SELECT t.tconst
+        FROM titles t
+        JOIN ratings r ON r.tconst = t.tconst
+        JOIN title_features tf ON tf.tconst = t.tconst
+        WHERE t.isWatched = 0
+          AND t.titleType IN ('movie', 'tvMovie', 'tvMiniSeries', 'tvSeries')
+          AND ({genre_clauses})
+          AND r.averageRating >= 5.0
+          AND r.numVotes >= 500
+        ORDER BY r.numVotes DESC
+        LIMIT ?
+    """, genre_params + [limit]).fetchall()
+
+    candidates = [r[0] for r in rows]
+    log.debug("Found %d unwatched candidates for %s (genres: %s)",
+              len(candidates), query_tconst, ", ".join(query_genres))
+    return candidates
+
+
+def _load_watched_features(conn: sqlite3.Connection) -> dict[str, dict]:
+    """Load features for watched + enriched titles only (for taste profile)."""
+    enriched_set = {r[0] for r in conn.execute(
+        "SELECT tconst FROM title_enrichment"
+    ).fetchall()}
+    watched_set = {r[0] for r in conn.execute(
+        "SELECT tconst FROM titles WHERE isWatched = 1"
+    ).fetchall()}
+    return _load_features_for(conn, enriched_set | watched_set)
+
+
+def _load_watched_set(conn: sqlite3.Connection) -> set[str]:
+    """Get all tconsts the user has watched."""
+    rows = conn.execute("SELECT tconst FROM titles WHERE isWatched = 1").fetchall()
+    return {r[0] for r in rows}
+
+
+def _load_title_info(conn: sqlite3.Connection, tconsts: list[str]) -> dict[str, dict]:
+    """Load basic title info for a list of tconsts."""
+    if not tconsts:
+        return {}
+    placeholders = ",".join("?" * len(tconsts))
+    rows = conn.execute(f"""
+        SELECT t.tconst, t.primaryTitle, t.originalTitle, t.startYear,
+               t.titleType, t.genres, t.runtimeMinutes,
+               r.averageRating, r.numVotes, t.isWatched,
+               te.poster_path, te.overview, te.composite_rating,
+               te.original_language
+        FROM titles t
+        LEFT JOIN ratings r ON r.tconst = t.tconst
+        LEFT JOIN title_enrichment te ON te.tconst = t.tconst
+        WHERE t.tconst IN ({placeholders})
+    """, tconsts).fetchall()
+
+    result = {}
+    for r in rows:
+        result[r["tconst"]] = {
+            "tconst": r["tconst"],
+            "primaryTitle": r["primaryTitle"],
+            "originalTitle": r["originalTitle"],
+            "startYear": r["startYear"],
+            "titleType": r["titleType"],
+            "genres": r["genres"].split(",") if r["genres"] else [],
+            "runtimeMinutes": r["runtimeMinutes"],
+            "averageRating": r["averageRating"],
+            "numVotes": r["numVotes"],
+            "isWatched": bool(r["isWatched"]),
+            "posterUrl": f"{TMDB_IMAGE_BASE}w342{r['poster_path']}" if r["poster_path"] else None,
+            "overview": r["overview"] or "",
+            "compositeRating": r["composite_rating"],
+            "originalLanguage": r["original_language"],
+        }
+    return result
+
+
+# ── Similarity Computation ──────────────────────────────
+
+def _weighted_cosine_similarity(
+    query_features: dict,
+    candidate_features: dict,
+    weights: dict[str, float] | None = None,
+) -> float:
+    """Compute weighted cosine similarity across feature components.
+
+    Handles missing features gracefully: if a component is None in
+    either query or candidate, that component is skipped and the
+    remaining weights are re-normalized.
+    """
+    if weights is None:
+        weights = RECOMMENDER_WEIGHTS
+
+    total_weight = 0.0
+    total_sim = 0.0
+
+    blob_map = {
+        "genre": "genre_vector",
+        "keyword": "keyword_vector",
+        "text": "text_embedding",
+        "metadata": "metadata_vector",
+    }
+
+    for component, w in weights.items():
+        if component == "person":
+            # Jaccard similarity on person sets
+            q_persons = set(query_features.get("person_set", []))
+            c_persons = set(candidate_features.get("person_set", []))
+            if q_persons and c_persons:
+                intersection = len(q_persons & c_persons)
+                union = len(q_persons | c_persons)
+                sim = intersection / union if union > 0 else 0.0
+                total_sim += w * sim
+                total_weight += w
+        else:
+            col = blob_map.get(component)
+            if col is None:
+                continue
+            q_vec = query_features.get(col)
+            c_vec = candidate_features.get(col)
+            if q_vec is None or c_vec is None:
+                continue
+            # Ensure same dimensions (pad shorter with zeros)
+            if len(q_vec) != len(c_vec):
+                max_dim = max(len(q_vec), len(c_vec))
+                q_padded = np.zeros(max_dim, dtype=np.float32)
+                c_padded = np.zeros(max_dim, dtype=np.float32)
+                q_padded[:len(q_vec)] = q_vec
+                c_padded[:len(c_vec)] = c_vec
+                q_vec, c_vec = q_padded, c_padded
+
+            norm_q = np.linalg.norm(q_vec)
+            norm_c = np.linalg.norm(c_vec)
+            if norm_q > 0 and norm_c > 0:
+                sim = float(np.dot(q_vec, c_vec) / (norm_q * norm_c))
+                total_sim += w * sim
+                total_weight += w
+
+    if total_weight == 0:
+        return 0.0
+
+    # Re-normalize if some components were missing
+    return total_sim / total_weight
+
+
+def _popularity_debias(score: float, num_votes: int | None, alpha: float | None = None) -> float:
+    """De-bias similarity score by popularity.
+
+    Divides by log(1 + numVotes)^alpha so obscure titles get a slight
+    boost and blockbusters don't dominate.
+    """
+    if alpha is None:
+        alpha = RECOMMENDER_POPULARITY_ALPHA
+    if num_votes is None or num_votes <= 0:
+        return score
+    return score / (math.log1p(num_votes) ** alpha)
+
+
+# ── MMR Re-ranking ──────────────────────────────────────
+
+def _mmr_rerank(
+    query_features: dict,
+    candidates: list[tuple[str, float]],  # [(tconst, score), ...]
+    all_features: dict[str, dict],
+    n: int,
+    lambda_param: float | None = None,
+    genre_floor: int = 3,
+    language_floor: int = 2,
+    title_info: dict[str, dict] | None = None,
+) -> list[tuple[str, float]]:
+    """Maximal Marginal Relevance re-ranking for diversity.
+
+    λ=1.0 → pure relevance, λ=0.0 → maximum diversity.
+    Also enforces genre and language diversity floors.
+
+    Args:
+        query_features: Feature dict for the query title
+        candidates: Sorted list of (tconst, similarity_score)
+        all_features: Full feature dict for all titles
+        n: Number of results to return
+        lambda_param: MMR diversity parameter
+        genre_floor: Minimum number of distinct genres in results
+        language_floor: Minimum number of distinct languages in results
+        title_info: Optional title info dict for genre/language checking
+    """
+    if lambda_param is None:
+        lambda_param = RECOMMENDER_MMR_LAMBDA
+
+    if len(candidates) <= n:
+        return candidates
+
+    selected: list[tuple[str, float]] = []
+    remaining = list(candidates)
+    selected_genres: set[str] = set()
+    selected_languages: set[str] = set()
+
+    while len(selected) < n and remaining:
+        best_idx = -1
+        best_mmr = -float("inf")
+
+        for i, (tconst, rel_score) in enumerate(remaining):
+            # Relevance term
+            relevance = rel_score
+
+            # Redundancy term: max similarity to any already-selected item
+            redundancy = 0.0
+            if selected:
+                cand_feat = all_features.get(tconst, {})
+                for sel_t, _ in selected:
+                    sel_feat = all_features.get(sel_t, {})
+                    sim = _weighted_cosine_similarity(cand_feat, sel_feat)
+                    redundancy = max(redundancy, sim)
+
+            # MMR score
+            mmr = lambda_param * relevance - (1 - lambda_param) * redundancy
+
+            # Diversity bonus: boost titles with unseen genres/languages
+            if title_info and tconst in title_info:
+                info = title_info[tconst]
+                cand_genres = set(info.get("genres", []))
+                cand_lang = info.get("originalLanguage")
+
+                # Genre diversity boost
+                if len(selected_genres) < genre_floor and cand_genres - selected_genres:
+                    mmr += 0.05
+
+                # Language diversity boost
+                if (
+                    cand_lang
+                    and len(selected_languages) < language_floor
+                    and cand_lang not in selected_languages
+                ):
+                    mmr += 0.03
+
+            if mmr > best_mmr:
+                best_mmr = mmr
+                best_idx = i
+
+        if best_idx < 0:
+            break
+
+        sel_tconst, sel_score = remaining.pop(best_idx)
+        selected.append((sel_tconst, sel_score))
+
+        # Track diversity
+        if title_info and sel_tconst in title_info:
+            info = title_info[sel_tconst]
+            selected_genres.update(info.get("genres", []))
+            lang = info.get("originalLanguage")
+            if lang:
+                selected_languages.add(lang)
+
+    return selected
+
+
+# ── Match Reasons ───────────────────────────────────────
+
+def _compute_match_reasons(
+    query_features: dict,
+    candidate_features: dict,
+    query_info: dict | None = None,
+    candidate_info: dict | None = None,
+) -> list[str]:
+    """Generate human-readable match reasons for a similarity.
+
+    Returns up to 3 reasons sorted by relevance.
+    """
+    reasons = []
+
+    # Genre overlap
+    q_genres = set(query_info.get("genres", [])) if query_info else set()
+    c_genres = set(candidate_info.get("genres", [])) if candidate_info else set()
+    shared_genres = q_genres & c_genres
+    if shared_genres:
+        genres_str = ", ".join(sorted(shared_genres)[:3])
+        reasons.append(("genre", 0.9, f"Shared genres: {genres_str}"))
+
+    # Shared cast/crew
+    q_persons = set(query_features.get("person_set", []))
+    c_persons = set(candidate_features.get("person_set", []))
+    shared_persons = q_persons & c_persons
+    if shared_persons:
+        reasons.append(("person", 0.8, f"Shared cast/crew ({len(shared_persons)} in common)"))
+
+    # Similar era
+    if query_info and candidate_info:
+        q_year = query_info.get("startYear")
+        c_year = candidate_info.get("startYear")
+        if q_year and c_year and abs(q_year - c_year) <= 5:
+            reasons.append(("era", 0.5, f"Same era ({c_year})"))
+
+    # Text/overview similarity
+    q_text = query_features.get("text_embedding")
+    c_text = candidate_features.get("text_embedding")
+    if q_text is not None and c_text is not None:
+        norm_q = np.linalg.norm(q_text)
+        norm_c = np.linalg.norm(c_text)
+        if norm_q > 0 and norm_c > 0:
+            text_sim = float(np.dot(q_text, c_text) / (norm_q * norm_c))
+            if text_sim > 0.5:
+                reasons.append(("theme", 0.7, "Similar themes and plot"))
+
+    # Keyword overlap
+    q_kw = query_features.get("keyword_vector")
+    c_kw = candidate_features.get("keyword_vector")
+    if q_kw is not None and c_kw is not None:
+        min_len = min(len(q_kw), len(c_kw))
+        if min_len > 0:
+            norm_q = np.linalg.norm(q_kw[:min_len])
+            norm_c = np.linalg.norm(c_kw[:min_len])
+            if norm_q > 0 and norm_c > 0:
+                kw_sim = float(np.dot(q_kw[:min_len], c_kw[:min_len]) / (norm_q * norm_c))
+                if kw_sim > 0.3:
+                    reasons.append(("keywords", 0.6, "Similar keywords"))
+
+    # Same language
+    if query_info and candidate_info:
+        q_lang = query_info.get("originalLanguage")
+        c_lang = candidate_info.get("originalLanguage")
+        if q_lang and c_lang and q_lang == c_lang and q_lang != "en":
+            reasons.append(("language", 0.4, f"Same language ({c_lang})"))
+
+    # Sort by relevance and return top 3
+    reasons.sort(key=lambda x: x[1], reverse=True)
+    return [r[2] for r in reasons[:3]]
+
+
+# ── Public API ──────────────────────────────────────────
+
+def _batch_cosine_similarity(
+    query_feat: dict,
+    candidate_tconsts: list[str],
+    all_features: dict[str, dict],
+) -> list[tuple[str, float]]:
+    """Fast vectorized similarity computation.
+
+    Uses numpy batch operations for each component, then
+    combines with weights. Much faster than per-pair Python loops.
+    """
+    weights = RECOMMENDER_WEIGHTS
+    blob_map = {
+        "genre": "genre_vector",
+        "keyword": "keyword_vector",
+        "text": "text_embedding",
+        "metadata": "metadata_vector",
+    }
+
+    n_cand = len(candidate_tconsts)
+    if n_cand == 0:
+        return []
+
+    # Accumulate weighted similarity
+    total_sim = np.zeros(n_cand, dtype=np.float64)
+    total_weight = np.zeros(n_cand, dtype=np.float64)
+
+    # Vector components: batch cosine similarity
+    for component in ["genre", "keyword", "text", "metadata"]:
+        w = weights.get(component, 0)
+        if w == 0:
+            continue
+        col = blob_map[component]
+        q_vec = query_feat.get(col)
+        if q_vec is None:
+            continue
+
+        # Collect candidate vectors, track which have data
+        q_dim = len(q_vec)
+        batch_vecs = []
+        valid_mask = []
+        for t in candidate_tconsts:
+            c_vec = all_features[t].get(col)
+            if c_vec is not None and len(c_vec) == q_dim:
+                batch_vecs.append(c_vec)
+                valid_mask.append(True)
+            else:
+                batch_vecs.append(np.zeros(q_dim, dtype=np.float32))
+                valid_mask.append(False)
+
+        if not any(valid_mask):
+            continue
+
+        # Vectorized cosine similarity
+        mat = np.array(batch_vecs, dtype=np.float32)
+        q = q_vec.reshape(1, -1)
+        norms = np.linalg.norm(mat, axis=1)
+        q_norm = np.linalg.norm(q)
+        if q_norm == 0:
+            continue
+
+        # Avoid division by zero
+        safe_norms = np.where(norms > 0, norms, 1.0)
+        sims = (mat @ q.T).flatten() / (safe_norms * q_norm)
+        sims = np.clip(sims, 0, 1)  # clamp negatives
+
+        for i, valid in enumerate(valid_mask):
+            if valid:
+                total_sim[i] += w * sims[i]
+                total_weight[i] += w
+
+    # Person component: Jaccard similarity (not vectorizable easily)
+    w_person = weights.get("person", 0)
+    if w_person > 0:
+        q_persons = set(query_feat.get("person_set", []))
+        if q_persons:
+            for i, t in enumerate(candidate_tconsts):
+                c_persons = set(all_features[t].get("person_set", []))
+                if c_persons:
+                    intersection = len(q_persons & c_persons)
+                    union = len(q_persons | c_persons)
+                    if union > 0:
+                        total_sim[i] += w_person * (intersection / union)
+                        total_weight[i] += w_person
+
+    # Normalize
+    safe_weights = np.where(total_weight > 0, total_weight, 1.0)
+    final_scores = total_sim / safe_weights
+
+    # Filter near-zero and return sorted
+    results = [
+        (candidate_tconsts[i], float(final_scores[i]))
+        for i in range(n_cand)
+        if final_scores[i] > 0.01
+    ]
+    results.sort(key=lambda x: x[1], reverse=True)
+    return results
+
+
+def get_similar(conn: sqlite3.Connection, tconst: str, n: int = 12) -> list[dict]:
+    """Find n similar UNWATCHED titles for a given tconst.
+
+    Uses a two-tier strategy:
+      1. Load the query title's features
+      2. Pre-filter unwatched candidates via SQL (genre overlap + quality)
+      3. Load candidate features and compute batch similarity
+      4. MMR rerank for diversity
+      5. Return top-n unwatched recommendations
+    """
+    t0 = time.time()
+
+    # Load query title's features
+    query_features = _load_features_for(conn, [tconst])
+    if tconst not in query_features:
+        log.warning("No features for %s — cannot compute similarity.", tconst)
+        return []
+
+    query_feat = query_features[tconst]
+
+    # Find unwatched candidate pool via SQL pre-filter
+    candidate_tconsts = _find_unwatched_candidates(conn, tconst, limit=5000)
+    if not candidate_tconsts:
+        log.info("No unwatched candidates found for %s", tconst)
+        return []
+
+    # Load candidate features
+    candidate_features = _load_features_for(conn, candidate_tconsts)
+    if not candidate_features:
+        log.info("No candidate features loaded for %s", tconst)
+        return []
+
+    # Merge query + candidates for similarity computation
+    all_features = {**candidate_features, tconst: query_feat}
+    valid_candidates = [t for t in candidate_tconsts if t in candidate_features]
+
+    # Batch vectorized similarity
+    candidates = _batch_cosine_similarity(query_feat, valid_candidates, all_features)
+
+    # Sort by similarity
+    candidates.sort(key=lambda x: x[1], reverse=True)
+
+    # Take top candidates for MMR (need more than n for diversity)
+    pool_size = min(len(candidates), n * 5)
+    pool = candidates[:pool_size]
+
+    # Load title info for MMR diversity + display
+    pool_tconsts = [t for t, _ in pool]
+    title_info = _load_title_info(conn, pool_tconsts + [tconst])
+
+    # Apply popularity de-biasing
+    debiased = []
+    for t, score in pool:
+        info = title_info.get(t, {})
+        num_votes = info.get("numVotes")
+        debiased_score = _popularity_debias(score, num_votes)
+        debiased.append((t, debiased_score))
+    debiased.sort(key=lambda x: x[1], reverse=True)
+
+    # MMR re-ranking
+    reranked = _mmr_rerank(
+        query_feat, debiased, all_features, n,
+        title_info=title_info,
+    )
+
+    # Build results with match reasons
+    query_info = title_info.get(tconst)
+    results = []
+    for t, score in reranked:
+        info = title_info.get(t, {})
+        cand_feat = all_features.get(t, {})
+        match_reasons = _compute_match_reasons(query_feat, cand_feat, query_info, info)
+        results.append({
+            **info,
+            "similarityScore": round(score, 4),
+            "matchReasons": match_reasons,
+        })
+
+    elapsed = time.time() - t0
+    log.info("get_similar(%s): %d results in %.2fs (candidates=%d, pool=%d)",
+             tconst, len(results), elapsed, len(valid_candidates), pool_size)
+    return results
+
+
+def get_personalised_recommendations(conn: sqlite3.Connection, n: int = 30) -> dict:
+    """Generate personalised recommendation sections.
+
+    Returns a dict with themed sections:
+      - "becauseYouWatched": recs based on a random highly-rated watched film
+      - "directorsYouMightLike": titles from directors of watched films
+      - "hiddenGems": high-quality low-popularity unwatched titles
+      - "expandYourHorizons": titles from underrepresented genres/languages
+
+    Each section contains up to n//4 items.
+    """
+    t0 = time.time()
+    section_size = max(n // 4, 5)
+    watched_features = _load_watched_features(conn)
+    watched = _load_watched_set(conn)
+
+    if not watched:
+        return {"sections": [], "totalRecommendations": 0}
+
+    sections = []
+
+    # ── Section 1: "Because you watched …" ──
+    # Pick a random highly-rated watched title with features
+    watched_with_features = [t for t in watched if t in watched_features]
+    if watched_with_features:
+        # Get ratings for watched titles to pick a good anchor
+        watched_info = _load_title_info(conn, watched_with_features)
+        rated_watched = [
+            (t, info.get("averageRating", 0) or 0)
+            for t, info in watched_info.items()
+            if info.get("averageRating")
+        ]
+        if rated_watched:
+            # Weighted random: prefer highly rated
+            rated_watched.sort(key=lambda x: x[1], reverse=True)
+            top_n = rated_watched[:min(20, len(rated_watched))]
+            weights = np.array([r[1] for _, r in enumerate(top_n)], dtype=np.float32)
+            weights = weights / weights.sum()
+            idx = np.random.choice(len(top_n), p=weights)
+            anchor_tconst = top_n[idx][0]
+        else:
+            anchor_tconst = np.random.choice(watched_with_features)
+
+        anchor_info = watched_info.get(anchor_tconst, {})
+        # Get similar *unwatched* titles
+        similar = _get_similar_to_anchor(
+            watched_features, anchor_tconst, watched, section_size, conn
+        )
+        if similar:
+            sections.append({
+                "type": "becauseYouWatched",
+                "title": f"Because you watched {anchor_info.get('primaryTitle', 'a film')}",
+                "anchorTconst": anchor_tconst,
+                "films": similar,
+            })
+
+    # ── Section 2: "Directors you might like" ──
+    director_recs = _get_director_recommendations(conn, watched_features, watched, section_size)
+    if director_recs:
+        sections.append({
+            "type": "directorsYouMightLike",
+            "title": "Directors you might like",
+            "films": director_recs,
+        })
+
+    # ── Section 3: "Hidden gems" ──
+    hidden_gems = _get_hidden_gems(conn, watched_features, watched, section_size)
+    if hidden_gems:
+        sections.append({
+            "type": "hiddenGems",
+            "title": "Hidden gems",
+            "films": hidden_gems,
+        })
+
+    # ── Section 4: "Expand your horizons" ──
+    horizon_recs = _get_horizon_expansion(conn, watched_features, watched, section_size)
+    if horizon_recs:
+        sections.append({
+            "type": "expandYourHorizons",
+            "title": "Expand your horizons",
+            "films": horizon_recs,
+        })
+
+    total = sum(len(s["films"]) for s in sections)
+    elapsed = time.time() - t0
+    log.info("get_personalised_recommendations: %d sections, %d total in %.2fs",
+             len(sections), total, elapsed)
+
+    return {"sections": sections, "totalRecommendations": total}
+
+
+# ── Recommendation Section Helpers ──────────────────────
+
+def _get_similar_to_anchor(
+    watched_features: dict,
+    anchor_tconst: str,
+    watched: set[str],
+    n: int,
+    conn: sqlite3.Connection,
+) -> list[dict]:
+    """Get top-n unwatched titles similar to an anchor title.
+
+    Uses the full title_features pool (3M+) to find unwatched candidates.
+    """
+    if anchor_tconst not in watched_features:
+        return []
+
+    anchor_feat = watched_features[anchor_tconst]
+
+    # Find unwatched candidates from the full feature pool
+    candidate_tconsts = _find_unwatched_candidates(conn, anchor_tconst, limit=3000)
+    if not candidate_tconsts:
+        return []
+
+    candidate_features = _load_features_for(conn, candidate_tconsts)
+    valid_candidates = [t for t in candidate_tconsts if t in candidate_features]
+    if not valid_candidates:
+        return []
+
+    all_features = {**candidate_features, anchor_tconst: anchor_feat}
+    candidates = _batch_cosine_similarity(anchor_feat, valid_candidates, all_features)
+    top = candidates[:n * 3]
+
+    if not top:
+        return []
+
+    top_tconsts = [t for t, _ in top]
+    title_info = _load_title_info(conn, top_tconsts + [anchor_tconst])
+    anchor_info = title_info.get(anchor_tconst)
+
+    # De-bias and rerank
+    debiased = []
+    for t, score in top:
+        info = title_info.get(t, {})
+        debiased.append((t, _popularity_debias(score, info.get("numVotes"))))
+    debiased.sort(key=lambda x: x[1], reverse=True)
+
+    reranked = _mmr_rerank(anchor_feat, debiased, all_features, n, title_info=title_info)
+
+    results = []
+    for t, score in reranked:
+        info = title_info.get(t, {})
+        cand_feat = all_features.get(t, {})
+        match_reasons = _compute_match_reasons(anchor_feat, cand_feat, anchor_info, info)
+        results.append({
+            **info,
+            "similarityScore": round(score, 4),
+            "matchReasons": match_reasons,
+        })
+    return results
+
+
+def _get_director_recommendations(
+    conn: sqlite3.Connection,
+    watched_features: dict,
+    watched: set[str],
+    n: int,
+) -> list[dict]:
+    """Recommend unwatched films from directors of watched films.
+
+    Finds directors the user has watched ≥2 films from, then
+    recommends their other films sorted by rating.
+    """
+    # Get directors with ≥2 watched films
+    rows = conn.execute("""
+        SELECT p.nconst, pe.primaryName, COUNT(*) AS cnt
+        FROM principals p
+        JOIN persons pe ON pe.nconst = p.nconst
+        JOIN titles t ON t.tconst = p.tconst
+        WHERE p.category = 'director'
+          AND t.isWatched = 1
+        GROUP BY p.nconst
+        HAVING cnt >= 2
+        ORDER BY cnt DESC
+        LIMIT 10
+    """).fetchall()
+
+    if not rows:
+        return []
+
+    director_nconsts = [r[0] for r in rows]
+    placeholders = ",".join("?" * len(director_nconsts))
+
+    # Get their unwatched films
+    film_rows = conn.execute(f"""
+        SELECT DISTINCT p.tconst
+        FROM principals p
+        JOIN titles t ON t.tconst = p.tconst
+        LEFT JOIN ratings r ON r.tconst = t.tconst
+        WHERE p.nconst IN ({placeholders})
+          AND p.category = 'director'
+          AND t.isWatched = 0
+          AND t.titleType IN ('movie', 'tvMovie')
+          AND (r.averageRating IS NULL OR r.averageRating >= 5.0)
+        ORDER BY r.averageRating DESC NULLS LAST
+        LIMIT ?
+    """, director_nconsts + [n * 3]).fetchall()
+
+    if not film_rows:
+        return []
+
+    tconsts = [r[0] for r in film_rows]
+    title_info = _load_title_info(conn, tconsts[:n])
+
+    results = []
+    for t in tconsts[:n]:
+        info = title_info.get(t)
+        if info:
+            info["matchReasons"] = ["From a director you've enjoyed"]
+            info["similarityScore"] = None
+            results.append(info)
+
+    return results
+
+
+def _get_hidden_gems(
+    conn: sqlite3.Connection,
+    watched_features: dict,
+    watched: set[str],
+    n: int,
+) -> list[dict]:
+    """Find high-quality, low-popularity unwatched titles that
+    match the user's taste profile.
+
+    "Hidden gem" = rating ≥ 7.0 AND numVotes < 50,000.
+    Loads features from the full pool for unwatched candidates.
+    """
+    # Build user taste profile: average feature vectors of watched titles
+    watched_with_features = [t for t in watched if t in watched_features]
+    if not watched_with_features:
+        return []
+
+    # Average feature vectors as taste profile
+    taste_vectors = {}
+    for col in BLOB_COLS:
+        vecs = [watched_features[t][col] for t in watched_with_features
+                if watched_features[t].get(col) is not None]
+        if vecs:
+            min_dim = min(len(v) for v in vecs)
+            truncated = [v[:min_dim] for v in vecs]
+            taste_vectors[col] = np.mean(truncated, axis=0).astype(np.float32)
+
+    # Build taste person set (most frequent persons)
+    all_persons: dict[str, int] = {}
+    for t in watched_with_features:
+        for p in watched_features[t].get("person_set", []):
+            all_persons[p] = all_persons.get(p, 0) + 1
+    top_persons = sorted(all_persons, key=all_persons.get, reverse=True)[:5]
+    taste_vectors["person_set"] = top_persons
+
+    # Find hidden gems from DB — use title_features join to ensure we have features
+    rows = conn.execute("""
+        SELECT t.tconst
+        FROM titles t
+        JOIN ratings r ON r.tconst = t.tconst
+        JOIN title_features tf ON tf.tconst = t.tconst
+        LEFT JOIN title_enrichment te ON te.tconst = t.tconst
+        WHERE t.isWatched = 0
+          AND t.titleType IN ('movie', 'tvMovie')
+          AND r.numVotes < 50000
+          AND r.numVotes >= 500
+          AND (te.composite_rating >= 7.0 OR r.averageRating >= 7.0)
+        ORDER BY COALESCE(te.composite_rating, r.averageRating) DESC
+        LIMIT ?
+    """, (n * 20,)).fetchall()
+
+    if not rows:
+        return []
+
+    # Load features for these candidates
+    candidate_tconsts = [r[0] for r in rows if r[0] not in watched]
+    candidate_features = _load_features_for(conn, candidate_tconsts)
+
+    # Score candidates against taste profile
+    candidates = []
+    for t in candidate_tconsts:
+        if t not in candidate_features:
+            continue
+        sim = _weighted_cosine_similarity(taste_vectors, candidate_features[t])
+        candidates.append((t, sim))
+
+    candidates.sort(key=lambda x: x[1], reverse=True)
+    top = candidates[:n]
+
+    tconsts = [t for t, _ in top]
+    title_info = _load_title_info(conn, tconsts)
+
+    results = []
+    for t, score in top:
+        info = title_info.get(t)
+        if info:
+            info["matchReasons"] = ["Hidden gem matching your taste"]
+            info["similarityScore"] = round(score, 4)
+            results.append(info)
+
+    return results
+
+
+def _get_horizon_expansion(
+    conn: sqlite3.Connection,
+    watched_features: dict,
+    watched: set[str],
+    n: int,
+) -> list[dict]:
+    """Recommend titles from genres/languages the user hasn't explored yet.
+
+    Finds genres the user has watched <3 titles from and selects
+    well-rated films from those genres.
+    """
+    # Count genre frequency in watched films
+    genre_counts: dict[str, int] = {}
+    lang_counts: dict[str, int] = {}
+
+    watched_list = list(watched)
+    if not watched_list:
+        return []
+
+    # Batch query for efficiency
+    batch_size = 500
+    for i in range(0, len(watched_list), batch_size):
+        batch = watched_list[i:i + batch_size]
+        placeholders = ",".join("?" * len(batch))
+        rows = conn.execute(f"""
+            SELECT t.genres, te.original_language
+            FROM titles t
+            LEFT JOIN title_enrichment te ON te.tconst = t.tconst
+            WHERE t.tconst IN ({placeholders})
+        """, batch).fetchall()
+
+        for r in rows:
+            if r[0]:
+                for g in r[0].split(","):
+                    genre_counts[g.strip()] = genre_counts.get(g.strip(), 0) + 1
+            if r[1]:
+                lang_counts[r[1]] = lang_counts.get(r[1], 0) + 1
+
+    # Find underrepresented genres (< 3 watched)
+    underrep_genres = [g for g, c in genre_counts.items() if c < 3]
+    if not underrep_genres:
+        # All genres well-represented; try languages instead
+        underrep_langs = [l for l, c in lang_counts.items() if c < 3 and l != "en"]
+        if underrep_langs:
+            # Find well-rated films in underrepresented languages
+            lang_placeholders = ",".join("?" * len(underrep_langs[:5]))
+            rows = conn.execute(f"""
+                SELECT t.tconst
+                FROM titles t
+                JOIN title_enrichment te ON te.tconst = t.tconst
+                JOIN ratings r ON r.tconst = t.tconst
+                WHERE t.isWatched = 0
+                  AND t.titleType IN ('movie', 'tvMovie')
+                  AND te.original_language IN ({lang_placeholders})
+                  AND r.averageRating >= 7.0
+                  AND r.numVotes >= 1000
+                ORDER BY r.averageRating DESC
+                LIMIT ?
+            """, underrep_langs[:5] + [n]).fetchall()
+        else:
+            return []
+    else:
+        # Find well-rated films in underrepresented genres
+        genre_patterns = [f"%{g}%" for g in underrep_genres[:5]]
+        genre_clauses = " OR ".join(["t.genres LIKE ?" for _ in genre_patterns])
+        rows = conn.execute(f"""
+            SELECT t.tconst
+            FROM titles t
+            JOIN ratings r ON r.tconst = t.tconst
+            WHERE t.isWatched = 0
+              AND t.titleType IN ('movie', 'tvMovie')
+              AND ({genre_clauses})
+              AND r.averageRating >= 7.0
+              AND r.numVotes >= 1000
+            ORDER BY r.averageRating DESC
+            LIMIT ?
+        """, genre_patterns + [n]).fetchall()
+
+    if not rows:
+        return []
+
+    tconsts = [r[0] for r in rows][:n]
+    title_info = _load_title_info(conn, tconsts)
+
+    results = []
+    for t in tconsts:
+        info = title_info.get(t)
+        if info:
+            info["matchReasons"] = ["Explore something different"]
+            info["similarityScore"] = None
+            results.append(info)
+
+    return results

@@ -1,0 +1,81 @@
+"""
+Centralized configuration for the film_completion project.
+
+All file paths and shared constants live here so every script
+and the server import from a single source of truth.
+"""
+import os
+
+from dotenv import load_dotenv
+
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+
+# ── Base directory is the project root (where this file lives) ──
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# ── Data paths ──
+DATA_DIR = os.path.join(BASE_DIR, "data")
+RAW_DIR = os.path.join(DATA_DIR, "raw")
+DB_PATH = os.path.join(DATA_DIR, "film_completion.db")
+USER_CSV_PATH = os.path.join(DATA_DIR, "user_ratings.csv")
+
+# ── IMDb dataset URLs ──
+IMDB_BASE_URL = "https://datasets.imdbws.com/"
+IMDB_DATASETS = [
+    "title.basics.tsv.gz",
+    "title.akas.tsv.gz",
+    "title.ratings.tsv.gz",
+    "title.principals.tsv.gz",
+    "title.crew.tsv.gz",
+    "name.basics.tsv.gz",
+]
+
+# ── Database table list (used by verification) ──
+DB_TABLES = ["titles", "persons", "principals", "crew", "ratings", "title_akas"]
+
+# ── Batch size for DB inserts ──
+INSERT_BATCH_SIZE = 50_000
+
+# ── External API keys (loaded from .env) ──
+TMDB_API_KEY = os.getenv("TMDB_API_KEY", "")
+TMDB_READ_TOKEN = os.getenv("TMDB_READ_TOKEN", "")
+DDD_API_KEY = os.getenv("DDD_API_KEY", "")
+TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/"
+
+# ── Genre mapping: source label → canonical name ──
+# Normalises IMDb, TMDB and Wikidata labels to a single canonical form.
+GENRE_ALIAS = {
+    # IMDb → canonical
+    "Sci-Fi": "Science Fiction",
+    "Film-Noir": "Film Noir",
+    "Game-Show": "Game Show",
+    "Talk-Show": "Talk Show",
+    "Reality-TV": "Reality TV",
+    "Sport": "Sports",
+    # TMDB TV combined genres → canonical
+    "Action & Adventure": "Action Adventure",
+    "Sci-Fi & Fantasy": "Science Fiction & Fantasy",
+    "War & Politics": "War & Politics",
+}
+
+# ── Complete IMDb genre list (from title.basics.tsv) ──
+IMDB_GENRES = [
+    "Action", "Adult", "Adventure", "Animation", "Biography", "Comedy",
+    "Crime", "Documentary", "Drama", "Family", "Fantasy", "Film-Noir",
+    "Game-Show", "History", "Horror", "Musical", "Music", "Mystery",
+    "News", "Reality-TV", "Romance", "Sci-Fi", "Short", "Sport",
+    "Talk-Show", "Thriller", "War", "Western",
+]
+
+# ── Recommender configuration ──
+RECOMMENDER_WEIGHTS = {
+    "genre": 0.35,
+    "keyword": 0.20,
+    "text": 0.25,
+    "metadata": 0.10,
+    "person": 0.10,
+}
+RECOMMENDER_MMR_LAMBDA = 0.7       # diversity vs relevance trade-off
+RECOMMENDER_POPULARITY_ALPHA = 0.1 # popularity de-bias exponent
+SENTENCE_MODEL_NAME = "all-MiniLM-L6-v2"
+KEYWORD_TF_IDF_MAX_FEATURES = 500  # top-N keyword terms for TF-IDF

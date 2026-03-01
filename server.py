@@ -1,0 +1,1647 @@
+"""
+FastAPI backend for Film Completion.
+
+Run with:  uvicorn server:app --reload --port 8000
+
+Endpoints:
+    GET  /api/search/person?q=…       — autocomplete person search
+    GET  /api/search/title?q=…        — autocomplete title search
+    GET  /api/person/{nconst}         — person details
+    GET  /api/person/{nconst}/filmography — filmography + filters
+    GET  /api/intersection?nconsts=…  — multi-person shared films
+    GET  /api/title/{tconst}          — title details + alt. names
+    GET  /api/stats                   — global watched statistics
+    GET  /api/genres                  — all distinct genre values
+    POST /api/reload                  — re-parse CSV, update watched flags
+    PUT  /api/title/{tconst}/watched  — mark a title as watched
+    DELETE /api/title/{tconst}/watched — mark a title as unwatched
+    PUT  /api/watched/batch           — batch toggle watched status
+"""
+from contextlib import contextmanager
+from datetime import datetime
+from typing import List, Optional
+import json
+import logging
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+import csv
+import sqlite3
+
+from config import DB_PATH, USER_CSV_PATH, TMDB_IMAGE_BASE
+from recommender import get_similar, get_personalised_recommendations
+
+log = logging.getLogger(__name__)
+
+# ─────────────────────────────────────────────────────────
+# App Setup
+# ─────────────────────────────────────────────────────────
+
+app = FastAPI(
+    title="Film Completion API",
+    description="Filmography completion tracker powered by IMDb non-commercial data.",
+    version="1.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@contextmanager
+def get_db():
+    """Context manager that yields a database connection."""
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 30000")
+    conn.row_factory = sqlite3.Row
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+# ─────────────────────────────────────────────────────────
+# Helpers
+# ─────────────────────────────────────────────────────────
+
+def _split_genres(genres_str):
+    """Split a comma-separated genres string, handling None."""
+    return genres_str.split(",") if genres_str else []
+
+
+def _multi_word_like(column: str, query: str):
+    """Build a WHERE clause matching every query word independently.
+
+    Each word is shortened to a prefix (min 4 chars, or word-length − 2)
+    to tolerate common spelling variations — e.g. 'Philip' (6 chars) →
+    '%Phil%' matches both 'Philip' and 'Phillip'.
+
+    Returns (sql_fragment, params_list).
+    """
+    words = query.split()
+    if not words:
+        return "1=1", []
+    clauses = []
+    params = []
+    for w in words:
+        if len(w) > 4:
+            prefix = w[:max(4, len(w) - 2)]
+        else:
+            prefix = w
+        clauses.append(f"{column} LIKE ?")
+        params.append(f"%{prefix}%")
+    return " AND ".join(clauses), params
+
+
+def _apply_filters(film_list, *, genres=None, yearFrom=None, yearTo=None,
+                   titleType=None, excludeTypes=None, watchedOnly=None,
+                   excludeGenres=None):
+    """Apply common filters to a list of film dicts."""
+    if excludeTypes:
+        exclude_set = {t.strip() for t in excludeTypes.split(",")}
+        film_list = [f for f in film_list if f["titleType"] not in exclude_set]
+    if excludeGenres:
+        exclude_genre_set = {g.strip().lower() for g in excludeGenres.split(",")}
+        film_list = [
+            f for f in film_list
+            if not (exclude_genre_set & {g.lower() for g in f["genres"]})
+        ]
+    if genres:
+        genre_set = {g.strip().lower() for g in genres.split(",")}
+        film_list = [
+            f for f in film_list
+            if genre_set & {g.lower() for g in f["genres"]}
+        ]
+    if yearFrom is not None:
+        film_list = [f for f in film_list if f["startYear"] and f["startYear"] >= yearFrom]
+    if yearTo is not None:
+        film_list = [f for f in film_list if f["startYear"] and f["startYear"] <= yearTo]
+    if titleType:
+        film_list = [f for f in film_list if f["titleType"] == titleType]
+    if watchedOnly is True:
+        film_list = [f for f in film_list if f["isWatched"]]
+    elif watchedOnly is False:
+        film_list = [f for f in film_list if not f["isWatched"]]
+    return film_list
+
+
+def _completion_stats(film_list):
+    """Return total / watched / unwatched / completion %."""
+    total = len(film_list)
+    watched = sum(1 for f in film_list if f["isWatched"])
+    return {
+        "total": total,
+        "watched": watched,
+        "unwatched": total - watched,
+        "completionPercent": round(watched / total * 100, 1) if total > 0 else 0,
+    }
+
+
+# ─────────────────────────────────────────────────────────
+# Enrichment Helpers (lazy on-demand via TMDB/DDD)
+# ─────────────────────────────────────────────────────────
+
+def _get_title_enrichment(conn, tconst: str) -> dict | None:
+    """Return enrichment data for a title, or None if not yet enriched."""
+    row = conn.execute(
+        "SELECT * FROM title_enrichment WHERE tconst = ?", (tconst,)
+    ).fetchone()
+    if not row:
+        return None
+    return {
+        "tmdbId": row["tmdb_id"],
+        "overview": row["overview"] or "",
+        "tagline": row["tagline"] or "",
+        "posterUrl": f"{TMDB_IMAGE_BASE}w500{row['poster_path']}" if row["poster_path"] else None,
+        "backdropUrl": f"{TMDB_IMAGE_BASE}w1280{row['backdrop_path']}" if row["backdrop_path"] else None,
+        "posterPath": row["poster_path"] or "",
+        "backdropPath": row["backdrop_path"] or "",
+        "collectionName": row["collection_name"],
+        "budget": row["budget"],
+        "revenue": row["revenue"],
+        "spokenLanguages": json.loads(row["spoken_languages"]) if row["spoken_languages"] else [],
+        "tmdbGenres": json.loads(row["tmdb_genres"]) if row["tmdb_genres"] else [],
+    }
+
+
+def _get_title_triggers(conn, tconst: str) -> list[dict]:
+    """Return content triggers grouped by category."""
+    rows = conn.execute(
+        """SELECT category, topic_name, slug, yes_votes, no_votes, result, top_comment
+           FROM title_triggers WHERE tconst = ?
+           ORDER BY category, topic_name""",
+        (tconst,),
+    ).fetchall()
+    return [
+        {
+            "category": r["category"],
+            "topicName": r["topic_name"],
+            "slug": r["slug"],
+            "yesVotes": r["yes_votes"],
+            "noVotes": r["no_votes"],
+            "result": r["result"],
+            "comment": r["top_comment"],
+        }
+        for r in rows
+    ]
+
+
+def _get_title_keywords(conn, tconst: str) -> list[dict]:
+    """Return TMDB keywords for a title."""
+    rows = conn.execute(
+        "SELECT keyword_id, keyword FROM title_keywords WHERE tconst = ?",
+        (tconst,),
+    ).fetchall()
+    return [{"id": r["keyword_id"], "name": r["keyword"]} for r in rows]
+
+
+def _get_title_images(conn, tconst: str) -> dict:
+    """Return images grouped by type."""
+    rows = conn.execute(
+        """SELECT type, file_path, width, height, vote_average, vote_count
+           FROM title_images WHERE tconst = ?
+           ORDER BY vote_average DESC""",
+        (tconst,),
+    ).fetchall()
+    result = {"backdrops": [], "posters": [], "logos": []}
+    for r in rows:
+        img_type = r["type"] + "s"  # 'backdrop' → 'backdrops'
+        if img_type in result:
+            result[img_type].append({
+                "url": f"{TMDB_IMAGE_BASE}w780{r['file_path']}",
+                "width": r["width"],
+                "height": r["height"],
+                "voteAverage": r["vote_average"],
+            })
+    return result
+
+
+def _get_title_deaths(conn, tconst: str) -> list[dict]:
+    """Return Cinemorgue character-death data for a title."""
+    try:
+        rows = conn.execute(
+            """SELECT actor_name, character_name, death_description,
+                      death_sex, qualifiers, nconst
+               FROM cinemorgue_deaths
+               WHERE tconst = ?
+               ORDER BY death_sex, actor_name""",
+            (tconst,),
+        ).fetchall()
+    except Exception:
+        return []  # table may not exist yet
+
+    return [
+        {
+            "actorName": r["actor_name"],
+            "characterName": r["character_name"],
+            "deathDescription": r["death_description"],
+            "sex": r["death_sex"],
+            "qualifiers": r["qualifiers"],
+            "nconst": r["nconst"],
+        }
+        for r in rows
+    ]
+
+
+def _get_title_review_scores(conn, tconst: str) -> list[dict]:
+    """Return external review scores (Rotten Tomatoes, Metacritic, etc.)."""
+    try:
+        rows = conn.execute(
+            """SELECT source_name, score, score_normalized, determination_qid
+               FROM title_review_scores WHERE tconst = ?
+               ORDER BY source_name""",
+            (tconst,),
+        ).fetchall()
+    except Exception:
+        return []
+    return [
+        {
+            "source": r["source_name"],
+            "score": r["score"],
+            "scoreNormalized": r["score_normalized"],
+            "type": r["determination_qid"],
+        }
+        for r in rows
+    ]
+
+
+def _get_title_awards(conn, tconst: str) -> list[dict]:
+    """Return awards won and nominated."""
+    try:
+        rows = conn.execute(
+            """SELECT award_label, result, ceremony_label, year
+               FROM title_awards WHERE tconst = ?
+               ORDER BY year DESC, result""",
+            (tconst,),
+        ).fetchall()
+    except Exception:
+        return []
+    return [
+        {
+            "award": r["award_label"],
+            "result": r["result"],
+            "ceremony": r["ceremony_label"],
+            "year": r["year"],
+        }
+        for r in rows
+    ]
+
+
+def _get_title_wikidata_genres(conn, tconst: str) -> list[dict]:
+    """Return granular Wikidata sub-genres."""
+    try:
+        rows = conn.execute(
+            "SELECT genre_qid, genre_label FROM title_wikidata_genres WHERE tconst = ?",
+            (tconst,),
+        ).fetchall()
+    except Exception:
+        return []
+    return [{"qid": r["genre_qid"], "label": r["genre_label"]} for r in rows]
+
+
+def _get_person_deaths(conn, nconst: str) -> list[dict]:
+    """Return Cinemorgue death filmography for a person."""
+    try:
+        rows = conn.execute(
+            """SELECT film_title, film_year, character_name,
+                      death_description, qualifiers, tconst
+               FROM cinemorgue_deaths
+               WHERE nconst = ?
+               ORDER BY film_year""",
+            (nconst,),
+        ).fetchall()
+    except Exception:
+        return []
+
+    return [
+        {
+            "filmTitle": r["film_title"],
+            "filmYear": r["film_year"],
+            "characterName": r["character_name"],
+            "deathDescription": r["death_description"],
+            "qualifiers": r["qualifiers"],
+            "tconst": r["tconst"],
+        }
+        for r in rows
+    ]
+
+
+def _get_person_death_categories(conn, nconst: str) -> list[dict]:
+    """Return death-scene categories for a person with counts."""
+    try:
+        rows = conn.execute(
+            """SELECT category, COUNT(*) as count
+               FROM cinemorgue_death_categories WHERE nconst = ?
+               GROUP BY category ORDER BY count DESC""",
+            (nconst,),
+        ).fetchall()
+    except Exception:
+        return []
+    return [{"category": r["category"], "count": r["count"]} for r in rows]
+
+
+def _get_person_enrichment(conn, nconst: str) -> dict | None:
+    """Return enrichment data for a person, or None if not enriched."""
+    row = conn.execute(
+        "SELECT * FROM person_enrichment WHERE nconst = ?", (nconst,)
+    ).fetchone()
+    if not row:
+        return None
+
+    # Parse also_known_as JSON
+    aka_raw = row["also_known_as"] if "also_known_as" in row.keys() else "[]"
+    try:
+        also_known_as = json.loads(aka_raw) if aka_raw else []
+    except (json.JSONDecodeError, TypeError):
+        also_known_as = []
+
+    # Profile images
+    images = []
+    try:
+        img_rows = conn.execute(
+            "SELECT file_path, width, height, vote_average, vote_count FROM person_images WHERE nconst = ? ORDER BY vote_average DESC",
+            (nconst,),
+        ).fetchall()
+        for ir in img_rows:
+            images.append({
+                "url": f"{TMDB_IMAGE_BASE}w185{ir['file_path']}",
+                "hdUrl": f"{TMDB_IMAGE_BASE}w500{ir['file_path']}",
+                "originalUrl": f"{TMDB_IMAGE_BASE}original{ir['file_path']}",
+                "width": ir["width"],
+                "height": ir["height"],
+            })
+    except Exception:
+        pass  # person_images table may not exist yet
+
+    # Gender label
+    gender_map = {0: None, 1: "female", 2: "male", 3: "non-binary"}
+    gender_val = row["gender"] if "gender" in row.keys() else 0
+    birthday_val = row["birthday"] if "birthday" in row.keys() else ""
+    deathday_val = row["deathday"] if "deathday" in row.keys() else ""
+
+    return {
+        "tmdbId": row["tmdb_id"],
+        "profileUrl": f"{TMDB_IMAGE_BASE}w185{row['profile_path']}" if row["profile_path"] else None,
+        "profileHdUrl": f"{TMDB_IMAGE_BASE}w500{row['profile_path']}" if row["profile_path"] else None,
+        "biography": row["biography"] or "",
+        "birthday": birthday_val or None,
+        "deathday": deathday_val or None,
+        "gender": gender_map.get(gender_val),
+        "alsoKnownAs": also_known_as,
+        "placeOfBirth": row["place_of_birth"] or "",
+        "homepage": row["homepage"] or "",
+        "images": images,
+    }
+
+
+# ─────────────────────────────────────────────────────────
+# Person Search
+# ─────────────────────────────────────────────────────────
+
+def _fts_query(raw: str) -> str:
+    """Convert user input into an FTS5 prefix query.
+
+    Each word gets a trailing '*' for prefix matching.  Special FTS
+    characters are stripped to avoid query-syntax errors.
+    """
+    safe = "".join(c if c.isalnum() or c in " -" else " " for c in raw)
+    words = safe.split()
+    if not words:
+        return ""
+    return " ".join(f'"{w}"*' for w in words)
+
+
+def _resolve_known_for(conn, tconst_csv):
+    """Return a list of {tconst, title, year} for a comma-separated tconst string."""
+    if not tconst_csv:
+        return []
+    tconsts = [t.strip() for t in tconst_csv.split(",") if t.strip()]
+    if not tconsts:
+        return []
+    placeholders = ",".join("?" * len(tconsts))
+    rows = conn.execute(
+        f"""SELECT tconst, primaryTitle, startYear
+            FROM titles WHERE tconst IN ({placeholders})""",
+        tconsts,
+    ).fetchall()
+    return [{"tconst": r["tconst"], "title": r["primaryTitle"], "year": r["startYear"]} for r in rows]
+
+
+def _attach_profile_urls(conn, results: list[dict]):
+    """Batch-attach profileUrl to a list of person result dicts."""
+    if not results:
+        return
+    nconsts = [r["nconst"] for r in results]
+    placeholders = ",".join("?" * len(nconsts))
+    photo_rows = conn.execute(
+        f"SELECT nconst, profile_path FROM person_enrichment WHERE nconst IN ({placeholders})",
+        nconsts,
+    ).fetchall()
+    photo_map = {r["nconst"]: r["profile_path"] for r in photo_rows}
+    for r in results:
+        pp = photo_map.get(r["nconst"])
+        r["profileUrl"] = f"{TMDB_IMAGE_BASE}w185{pp}" if pp else None
+
+
+def _attach_poster_urls(conn, films: list[dict]):
+    """Batch-attach posterUrl to a list of film dicts."""
+    if not films:
+        return
+    tconsts = [f["tconst"] for f in films]
+    placeholders = ",".join("?" * len(tconsts))
+    rows = conn.execute(
+        f"SELECT tconst, poster_path FROM title_enrichment WHERE tconst IN ({placeholders})",
+        tconsts,
+    ).fetchall()
+    poster_map = {r["tconst"]: r["poster_path"] for r in rows}
+    for f in films:
+        pp = poster_map.get(f["tconst"])
+        f["posterUrl"] = f"{TMDB_IMAGE_BASE}w342{pp}" if pp else None
+
+
+@app.get("/api/search/person")
+def search_person(q: str = Query(..., min_length=2), limit: int = 15):
+    """Search for persons by name or nconst.
+
+    Uses FTS5 full-text search with prefix matching for fast,
+    relevant results.  Direct nconst lookup (e.g. 'nm0000229')
+    is also supported.  Results include known-for titles.
+    """
+    q = q.strip()
+    with get_db() as conn:
+        # ── Direct nconst lookup ──
+        if q.lower().startswith("nm") and q[2:].isdigit():
+            row = conn.execute(
+                "SELECT * FROM persons WHERE nconst = ?", (q.lower(),)
+            ).fetchone()
+            if row:
+                result = [{
+                    "nconst": row["nconst"],
+                    "name": row["primaryName"],
+                    "birthYear": row["birthYear"],
+                    "deathYear": row["deathYear"],
+                    "professions": row["primaryProfession"].split(",") if row["primaryProfession"] else [],
+                    "creditCount": row["creditCount"] or 0,
+                    "knownFor": _resolve_known_for(conn, row["knownForTitles"]),
+                }]
+                _attach_profile_urls(conn, result)
+                return {"results": result, "query": q}
+            return {"results": [], "query": q}
+
+        # ── FTS5 full-text search ──
+        fts_q = _fts_query(q)
+        if not fts_q:
+            return {"results": [], "query": q}
+
+        rows = conn.execute(
+            """SELECT p.nconst, p.primaryName, p.birthYear, p.deathYear,
+                      p.primaryProfession, p.creditCount, p.knownForTitles
+               FROM persons_fts fts
+               JOIN persons p ON p.nconst = fts.nconst
+               WHERE persons_fts MATCH ?
+               ORDER BY p.creditCount DESC
+               LIMIT ?""",
+            (fts_q, limit),
+        ).fetchall()
+
+        results = []
+        for r in rows:
+            results.append({
+                "nconst": r["nconst"],
+                "name": r["primaryName"],
+                "birthYear": r["birthYear"],
+                "deathYear": r["deathYear"],
+                "professions": r["primaryProfession"].split(",") if r["primaryProfession"] else [],
+                "creditCount": r["creditCount"] or 0,
+                "knownFor": _resolve_known_for(conn, r["knownForTitles"]),
+            })
+
+        # Attach profile photos from enrichment table
+        _attach_profile_urls(conn, results)
+
+    return {"results": results, "query": q}
+
+
+# ─────────────────────────────────────────────────────────
+# Title Search
+# ─────────────────────────────────────────────────────────
+
+@app.get("/api/search/title")
+def search_title(q: str = Query(..., min_length=2), limit: int = 20):
+    """Search for titles by name or tconst.
+
+    Uses multi-word LIKE matching for flexibility (FTS5 is not
+    built for titles since the corpus is too large and partial
+    title matching works well with LIKE).
+    """
+    q_stripped = q.strip()
+
+    with get_db() as conn:
+        # Direct tconst lookup
+        if q_stripped.lower().startswith("tt") and q_stripped[2:].isdigit():
+            row = conn.execute(
+                """SELECT t.tconst, t.primaryTitle, t.originalTitle,
+                          t.titleType, t.startYear, t.genres, t.isWatched,
+                          r.averageRating, r.numVotes
+                   FROM titles t LEFT JOIN ratings r ON t.tconst = r.tconst
+                   WHERE t.tconst = ?""",
+                (q_stripped.lower(),),
+            ).fetchone()
+            if row:
+                return {
+                    "results": [{
+                        "tconst": row["tconst"],
+                        "primaryTitle": row["primaryTitle"],
+                        "originalTitle": row["originalTitle"],
+                        "titleType": row["titleType"],
+                        "startYear": row["startYear"],
+                        "genres": _split_genres(row["genres"]),
+                        "isWatched": bool(row["isWatched"]),
+                        "averageRating": row["averageRating"],
+                        "numVotes": row["numVotes"],
+                    }],
+                    "query": q,
+                }
+            return {"results": [], "query": q}
+
+        where_sql, params = _multi_word_like("t.primaryTitle", q)
+        rows = conn.execute(
+            f"""SELECT t.tconst, t.primaryTitle, t.originalTitle,
+                      t.titleType, t.startYear, t.genres, t.isWatched,
+                      r.averageRating, r.numVotes
+               FROM titles t
+               LEFT JOIN ratings r ON t.tconst = r.tconst
+               WHERE {where_sql} AND t.isAdult = 0
+               ORDER BY r.numVotes DESC NULLS LAST
+               LIMIT ?""",
+            (*params, limit),
+        ).fetchall()
+
+    return {
+        "results": [
+            {
+                "tconst": r["tconst"],
+                "primaryTitle": r["primaryTitle"],
+                "originalTitle": r["originalTitle"],
+                "titleType": r["titleType"],
+                "startYear": r["startYear"],
+                "genres": _split_genres(r["genres"]),
+                "isWatched": bool(r["isWatched"]),
+                "averageRating": r["averageRating"],
+                "numVotes": r["numVotes"],
+            }
+            for r in rows
+        ],
+        "query": q,
+    }
+
+
+# ─────────────────────────────────────────────────────────
+# Person Detail
+# ─────────────────────────────────────────────────────────
+
+@app.get("/api/person/{nconst}")
+def get_person(nconst: str):
+    """Get a single person's details, including enrichment if available."""
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT * FROM persons WHERE nconst = ?", (nconst,)
+        ).fetchone()
+
+        if not row:
+            raise HTTPException(status_code=404, detail="Person not found")
+
+        enrichment = _get_person_enrichment(conn, nconst)
+        person_deaths = _get_person_deaths(conn, nconst)
+        death_categories = _get_person_death_categories(conn, nconst)
+
+    result = {
+        "nconst": row["nconst"],
+        "name": row["primaryName"],
+        "birthYear": row["birthYear"],
+        "deathYear": row["deathYear"],
+        "professions": row["primaryProfession"].split(",") if row["primaryProfession"] else [],
+    }
+    if enrichment:
+        result["enrichment"] = enrichment
+    if person_deaths:
+        result["deaths"] = person_deaths
+    if death_categories:
+        result["deathCategories"] = death_categories
+    return result
+
+
+# ─────────────────────────────────────────────────────────
+# Person Filmography
+# ─────────────────────────────────────────────────────────
+
+@app.get("/api/person/{nconst}/filmography")
+def get_filmography(
+    nconst: str,
+    genres: Optional[str] = None,
+    yearFrom: Optional[int] = None,
+    yearTo: Optional[int] = None,
+    titleType: Optional[str] = None,
+    excludeTypes: Optional[str] = "tvEpisode,tvSeries,tvSpecial",
+    excludeGenres: Optional[str] = "Documentary",
+    watchedOnly: Optional[bool] = None,
+    sortBy: Optional[str] = "year",
+    sortOrder: Optional[str] = "asc",
+):
+    """Full filmography for a person (principals + crew), with filters."""
+    with get_db() as conn:
+        # ── Auto-complete filmography if person is enriched ──
+        # Check if person has tmdb_id but filmography seems incomplete
+        enriched = conn.execute(
+            "SELECT tmdb_id FROM person_enrichment WHERE nconst = ?", (nconst,)
+        ).fetchone()
+        if enriched and enriched["tmdb_id"]:
+            # Check if filmography_completed flag exists (handle missing column)
+            try:
+                completed = conn.execute(
+                    """SELECT 1 FROM person_enrichment
+                       WHERE nconst = ? AND filmography_completed = 1""",
+                    (nconst,),
+                ).fetchone()
+            except Exception:
+                completed = None
+                # Add column if missing
+                try:
+                    conn.execute(
+                        "ALTER TABLE person_enrichment ADD COLUMN filmography_completed INTEGER DEFAULT 0"
+                    )
+                    conn.commit()
+                except Exception:
+                    pass
+
+            if not completed:
+                try:
+                    from enrich_module import complete_person_filmography
+                    added = complete_person_filmography(conn, nconst)
+                    if added >= 0:
+                        # Mark as completed to avoid re-checking every time
+                        try:
+                            conn.execute(
+                                """UPDATE person_enrichment
+                                   SET filmography_completed = 1 WHERE nconst = ?""",
+                                (nconst,),
+                            )
+                            conn.commit()
+                        except Exception:
+                            pass
+                except Exception as e:
+                    log.warning("Filmography completion failed for %s: %s", nconst, e)
+
+        # ── From principals (actors, producers, etc.) ──
+        principals = conn.execute("""
+            SELECT p.tconst, p.category, p.characters,
+                   t.primaryTitle, t.originalTitle, t.titleType,
+                   t.startYear, t.runtimeMinutes, t.genres, t.isWatched,
+                   r.averageRating, r.numVotes
+            FROM principals p
+            JOIN titles t ON p.tconst = t.tconst
+            LEFT JOIN ratings r ON t.tconst = r.tconst
+            WHERE p.nconst = ? AND t.isAdult = 0
+        """, (nconst,)).fetchall()
+
+        # ── From crew (directors, writers) ──
+        crew_rows = conn.execute("""
+            SELECT cr.tconst, cr.role,
+                   t.primaryTitle, t.originalTitle, t.titleType,
+                   t.startYear, t.runtimeMinutes, t.genres, t.isWatched,
+                   r.averageRating, r.numVotes
+            FROM crew cr
+            JOIN titles t ON cr.tconst = t.tconst
+            LEFT JOIN ratings r ON t.tconst = r.tconst
+            WHERE cr.nconst = ? AND t.isAdult = 0
+        """, (nconst,)).fetchall()
+
+        # Store rows for later processing (conn closes after this block)
+        principal_data = [dict(r) for r in principals]
+        crew_data = [dict(r) for r in crew_rows]
+
+    # Merge into a dict keyed by tconst
+    films = {}
+    for row in principal_data:
+        tc = row["tconst"]
+        if tc not in films:
+            films[tc] = {
+                "tconst": tc,
+                "primaryTitle": row["primaryTitle"],
+                "originalTitle": row["originalTitle"],
+                "titleType": row["titleType"],
+                "startYear": row["startYear"],
+                "runtimeMinutes": row["runtimeMinutes"],
+                "genres": _split_genres(row["genres"]),
+                "isWatched": bool(row["isWatched"]),
+                "averageRating": row["averageRating"],
+                "numVotes": row["numVotes"],
+                "roles": [],
+            }
+        films[tc]["roles"].append({
+            "category": row["category"],
+            "characters": row["characters"],
+        })
+
+    # Deduplicate roles within each film (same person can have
+    # multiple principal entries for one title, e.g. actor + actor
+    # with different character lists).
+    for tc in films:
+        seen = {}
+        deduped = []
+        for r in films[tc]["roles"]:
+            key = r["category"]
+            if key not in seen:
+                seen[key] = r
+                deduped.append(r)
+            else:
+                # Merge character info (keep the one that has characters)
+                existing = seen[key]
+                if r["characters"] and (not existing["characters"] or existing["characters"] == "\\N"):
+                    existing["characters"] = r["characters"]
+        films[tc]["roles"] = deduped
+
+    for row in crew_data:
+        tc = row["tconst"]
+        if tc not in films:
+            films[tc] = {
+                "tconst": tc,
+                "primaryTitle": row["primaryTitle"],
+                "originalTitle": row["originalTitle"],
+                "titleType": row["titleType"],
+                "startYear": row["startYear"],
+                "runtimeMinutes": row["runtimeMinutes"],
+                "genres": _split_genres(row["genres"]),
+                "isWatched": bool(row["isWatched"]),
+                "averageRating": row["averageRating"],
+                "numVotes": row["numVotes"],
+                "roles": [],
+            }
+        # Avoid duplicate roles (same category may appear in both principals & crew)
+        existing_cats = {r["category"] for r in films[tc]["roles"]}
+        if row["role"] not in existing_cats:
+            films[tc]["roles"].append({"category": row["role"], "characters": None})
+
+    # Filter + sort
+    film_list = _apply_filters(
+        list(films.values()),
+        genres=genres, yearFrom=yearFrom, yearTo=yearTo,
+        titleType=titleType, excludeTypes=excludeTypes,
+        excludeGenres=excludeGenres,
+        watchedOnly=watchedOnly,
+    )
+
+    sort_key = {
+        "year":   lambda f: (f["startYear"] or 0),
+        "title":  lambda f: (f["primaryTitle"] or "").lower(),
+        "rating": lambda f: (f["averageRating"] or 0),
+    }.get(sortBy, lambda f: (f["startYear"] or 0))
+    film_list.sort(key=sort_key, reverse=(sortOrder == "desc"))
+
+    # Attach poster URLs for enriched titles
+    with get_db() as conn:
+        _attach_poster_urls(conn, film_list)
+
+    return {**_completion_stats(film_list), "films": film_list}
+
+
+# ─────────────────────────────────────────────────────────
+# Multi-Person Intersection
+# ─────────────────────────────────────────────────────────
+
+@app.get("/api/intersection")
+def get_intersection(
+    nconsts: str = Query(..., description="Comma-separated nconst IDs"),
+    genres: Optional[str] = None,
+    yearFrom: Optional[int] = None,
+    yearTo: Optional[int] = None,
+    titleType: Optional[str] = None,
+    excludeTypes: Optional[str] = "tvEpisode,tvSeries,tvSpecial",
+    excludeGenres: Optional[str] = "Documentary",
+    watchedOnly: Optional[bool] = None,
+    sortBy: Optional[str] = "year",
+    sortOrder: Optional[str] = "asc",
+):
+    """Find films that ALL specified persons have worked on together."""
+    nconst_list = [n.strip() for n in nconsts.split(",") if n.strip()]
+    if len(nconst_list) < 2:
+        raise HTTPException(status_code=400, detail="Provide at least 2 nconst IDs")
+
+    with get_db() as conn:
+        person_names = {}
+        person_films = {}
+
+        for nc in nconst_list:
+            prow = conn.execute(
+                "SELECT primaryName FROM persons WHERE nconst = ?", (nc,)
+            ).fetchone()
+            person_names[nc] = prow["primaryName"] if prow else nc
+
+            rows = conn.execute("""
+                SELECT DISTINCT tconst FROM principals WHERE nconst = ?
+                UNION
+                SELECT DISTINCT tconst FROM crew WHERE nconst = ?
+            """, (nc, nc)).fetchall()
+            person_films[nc] = {r["tconst"] for r in rows}
+
+        common = set.intersection(*person_films.values()) if person_films else set()
+
+        films = []
+        for tc in common:
+            row = conn.execute("""
+                SELECT t.*, r.averageRating, r.numVotes
+                FROM titles t LEFT JOIN ratings r ON t.tconst = r.tconst
+                WHERE t.tconst = ? AND t.isAdult = 0
+            """, (tc,)).fetchone()
+            if not row:
+                continue
+
+            roles_by_person = {}
+            for nc in nconst_list:
+                roles = [
+                    {"category": r["category"], "characters": r["characters"]}
+                    for r in conn.execute(
+                        "SELECT category, characters FROM principals WHERE tconst = ? AND nconst = ?",
+                        (tc, nc),
+                    ).fetchall()
+                ]
+                roles += [
+                    {"category": r["role"], "characters": None}
+                    for r in conn.execute(
+                        "SELECT role FROM crew WHERE tconst = ? AND nconst = ?",
+                        (tc, nc),
+                    ).fetchall()
+                ]
+                roles_by_person[nc] = roles
+
+            films.append({
+                "tconst": row["tconst"],
+                "primaryTitle": row["primaryTitle"],
+                "originalTitle": row["originalTitle"],
+                "titleType": row["titleType"],
+                "startYear": row["startYear"],
+                "runtimeMinutes": row["runtimeMinutes"],
+                "genres": _split_genres(row["genres"]),
+                "isWatched": bool(row["isWatched"]),
+                "averageRating": row["averageRating"],
+                "numVotes": row["numVotes"],
+                "rolesByPerson": roles_by_person,
+            })
+
+    films = _apply_filters(
+        films, genres=genres, yearFrom=yearFrom, yearTo=yearTo,
+        titleType=titleType, excludeTypes=excludeTypes,
+        excludeGenres=excludeGenres,
+        watchedOnly=watchedOnly,
+    )
+    sort_key = {
+        "year":   lambda f: (f["startYear"] or 0),
+        "title":  lambda f: (f["primaryTitle"] or "").lower(),
+        "rating": lambda f: (f["averageRating"] or 0),
+    }.get(sortBy, lambda f: (f["startYear"] or 0))
+    films.sort(key=sort_key, reverse=(sortOrder == "desc"))
+
+    # Attach poster URLs for enriched titles
+    with get_db() as conn:
+        _attach_poster_urls(conn, films)
+
+    return {"persons": person_names, **_completion_stats(films), "films": films}
+
+
+# ─────────────────────────────────────────────────────────
+# Title Details
+# ─────────────────────────────────────────────────────────
+
+@app.get("/api/title/{tconst}")
+def get_title(tconst: str):
+    """Full title details including enrichment, triggers, keywords, and images."""
+    with get_db() as conn:
+        row = conn.execute("""
+            SELECT t.*, r.averageRating, r.numVotes
+            FROM titles t LEFT JOIN ratings r ON t.tconst = r.tconst
+            WHERE t.tconst = ?
+        """, (tconst,)).fetchone()
+
+        if not row:
+            raise HTTPException(status_code=404, detail="Title not found")
+
+        akas = [
+            {
+                "title": a["title"],
+                "region": a["region"],
+                "language": a["language"],
+                "types": a["types"],
+                "isOriginalTitle": bool(a["isOriginalTitle"]) if a["isOriginalTitle"] is not None else None,
+            }
+            for a in conn.execute(
+                "SELECT title, region, language, types, isOriginalTitle FROM title_akas WHERE titleId = ? ORDER BY ordering",
+                (tconst,),
+            ).fetchall()
+        ]
+
+        cast = [
+            {
+                "nconst": p["nconst"],
+                "name": p["primaryName"],
+                "category": p["category"],
+                "characters": p["characters"],
+            }
+            for p in conn.execute("""
+                SELECT p.nconst, p.category, p.characters, p.ordering, n.primaryName
+                FROM principals p JOIN persons n ON p.nconst = n.nconst
+                WHERE p.tconst = ? ORDER BY p.ordering
+            """, (tconst,)).fetchall()
+        ]
+
+        # Enrichment data
+        enrichment = _get_title_enrichment(conn, tconst)
+        triggers = _get_title_triggers(conn, tconst)
+        keywords = _get_title_keywords(conn, tconst)
+        images = _get_title_images(conn, tconst)
+        deaths = _get_title_deaths(conn, tconst)
+        review_scores = _get_title_review_scores(conn, tconst)
+        awards = _get_title_awards(conn, tconst)
+        wikidata_genres = _get_title_wikidata_genres(conn, tconst)
+
+        # Load profile photos for cast members (if enriched)
+        cast_nconsts = [c["nconst"] for c in cast]
+        if cast_nconsts:
+            placeholders = ",".join("?" * len(cast_nconsts))
+            photo_rows = conn.execute(
+                f"SELECT nconst, profile_path FROM person_enrichment WHERE nconst IN ({placeholders})",
+                cast_nconsts,
+            ).fetchall()
+            photo_map = {r["nconst"]: r["profile_path"] for r in photo_rows}
+            for c in cast:
+                pp = photo_map.get(c["nconst"])
+                c["profileUrl"] = f"{TMDB_IMAGE_BASE}w92{pp}" if pp else None
+
+    result = {
+        "tconst": row["tconst"],
+        "primaryTitle": row["primaryTitle"],
+        "originalTitle": row["originalTitle"],
+        "titleType": row["titleType"],
+        "startYear": row["startYear"],
+        "runtimeMinutes": row["runtimeMinutes"],
+        "genres": _split_genres(row["genres"]),
+        "isWatched": bool(row["isWatched"]),
+        "averageRating": row["averageRating"],
+        "numVotes": row["numVotes"],
+        "alternativeTitles": akas,
+        "cast": cast,
+    }
+
+    if enrichment:
+        result["enrichment"] = enrichment
+    if triggers:
+        result["triggers"] = triggers
+    if keywords:
+        result["keywords"] = keywords
+    if images and any(images.values()):
+        result["images"] = images
+    if deaths:
+        result["deaths"] = deaths
+    if review_scores:
+        result["reviewScores"] = review_scores
+    if awards:
+        result["awards"] = awards
+    if wikidata_genres:
+        result["wikidataGenres"] = wikidata_genres
+
+    return result
+
+
+# ─────────────────────────────────────────────────────────
+# On-Demand Enrichment
+# ─────────────────────────────────────────────────────────
+
+@app.post("/api/enrich/title/{tconst}")
+def enrich_title_endpoint(tconst: str):
+    """Trigger on-demand enrichment for a title (fetches TMDB + DDD)."""
+    from enrich_module import ensure_schema, enrich_title as do_enrich_title
+
+    with get_db() as conn:
+        row = conn.execute("SELECT tconst FROM titles WHERE tconst = ?", (tconst,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Title not found")
+
+        ensure_schema(conn)
+        result = do_enrich_title(conn, tconst, force=False)
+
+    if result:
+        return {"message": "Enriched", "tconst": tconst}
+    return {"message": "Enrichment failed", "tconst": tconst}
+
+
+@app.post("/api/enrich/person/{nconst}")
+def enrich_person_endpoint(nconst: str):
+    """Trigger on-demand enrichment for a person (fetches TMDB + completes filmography)."""
+    from enrich_module import ensure_schema, enrich_person as do_enrich_person, complete_person_filmography
+
+    with get_db() as conn:
+        row = conn.execute("SELECT nconst FROM persons WHERE nconst = ?", (nconst,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Person not found")
+
+        ensure_schema(conn)
+        result = do_enrich_person(conn, nconst, force=False)
+
+        # Also complete filmography from TMDB credits
+        added = 0
+        if result:
+            added = complete_person_filmography(conn, nconst)
+
+    if result:
+        return {"message": "Enriched", "nconst": nconst, "filmographyAdded": added}
+    return {"message": "Enrichment failed", "nconst": nconst}
+
+
+@app.post("/api/enrich/cinemorgue/title/{tconst}")
+def enrich_cinemorgue_title_endpoint(tconst: str):
+    """On-demand Cinemorgue enrichment for a title (scrapes character deaths)."""
+    from cinemorgue_module import ensure_schema as cm_schema, enrich_title_deaths
+
+    with get_db() as conn:
+        row = conn.execute("SELECT tconst FROM titles WHERE tconst = ?", (tconst,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Title not found")
+
+        cm_schema(conn)
+        count = enrich_title_deaths(conn, tconst)
+
+    return {"message": f"Found {count} character deaths", "tconst": tconst, "deathCount": count}
+
+
+@app.post("/api/enrich/cinemorgue/person/{nconst}")
+def enrich_cinemorgue_person_endpoint(nconst: str):
+    """On-demand Cinemorgue enrichment for a person (scrapes death filmography)."""
+    from cinemorgue_module import ensure_schema as cm_schema, enrich_person_deaths
+
+    with get_db() as conn:
+        row = conn.execute("SELECT nconst FROM persons WHERE nconst = ?", (nconst,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Person not found")
+
+        cm_schema(conn)
+        count = enrich_person_deaths(conn, nconst)
+
+    return {"message": f"Found {count} death entries", "nconst": nconst, "deathCount": count}
+
+
+# ─────────────────────────────────────────────────────────
+# Browse by Keyword / Trigger
+# ─────────────────────────────────────────────────────────
+
+def _browse_titles(conn, tconsts: list[str], *, limit: int = 200) -> list[dict]:
+    """Given a list of tconsts, return enriched title dicts for FilmCard."""
+    if not tconsts:
+        return []
+    placeholders = ",".join("?" * len(tconsts))
+    rows = conn.execute(
+        f"""SELECT t.tconst, t.primaryTitle, t.originalTitle, t.titleType,
+                   t.startYear, t.runtimeMinutes, t.genres, t.isWatched,
+                   r.averageRating, r.numVotes
+            FROM titles t
+            LEFT JOIN ratings r ON t.tconst = r.tconst
+            WHERE t.tconst IN ({placeholders}) AND t.isAdult = 0
+            ORDER BY r.numVotes DESC NULLS LAST
+            LIMIT ?""",
+        tconsts + [limit],
+    ).fetchall()
+    films = []
+    for row in rows:
+        films.append({
+            "tconst": row["tconst"],
+            "primaryTitle": row["primaryTitle"],
+            "originalTitle": row["originalTitle"],
+            "titleType": row["titleType"],
+            "startYear": row["startYear"],
+            "runtimeMinutes": row["runtimeMinutes"],
+            "genres": _split_genres(row["genres"]),
+            "isWatched": bool(row["isWatched"]),
+            "averageRating": row["averageRating"],
+            "numVotes": row["numVotes"],
+            "roles": [],
+        })
+    _attach_poster_urls(conn, films)
+    return films
+
+
+# ─────────────────────────────────────────────────────────
+# Recommendations
+# ─────────────────────────────────────────────────────────
+
+@app.get("/api/title/{tconst}/similar")
+def title_similar(tconst: str, n: int = Query(12, ge=1, le=50)):
+    """Find similar titles based on ML feature vectors.
+
+    Returns up to `n` similar unwatched titles with similarity
+    scores and human-readable match reasons.
+    """
+    with get_db() as conn:
+        # Verify the title exists
+        row = conn.execute("SELECT tconst FROM titles WHERE tconst = ?", (tconst,)).fetchone()
+        if not row:
+            raise HTTPException(404, f"Title {tconst} not found.")
+
+        try:
+            results = get_similar(conn, tconst, n=n)
+        except Exception as e:
+            log.error("Error computing similar titles for %s: %s", tconst, e)
+            return {"tconst": tconst, "similar": [], "error": str(e)}
+
+    return {"tconst": tconst, "similar": results}
+
+
+@app.get("/api/recommendations")
+def recommendations(n: int = Query(30, ge=1, le=100)):
+    """Personalised recommendation sections.
+
+    Returns themed sections: "Because you watched…",
+    "Directors you might like", "Hidden gems",
+    "Expand your horizons".
+    """
+    with get_db() as conn:
+        try:
+            result = get_personalised_recommendations(conn, n=n)
+        except Exception as e:
+            log.error("Error computing recommendations: %s", e)
+            return {"sections": [], "totalRecommendations": 0, "error": str(e)}
+
+    return result
+
+
+# ─────────────────────────────────────────────────────────
+# Discover / Search Engine
+# ─────────────────────────────────────────────────────────
+
+@app.get("/api/discover")
+def discover(
+    genres: Optional[str] = None,
+    keywords: Optional[str] = None,
+    persons: Optional[str] = None,
+    yearFrom: Optional[int] = None,
+    yearTo: Optional[int] = None,
+    ratingMin: Optional[float] = None,
+    votesMin: Optional[int] = None,
+    titleType: Optional[str] = "movie",
+    watchedOnly: Optional[bool] = None,
+    excludeGenres: Optional[str] = "Documentary",
+    sortBy: Optional[str] = "rating",
+    sortOrder: Optional[str] = "desc",
+    limit: int = Query(100, ge=1, le=500),
+):
+    """Search/discover movies by genre, keywords, people, years, rating, etc.
+
+    Parameters:
+        genres: comma-separated genre names (AND logic)
+        keywords: comma-separated keyword search terms
+        persons: comma-separated nconst IDs (all must appear in the title)
+        yearFrom/yearTo: year range
+        ratingMin: minimum average rating
+        votesMin: minimum number of votes
+        titleType: movie, tvMovie, short, etc.
+        watchedOnly: null=all, true=watched, false=unwatched
+        excludeGenres: comma-separated genres to exclude
+        sortBy: rating, year, title, votes
+        sortOrder: asc, desc
+    """
+    with get_db() as conn:
+        # Build query dynamically
+        conditions = ["t.isAdult = 0"]
+        params = []
+
+        # Title type filter
+        if titleType:
+            types = [tt.strip() for tt in titleType.split(",")]
+            placeholders = ",".join("?" * len(types))
+            conditions.append(f"t.titleType IN ({placeholders})")
+            params.extend(types)
+
+        # Year range
+        if yearFrom:
+            conditions.append("t.startYear >= ?")
+            params.append(yearFrom)
+        if yearTo:
+            conditions.append("t.startYear <= ?")
+            params.append(yearTo)
+
+        # Rating filter
+        if ratingMin:
+            conditions.append("r.averageRating >= ?")
+            params.append(ratingMin)
+
+        # Votes filter
+        if votesMin:
+            conditions.append("r.numVotes >= ?")
+            params.append(votesMin)
+
+        # Watched filter
+        if watchedOnly is True:
+            conditions.append("t.isWatched = 1")
+        elif watchedOnly is False:
+            conditions.append("t.isWatched = 0")
+
+        # Genre filter (AND logic: all specified genres must be present)
+        if genres:
+            for genre in genres.split(","):
+                genre = genre.strip()
+                conditions.append("t.genres LIKE ?")
+                params.append(f"%{genre}%")
+
+        # Exclude genres
+        if excludeGenres:
+            for genre in excludeGenres.split(","):
+                genre = genre.strip()
+                conditions.append("t.genres NOT LIKE ?")
+                params.append(f"%{genre}%")
+
+        # Person filter: all specified persons must be in the title
+        person_join = ""
+        if persons:
+            person_list = [p.strip() for p in persons.split(",") if p.strip()]
+            for i, nconst in enumerate(person_list):
+                alias = f"pr{i}"
+                person_join += f" JOIN principals {alias} ON t.tconst = {alias}.tconst AND {alias}.nconst = ?"
+                params.insert(0, nconst)  # JOINs come before WHERE
+
+        # Keyword filter
+        keyword_join = ""
+        if keywords:
+            kw_terms = [k.strip().lower() for k in keywords.split(",") if k.strip()]
+            for i, kw in enumerate(kw_terms):
+                alias = f"kw{i}"
+                keyword_join += f" JOIN title_keywords {alias} ON t.tconst = {alias}.tconst AND LOWER({alias}.keyword) LIKE ?"
+                params.insert(0, f"%{kw}%")  # JOINs come before WHERE
+
+        where_clause = " AND ".join(conditions)
+
+        sort_col = {
+            "rating": "r.averageRating",
+            "year": "t.startYear",
+            "title": "t.primaryTitle",
+            "votes": "r.numVotes",
+        }.get(sortBy, "r.averageRating")
+        order = "DESC" if sortOrder == "desc" else "ASC"
+
+        sql = f"""
+            SELECT DISTINCT t.tconst, t.primaryTitle, t.originalTitle, t.titleType,
+                   t.startYear, t.runtimeMinutes, t.genres, t.isWatched,
+                   r.averageRating, r.numVotes
+            FROM titles t
+            LEFT JOIN ratings r ON t.tconst = r.tconst
+            {keyword_join}
+            {person_join}
+            WHERE {where_clause}
+            ORDER BY {sort_col} {order} NULLS LAST
+            LIMIT ?
+        """
+        params.append(limit)
+
+        rows = conn.execute(sql, params).fetchall()
+
+        films = []
+        for row in rows:
+            films.append({
+                "tconst": row["tconst"],
+                "primaryTitle": row["primaryTitle"],
+                "originalTitle": row["originalTitle"],
+                "titleType": row["titleType"],
+                "startYear": row["startYear"],
+                "runtimeMinutes": row["runtimeMinutes"],
+                "genres": _split_genres(row["genres"]),
+                "isWatched": bool(row["isWatched"]),
+                "averageRating": row["averageRating"],
+                "numVotes": row["numVotes"],
+            })
+
+        _attach_poster_urls(conn, films)
+
+    return {
+        "total": len(films),
+        "films": films,
+    }
+
+
+@app.get("/api/keywords/search")
+def search_keywords(q: str = Query(..., min_length=2)):
+    """Search for keywords by name (autocomplete)."""
+    with get_db() as conn:
+        rows = conn.execute(
+            """SELECT keyword_id, keyword, COUNT(*) as title_count
+               FROM title_keywords
+               WHERE LOWER(keyword) LIKE ?
+               GROUP BY keyword_id, keyword
+               ORDER BY title_count DESC
+               LIMIT 20""",
+            (f"%{q.lower()}%",),
+        ).fetchall()
+
+    return [
+        {"keywordId": r["keyword_id"], "keyword": r["keyword"], "titleCount": r["title_count"]}
+        for r in rows
+    ]
+
+
+@app.get("/api/browse/keyword/{keyword_id}")
+def browse_keyword(keyword_id: int, limit: int = 200):
+    """Find all titles sharing a given TMDB keyword."""
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT tconst, keyword FROM title_keywords WHERE keyword_id = ?",
+            (keyword_id,),
+        ).fetchall()
+        if not rows:
+            return {"keyword": None, "total": 0, "films": []}
+        keyword_name = rows[0]["keyword"]
+        tconsts = [r["tconst"] for r in rows]
+        films = _browse_titles(conn, tconsts, limit=limit)
+    return {
+        "keyword": keyword_name,
+        "keywordId": keyword_id,
+        "total": len(tconsts),
+        "films": films,
+    }
+
+
+@app.get("/api/browse/trigger/{slug}")
+def browse_trigger(slug: str, limit: int = 200):
+    """Find all titles where a given trigger is flagged YES."""
+    with get_db() as conn:
+        rows = conn.execute(
+            """SELECT tconst, topic_name, category
+               FROM title_triggers
+               WHERE slug = ? AND result = 'yes'""",
+            (slug,),
+        ).fetchall()
+        if not rows:
+            return {"trigger": None, "total": 0, "films": []}
+        topic_name = rows[0]["topic_name"]
+        category = rows[0]["category"]
+        tconsts = [r["tconst"] for r in rows]
+        films = _browse_titles(conn, tconsts, limit=limit)
+    return {
+        "trigger": topic_name,
+        "slug": slug,
+        "category": category,
+        "total": len(tconsts),
+        "films": films,
+    }
+
+
+# ─────────────────────────────────────────────────────────
+# Stats
+# ─────────────────────────────────────────────────────────
+
+@app.get("/api/stats")
+def get_stats():
+    """Global user statistics."""
+    with get_db() as conn:
+        total_watched  = conn.execute("SELECT COUNT(*) AS n FROM titles WHERE isWatched = 1").fetchone()["n"]
+        total_movies   = conn.execute("SELECT COUNT(*) AS n FROM titles WHERE titleType = 'movie'").fetchone()["n"]
+        watched_movies = conn.execute("SELECT COUNT(*) AS n FROM titles WHERE titleType = 'movie' AND isWatched = 1").fetchone()["n"]
+
+    return {
+        "totalWatched": total_watched,
+        "totalMovies": total_movies,
+        "watchedMovies": watched_movies,
+    }
+
+
+# ─────────────────────────────────────────────────────────
+# Genres
+# ─────────────────────────────────────────────────────────
+
+@app.get("/api/genres")
+def get_genres():
+    """List all distinct genre values from the database."""
+    with get_db() as conn:
+        rows = conn.execute("SELECT DISTINCT genres FROM titles WHERE genres IS NOT NULL").fetchall()
+    genre_set = set()
+    for row in rows:
+        for g in row["genres"].split(","):
+            genre_set.add(g.strip())
+    return {"genres": sorted(genre_set)}
+
+
+# ─────────────────────────────────────────────────────────
+# Reload user CSV
+# ─────────────────────────────────────────────────────────
+
+@app.post("/api/reload")
+def reload_user_csv():
+    """Re-parse the user CSV and update watched flags in the database."""
+    from parse_user_csv import load_watched_tconsts
+
+    watched = load_watched_tconsts(USER_CSV_PATH)
+
+    with get_db() as conn:
+        conn.execute("UPDATE titles SET isWatched = 0")
+        for tconst in watched:
+            conn.execute("UPDATE titles SET isWatched = 1 WHERE tconst = ?", (tconst,))
+        conn.commit()
+
+    return {"message": f"Reloaded. {len(watched)} titles marked as watched."}
+
+
+# ─────────────────────────────────────────────────────────
+# Watched Toggle (single title)
+# ─────────────────────────────────────────────────────────
+
+def _sync_csv_add(tconst: str, title_info: dict) -> None:
+    """Append a tconst to user_ratings.csv if not already present (duplicate-proof)."""
+    existing = set()
+    try:
+        with open(USER_CSV_PATH, "r", encoding="utf-8") as fh:
+            for row in csv.DictReader(fh):
+                c = row.get("Const", "").strip()
+                if c:
+                    existing.add(c)
+    except FileNotFoundError:
+        pass
+
+    if tconst in existing:
+        return  # already in CSV, no-op
+
+    # If the file doesn't exist yet, write the header first
+    write_header = not existing
+    with open(USER_CSV_PATH, "a", encoding="utf-8", newline="") as fh:
+        fieldnames = [
+            "Position", "Const", "Created", "Modified", "Description",
+            "Title", "Original Title", "URL", "Title Type", "IMDb Rating",
+            "Runtime (mins)", "Year", "Genres", "Num Votes", "Release Date",
+            "Directors", "Your Rating", "Date Rated",
+        ]
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        if write_header:
+            writer.writeheader()
+
+        today = datetime.now().strftime("%Y-%m-%d")
+        writer.writerow({
+            "Position": len(existing) + 1,
+            "Const": tconst,
+            "Created": today,
+            "Modified": today,
+            "Description": "",
+            "Title": title_info.get("primaryTitle", ""),
+            "Original Title": title_info.get("originalTitle", ""),
+            "URL": f"https://www.imdb.com/title/{tconst}/",
+            "Title Type": title_info.get("titleType", ""),
+            "IMDb Rating": title_info.get("averageRating", ""),
+            "Runtime (mins)": title_info.get("runtimeMinutes", ""),
+            "Year": title_info.get("startYear", ""),
+            "Genres": ",".join(title_info.get("genres", [])) if isinstance(title_info.get("genres"), list) else title_info.get("genres", ""),
+            "Num Votes": title_info.get("numVotes", ""),
+            "Release Date": "",
+            "Directors": "",
+            "Your Rating": "",
+            "Date Rated": today,
+        })
+
+
+def _sync_csv_remove(tconst: str) -> None:
+    """Remove a tconst from user_ratings.csv (duplicate-proof)."""
+    try:
+        with open(USER_CSV_PATH, "r", encoding="utf-8") as fh:
+            reader = csv.DictReader(fh)
+            fieldnames = reader.fieldnames
+            rows = [row for row in reader if row.get("Const", "").strip() != tconst]
+    except FileNotFoundError:
+        return
+
+    # Re-number positions and rewrite
+    with open(USER_CSV_PATH, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer.writeheader()
+        for i, row in enumerate(rows, 1):
+            row["Position"] = str(i)
+            writer.writerow(row)
+
+
+@app.put("/api/title/{tconst}/watched")
+def mark_watched(tconst: str):
+    """Mark a title as watched in both the DB and user CSV."""
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT tconst, primaryTitle, originalTitle, titleType, startYear, "
+            "runtimeMinutes, genres, isWatched FROM titles WHERE tconst = ?",
+            (tconst,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Title not found")
+
+        if row["isWatched"]:
+            return {"tconst": tconst, "isWatched": True, "message": "Already watched"}
+
+        conn.execute("UPDATE titles SET isWatched = 1 WHERE tconst = ?", (tconst,))
+        conn.commit()
+
+        # Get rating info for CSV
+        rating_row = conn.execute(
+            "SELECT averageRating, numVotes FROM ratings WHERE tconst = ?", (tconst,)
+        ).fetchone()
+
+    title_info = {
+        "primaryTitle": row["primaryTitle"],
+        "originalTitle": row["originalTitle"],
+        "titleType": row["titleType"],
+        "startYear": row["startYear"],
+        "runtimeMinutes": row["runtimeMinutes"],
+        "genres": row["genres"],
+        "averageRating": rating_row["averageRating"] if rating_row else "",
+        "numVotes": rating_row["numVotes"] if rating_row else "",
+    }
+    _sync_csv_add(tconst, title_info)
+
+    return {"tconst": tconst, "isWatched": True, "message": "Marked as watched"}
+
+
+@app.delete("/api/title/{tconst}/watched")
+def mark_unwatched(tconst: str):
+    """Mark a title as unwatched in both the DB and user CSV."""
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT tconst, isWatched FROM titles WHERE tconst = ?", (tconst,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Title not found")
+
+        if not row["isWatched"]:
+            return {"tconst": tconst, "isWatched": False, "message": "Already unwatched"}
+
+        conn.execute("UPDATE titles SET isWatched = 0 WHERE tconst = ?", (tconst,))
+        conn.commit()
+
+    _sync_csv_remove(tconst)
+
+    return {"tconst": tconst, "isWatched": False, "message": "Marked as unwatched"}
+
+
+# ─────────────────────────────────────────────────────────
+# Batch Watched Toggle
+# ─────────────────────────────────────────────────────────
+
+class BatchWatchedRequest(BaseModel):
+    tconsts: List[str]
+    watched: bool  # True = mark all as watched, False = unwatch all
+
+
+@app.put("/api/watched/batch")
+def batch_toggle_watched(body: BatchWatchedRequest):
+    """Mark multiple titles as watched/unwatched at once. Duplicate-proof."""
+    updated = []
+    skipped = []
+    not_found = []
+
+    with get_db() as conn:
+        for tconst in body.tconsts:
+            row = conn.execute(
+                "SELECT tconst, primaryTitle, originalTitle, titleType, startYear, "
+                "runtimeMinutes, genres, isWatched FROM titles WHERE tconst = ?",
+                (tconst,),
+            ).fetchone()
+            if not row:
+                not_found.append(tconst)
+                continue
+
+            already = bool(row["isWatched"]) == body.watched
+            if already:
+                skipped.append(tconst)
+                continue
+
+            new_val = 1 if body.watched else 0
+            conn.execute("UPDATE titles SET isWatched = ? WHERE tconst = ?", (new_val, tconst))
+
+            if body.watched:
+                rating_row = conn.execute(
+                    "SELECT averageRating, numVotes FROM ratings WHERE tconst = ?", (tconst,)
+                ).fetchone()
+                title_info = {
+                    "primaryTitle": row["primaryTitle"],
+                    "originalTitle": row["originalTitle"],
+                    "titleType": row["titleType"],
+                    "startYear": row["startYear"],
+                    "runtimeMinutes": row["runtimeMinutes"],
+                    "genres": row["genres"],
+                    "averageRating": rating_row["averageRating"] if rating_row else "",
+                    "numVotes": rating_row["numVotes"] if rating_row else "",
+                }
+                _sync_csv_add(tconst, title_info)
+            else:
+                _sync_csv_remove(tconst)
+
+            updated.append(tconst)
+
+        conn.commit()
+
+    return {
+        "updated": len(updated),
+        "skipped": len(skipped),
+        "notFound": len(not_found),
+        "message": f"{len(updated)} titles {'marked as watched' if body.watched else 'unmarked'}.",
+    }

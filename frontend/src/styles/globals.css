@@ -1,0 +1,103 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─── Base ─── */
+body {
+  margin: 0;
+  background-color: #0a0a0f;
+  color: #e8e6e1;
+  font-family: "Outfit", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ─── Form elements (dark theme) ─── */
+select option {
+  background-color: #14141f;
+  color: #e8e6e1;
+}
+
+/* ─── Scrollbar ─── */
+::-webkit-scrollbar {
+  width: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #14141f;
+}
+::-webkit-scrollbar-thumb {
+  background: #2a2a3a;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3a3a4a;
+}
+
+/* ─── Animations ─── */
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in-up {
+  animation: fadeInUp 0.35s ease-out both;
+}
+
+/* stagger children */
+.stagger > *:nth-child(1) {
+  animation-delay: 0s;
+}
+.stagger > *:nth-child(2) {
+  animation-delay: 0.04s;
+}
+.stagger > *:nth-child(3) {
+  animation-delay: 0.08s;
+}
+.stagger > *:nth-child(4) {
+  animation-delay: 0.12s;
+}
+.stagger > *:nth-child(5) {
+  animation-delay: 0.16s;
+}
+.stagger > *:nth-child(6) {
+  animation-delay: 0.2s;
+}
+.stagger > *:nth-child(7) {
+  animation-delay: 0.24s;
+}
+.stagger > *:nth-child(8) {
+  animation-delay: 0.28s;
+}
+.stagger > *:nth-child(9) {
+  animation-delay: 0.32s;
+}
+.stagger > *:nth-child(10) {
+  animation-delay: 0.36s;
+}
+.stagger > *:nth-child(n + 11) {
+  animation-delay: 0.4s;
+}
+
+/* ─── Reduced motion ─── */
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in-up,
+  .stagger > * {
+    animation: none !important;
+  }
+  .completion-ring circle {
+    transition: none !important;
+  }
+}
+
+/* ─── Completion ring ─── */
+.completion-ring {
+  transform: rotate(-90deg);
+}
+.completion-ring circle {
+  transition: stroke-dashoffset 0.8s ease-out;
+}
