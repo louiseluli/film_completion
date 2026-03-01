@@ -44,7 +44,7 @@ def _load_watched_feature_matrix(
                tf.mood_vector, tf.quality_vector
         FROM title_features tf
         JOIN titles t ON t.tconst = tf.tconst
-        WHERE t.watched = 1
+        WHERE t.isWatched = 1
           AND tf.genre_vector IS NOT NULL
     """).fetchall()
 

@@ -94,22 +94,31 @@ class PersonScorer:
 
     name = "person"
 
+    @staticmethod
+    def _to_set(ps) -> set:
+        """Convert person_set (str, list, set, or None) to a set."""
+        if ps is None:
+            return set()
+        if isinstance(ps, set):
+            return ps
+        if isinstance(ps, str):
+            return set(json.loads(ps))
+        if isinstance(ps, (list, tuple)):
+            return set(ps)
+        return set()
+
     def score(self, query_feat: dict, candidate_feat: dict) -> float:
-        q_ps = query_feat.get("person_set")
-        c_ps = candidate_feat.get("person_set")
-        q_set = set(json.loads(q_ps)) if isinstance(q_ps, str) else (q_ps or set())
-        c_set = set(json.loads(c_ps)) if isinstance(c_ps, str) else (c_ps or set())
+        q_set = self._to_set(query_feat.get("person_set"))
+        c_set = self._to_set(candidate_feat.get("person_set"))
         return _jaccard_similarity(q_set, c_set)
 
     def batch_score(
         self, query_feat: dict, candidates: list[dict]
     ) -> list[float]:
-        q_ps = query_feat.get("person_set")
-        q_set = set(json.loads(q_ps)) if isinstance(q_ps, str) else (q_ps or set())
+        q_set = self._to_set(query_feat.get("person_set"))
         scores = []
         for c in candidates:
-            c_ps = c.get("person_set")
-            c_set = set(json.loads(c_ps)) if isinstance(c_ps, str) else (c_ps or set())
+            c_set = self._to_set(c.get("person_set"))
             scores.append(_jaccard_similarity(q_set, c_set))
         return scores
 

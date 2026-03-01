@@ -1,0 +1,227 @@
+"""Shared fixtures for Film Completion tests."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+import numpy as np
+import pytest
+
+
+def _rand_blob(dim: int, *, seed: int = 0) -> bytes:
+    """Create a deterministic random float32 blob vector."""
+    rng = np.random.RandomState(seed)
+    vec = rng.randn(dim).astype(np.float32)
+    vec /= np.linalg.norm(vec) + 1e-9  # L2-normalise
+    return vec.tobytes()
+
+
+SAMPLE_TITLES = [
+    ("tt0000001", "Alpha Movie", "Alpha Movie", "movie", 0, 2000, None, 120, "Action,Drama", 1),
+    ("tt0000002", "Beta Movie", "Beta Movie", "movie", 0, 2005, None, 90, "Comedy,Romance", 1),
+    ("tt0000003", "Gamma Movie", "Gamma Movie", "movie", 0, 2010, None, 110, "Horror,Thriller", 0),
+    ("tt0000004", "Delta Movie", "Delta Movie", "movie", 0, 2015, None, 95, "Action,Sci-Fi", 0),
+    ("tt0000005", "Epsilon Movie", "Epsilon Movie", "movie", 0, 2020, None, 130, "Drama,Romance", 0),
+]
+
+SAMPLE_RATINGS = [
+    ("tt0000001", 7.5, 15000),
+    ("tt0000002", 6.8, 8000),
+    ("tt0000003", 8.1, 25000),
+    ("tt0000004", 7.0, 12000),
+    ("tt0000005", 6.5, 5000),
+]
+
+
+@pytest.fixture()
+def in_memory_db() -> sqlite3.Connection:
+    """Create an in-memory SQLite database with schema + sample data.
+
+    Contains 5 titles (2 watched, 3 unwatched), ratings, and feature
+    vectors of matching dimensions.
+    """
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+
+    # ── Schema ──
+    conn.executescript("""
+        CREATE TABLE titles (
+            tconst TEXT PRIMARY KEY,
+            primaryTitle TEXT,
+            originalTitle TEXT,
+            titleType TEXT,
+            isAdult INTEGER,
+            startYear INTEGER,
+            endYear INTEGER,
+            runtimeMinutes INTEGER,
+            genres TEXT,
+            isWatched INTEGER DEFAULT 0,
+            watched_at TEXT
+        );
+
+        CREATE TABLE ratings (
+            tconst TEXT PRIMARY KEY,
+            averageRating REAL,
+            numVotes INTEGER
+        );
+
+        CREATE TABLE title_features (
+            tconst          TEXT PRIMARY KEY,
+            genre_vector    BLOB,
+            keyword_vector  BLOB,
+            text_embedding  BLOB,
+            metadata_vector BLOB,
+            person_set      TEXT,
+            built_at        TEXT,
+            mood_vector     BLOB,
+            quality_vector  BLOB,
+            nn_embedding    BLOB,
+            watch2vec       BLOB
+        );
+
+        CREATE TABLE title_keywords (
+            tconst      TEXT NOT NULL,
+            keyword_id  INTEGER NOT NULL,
+            keyword     TEXT NOT NULL,
+            PRIMARY KEY (tconst, keyword_id)
+        );
+
+        CREATE TABLE user_taste_clusters (
+            cluster_id INTEGER PRIMARY KEY,
+            label TEXT,
+            centroid BLOB,
+            built_at TEXT DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE user_taste_assignments (
+            tconst TEXT PRIMARY KEY,
+            cluster_id INTEGER NOT NULL,
+            distance REAL,
+            FOREIGN KEY (cluster_id) REFERENCES user_taste_clusters(cluster_id)
+        );
+
+        CREATE TABLE user_tags (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tconst TEXT NOT NULL,
+            tag TEXT NOT NULL,
+            created_at TEXT DEFAULT (datetime('now')),
+            UNIQUE(tconst, tag)
+        );
+
+        CREATE TABLE user_notes (
+            tconst TEXT PRIMARY KEY,
+            note TEXT NOT NULL,
+            updated_at TEXT DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE title_enrichment (
+            tconst TEXT PRIMARY KEY,
+            tmdb_id INTEGER,
+            imdb_rating REAL,
+            tmdb_rating REAL,
+            tmdb_vote_average REAL,
+            rt_rating REAL,
+            metacritic_rating REAL,
+            composite_rating REAL,
+            original_language TEXT,
+            tagline TEXT,
+            overview TEXT,
+            poster_path TEXT,
+            backdrop_path TEXT
+        );
+
+        CREATE TABLE title_awards (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tconst TEXT NOT NULL,
+            ceremony TEXT,
+            category TEXT,
+            result TEXT
+        );
+
+        CREATE TABLE principals (
+            tconst TEXT NOT NULL,
+            ordering INTEGER,
+            nconst TEXT NOT NULL,
+            category TEXT,
+            job TEXT,
+            characters TEXT,
+            PRIMARY KEY (tconst, ordering)
+        );
+
+        CREATE TABLE names (
+            nconst TEXT PRIMARY KEY,
+            primaryName TEXT,
+            birthYear INTEGER,
+            deathYear INTEGER,
+            primaryProfession TEXT,
+            knownForTitles TEXT
+        );
+
+        CREATE TABLE schema_version (
+            version INTEGER PRIMARY KEY,
+            applied_at TEXT
+        );
+        INSERT INTO schema_version (version, applied_at) VALUES (2, datetime('now'));
+    """)
+
+    # ── Sample data ──
+    conn.executemany(
+        "INSERT INTO titles VALUES (?,?,?,?,?,?,?,?,?,?,NULL)",
+        SAMPLE_TITLES,
+    )
+    conn.executemany(
+        "INSERT INTO ratings VALUES (?,?,?)",
+        SAMPLE_RATINGS,
+    )
+
+    # Feature vectors — deterministic per title
+    dims = {
+        "genre_vector": 200,
+        "keyword_vector": 500,
+        "text_embedding": 384,
+        "metadata_vector": 65,
+        "mood_vector": 204,
+        "quality_vector": 18,
+        "nn_embedding": 128,
+        "watch2vec": 64,
+    }
+    for i, (tconst, *_) in enumerate(SAMPLE_TITLES):
+        blobs = {col: _rand_blob(dim, seed=i * 100 + j) for j, (col, dim) in enumerate(dims.items())}
+        person_set = json.dumps([f"nm{i:07d}", f"nm{i + 10:07d}"])
+        conn.execute(
+            """INSERT INTO title_features
+               (tconst, genre_vector, keyword_vector, text_embedding,
+                metadata_vector, person_set, built_at,
+                mood_vector, quality_vector, nn_embedding, watch2vec)
+               VALUES (?,?,?,?,?,?,datetime('now'),?,?,?,?)""",
+            (
+                tconst,
+                blobs["genre_vector"],
+                blobs["keyword_vector"],
+                blobs["text_embedding"],
+                blobs["metadata_vector"],
+                person_set,
+                blobs["mood_vector"],
+                blobs["quality_vector"],
+                blobs["nn_embedding"],
+                blobs["watch2vec"],
+            ),
+        )
+
+    # Some keywords
+    conn.executemany(
+        "INSERT INTO title_keywords VALUES (?,?,?)",
+        [
+            ("tt0000001", 1, "violence"),
+            ("tt0000001", 2, "hero"),
+            ("tt0000003", 1, "ghost"),
+            ("tt0000003", 2, "fear"),
+            ("tt0000005", 1, "romance"),
+        ],
+    )
+
+    conn.commit()
+    yield conn
+    conn.close()
