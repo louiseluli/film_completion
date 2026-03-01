@@ -1,0 +1,147 @@
+"""
+db_migrations.py — Versioned, idempotent database schema migrations.
+
+Each migration is a function that takes a connection and applies changes.
+Migrations are tracked in the `schema_version` table and never re-applied.
+
+Usage:
+    from db_migrations import apply_migrations
+    apply_migrations(conn)
+"""
+from __future__ import annotations
+
+import logging
+import sqlite3
+
+log = logging.getLogger(__name__)
+
+
+def _get_current_version(conn: sqlite3.Connection) -> int:
+    """Return the current schema version, creating the tracking table if needed."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS schema_version (
+            version INTEGER PRIMARY KEY,
+            applied_at TEXT DEFAULT (datetime('now'))
+        )
+    """)
+    row = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()
+    return row[0] or 0
+
+
+def _record_version(conn: sqlite3.Connection, version: int) -> None:
+    conn.execute("INSERT INTO schema_version (version) VALUES (?)", (version,))
+
+
+def _safe_add_column(
+    conn: sqlite3.Connection,
+    table: str,
+    column: str,
+    col_type: str,
+    default: str | None = None,
+) -> None:
+    """Add a column if it doesn't already exist (idempotent)."""
+    default_clause = f" DEFAULT {default}" if default is not None else ""
+    try:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}{default_clause}")
+    except sqlite3.OperationalError:
+        pass  # column already exists
+
+
+# ── Migration functions ──────────────────────────────────
+
+def _migrate_v2(conn: sqlite3.Connection) -> None:
+    """v2: Add user annotation tables, feature columns, watched_at, and movie search support."""
+
+    # User tags — free-form labels on titles
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS user_tags (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tconst TEXT NOT NULL,
+            tag TEXT NOT NULL,
+            created_at TEXT DEFAULT (datetime('now')),
+            UNIQUE(tconst, tag)
+        )
+    """)
+
+    # User notes — free-text notes on titles
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS user_notes (
+            tconst TEXT PRIMARY KEY,
+            note TEXT NOT NULL,
+            updated_at TEXT DEFAULT (datetime('now'))
+        )
+    """)
+
+    # Taste clusters — K-Means centroids
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS user_taste_clusters (
+            cluster_id INTEGER PRIMARY KEY,
+            label TEXT,
+            centroid BLOB,
+            built_at TEXT DEFAULT (datetime('now'))
+        )
+    """)
+
+    # Taste cluster assignments — which cluster each watched title belongs to
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS user_taste_assignments (
+            tconst TEXT PRIMARY KEY,
+            cluster_id INTEGER NOT NULL,
+            distance REAL,
+            FOREIGN KEY (cluster_id) REFERENCES user_taste_clusters(cluster_id)
+        )
+    """)
+
+    # Feature metadata — persist TF-IDF vocabularies, model versions, etc.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS feature_metadata (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+    """)
+
+    # Movie search — natural language description search index
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS movie_search_index (
+            tconst TEXT PRIMARY KEY,
+            search_text TEXT NOT NULL,
+            search_embedding BLOB
+        )
+    """)
+
+    # New feature columns on title_features
+    _safe_add_column(conn, "title_features", "mood_vector", "BLOB")
+    _safe_add_column(conn, "title_features", "quality_vector", "BLOB")
+    _safe_add_column(conn, "title_features", "nn_embedding", "BLOB")
+    _safe_add_column(conn, "title_features", "watch2vec", "BLOB")
+
+    # watched_at on titles
+    _safe_add_column(conn, "titles", "watched_at", "TEXT")
+
+    log.info("Migration v2 applied: user tables, feature columns, search index")
+
+
+# ── Migration registry ───────────────────────────────────
+
+_MIGRATIONS = {
+    2: _migrate_v2,
+}
+
+
+def apply_migrations(conn: sqlite3.Connection) -> None:
+    """Apply all pending migrations in order."""
+    current = _get_current_version(conn)
+    applied = 0
+
+    for version in sorted(_MIGRATIONS.keys()):
+        if version > current:
+            log.info("Applying migration v%d ...", version)
+            _MIGRATIONS[version](conn)
+            _record_version(conn, version)
+            applied += 1
+
+    if applied:
+        conn.commit()
+        log.info("Applied %d migration(s). Schema now at v%d", applied, max(_MIGRATIONS.keys()))
+    else:
+        log.debug("Schema up to date at v%d", current)

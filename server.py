@@ -30,6 +30,7 @@ import csv
 import sqlite3
 
 from config import DB_PATH, USER_CSV_PATH, TMDB_IMAGE_BASE, GENRE_ALIAS
+from db_migrations import apply_migrations
 from recommender import get_similar, get_personalised_recommendations
 
 log = logging.getLogger(__name__)
@@ -85,6 +86,8 @@ def _ensure_filmography_column():
 def startup_event():
     """Run once when the server starts."""
     _ensure_filmography_column()
+    with get_db() as conn:
+        apply_migrations(conn)
     log.info("Film Completion API started")
 
 

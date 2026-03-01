@@ -32,6 +32,7 @@ IMDB_DATASETS = [
 
 # ── Database table list (used by verification) ──
 DB_TABLES = ["titles", "persons", "principals", "crew", "ratings", "title_akas"]
+DB_SCHEMA_VERSION = 2
 
 # ── Batch size for DB inserts ──
 INSERT_BATCH_SIZE = 50_000
