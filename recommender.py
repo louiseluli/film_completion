@@ -30,7 +30,6 @@ import time
 import numpy as np
 
 from config import (
-    DB_PATH,
     RECOMMENDER_MMR_GENRE_BONUS,
     RECOMMENDER_MMR_LAMBDA,
     RECOMMENDER_MMR_LANGUAGE_BONUS,
@@ -38,13 +37,19 @@ from config import (
     RECOMMENDER_WEIGHTS,
     TMDB_IMAGE_BASE,
 )
+from presets import get_preset, validate_preset
+from scorers import ScorerRegistry
 
 log = logging.getLogger(__name__)
 
 # ── Constants ────────────────────────────────────────────
 
-COMPONENT_NAMES = ["genre", "keyword", "text", "metadata", "person"]
-BLOB_COLS = ["genre_vector", "keyword_vector", "text_embedding", "metadata_vector"]
+COMPONENT_NAMES = ["genre", "keyword", "text", "metadata", "person",
+                   "mood", "quality", "nn", "watch2vec"]
+BLOB_COLS = ["genre_vector", "keyword_vector", "text_embedding", "metadata_vector",
+             "mood_vector", "quality_vector", "nn_embedding", "watch2vec"]
+
+_scorer_registry = ScorerRegistry()
 
 
 # ── Feature Loading ─────────────────────────────────────
@@ -69,7 +74,8 @@ def _load_features_for(conn: sqlite3.Connection, tconsts: list[str] | set[str]) 
         placeholders = ",".join("?" * len(batch))
         rows = conn.execute(f"""
             SELECT tconst, genre_vector, keyword_vector, text_embedding,
-                   metadata_vector, person_set
+                   metadata_vector, person_set,
+                   mood_vector, quality_vector, nn_embedding, watch2vec
             FROM title_features
             WHERE tconst IN ({placeholders})
         """, batch).fetchall()
@@ -174,7 +180,7 @@ def _load_title_info(conn: sqlite3.Connection, tconsts: list[str]) -> dict[str, 
                t.titleType, t.genres, t.runtimeMinutes,
                r.averageRating, r.numVotes, t.isWatched,
                te.poster_path, te.overview, te.composite_rating,
-               te.original_language
+               te.original_language, te.tmdb_vote_average
         FROM titles t
         LEFT JOIN ratings r ON r.tconst = t.tconst
         LEFT JOIN title_enrichment te ON te.tconst = t.tconst
@@ -197,6 +203,7 @@ def _load_title_info(conn: sqlite3.Connection, tconsts: list[str]) -> dict[str, 
             "posterUrl": f"{TMDB_IMAGE_BASE}w342{r['poster_path']}" if r["poster_path"] else None,
             "overview": r["overview"] or "",
             "compositeRating": r["composite_rating"],
+            "tmdbVoteAverage": r["tmdb_vote_average"],
             "originalLanguage": r["original_language"],
         }
     return result
@@ -552,17 +559,29 @@ def _batch_cosine_similarity(
     return results
 
 
-def get_similar(conn: sqlite3.Connection, tconst: str, n: int = 12) -> list[dict]:
+def get_similar(
+    conn: sqlite3.Connection,
+    tconst: str,
+    n: int = 12,
+    preset: str = "default",
+    custom_weights: dict[str, float] | None = None,
+) -> list[dict]:
     """Find n similar UNWATCHED titles for a given tconst.
 
     Uses a two-tier strategy:
       1. Load the query title's features
       2. Pre-filter unwatched candidates via SQL (genre overlap + quality)
-      3. Load candidate features and compute batch similarity
+      3. Load candidate features and compute batch similarity via ScorerRegistry
       4. MMR rerank for diversity
       5. Return top-n unwatched recommendations
     """
     t0 = time.time()
+
+    # Resolve weights
+    if custom_weights:
+        weights = validate_preset(custom_weights)
+    else:
+        weights = get_preset(preset)
 
     # Load query title's features
     query_features = _load_features_for(conn, [tconst])
@@ -588,8 +607,12 @@ def get_similar(conn: sqlite3.Connection, tconst: str, n: int = 12) -> list[dict
     all_features = {**candidate_features, tconst: query_feat}
     valid_candidates = [t for t in candidate_tconsts if t in candidate_features]
 
-    # Batch vectorized similarity
-    candidates = _batch_cosine_similarity(query_feat, valid_candidates, all_features)
+    # Batch scoring via ScorerRegistry
+    cand_feat_list = [candidate_features[t] for t in valid_candidates]
+    for i, t in enumerate(valid_candidates):
+        cand_feat_list[i]["tconst"] = t
+    scored = _scorer_registry.batch_compute(query_feat, cand_feat_list, weights)
+    candidates = [(t, s) for t, s in scored if s > 0.01]
 
     # Sort by similarity
     candidates.sort(key=lambda x: x[1], reverse=True)
@@ -636,7 +659,9 @@ def get_similar(conn: sqlite3.Connection, tconst: str, n: int = 12) -> list[dict
     return results
 
 
-def get_personalised_recommendations(conn: sqlite3.Connection, n: int = 30) -> dict:
+def get_personalised_recommendations(
+    conn: sqlite3.Connection, n: int = 30, preset: str = "default"
+) -> dict:
     """Generate personalised recommendation sections.
 
     Returns a dict with themed sections:
@@ -649,6 +674,7 @@ def get_personalised_recommendations(conn: sqlite3.Connection, n: int = 30) -> d
     """
     t0 = time.time()
     section_size = max(n // 4, 5)
+    weights = get_preset(preset)
     watched_features = _load_watched_features(conn)
     watched = _load_watched_set(conn)
 
@@ -682,7 +708,7 @@ def get_personalised_recommendations(conn: sqlite3.Connection, n: int = 30) -> d
         anchor_info = watched_info.get(anchor_tconst, {})
         # Get similar *unwatched* titles
         similar = _get_similar_to_anchor(
-            watched_features, anchor_tconst, watched, section_size, conn
+            watched_features, anchor_tconst, watched, section_size, conn, weights
         )
         if similar:
             sections.append({
@@ -735,13 +761,18 @@ def _get_similar_to_anchor(
     watched: set[str],
     n: int,
     conn: sqlite3.Connection,
+    weights: dict[str, float] | None = None,
 ) -> list[dict]:
     """Get top-n unwatched titles similar to an anchor title.
 
     Uses the full title_features pool (3M+) to find unwatched candidates.
+    Applies taste-cluster affinity boost when clusters exist.
     """
     if anchor_tconst not in watched_features:
         return []
+
+    if weights is None:
+        weights = get_preset("default")
 
     anchor_feat = watched_features[anchor_tconst]
 
@@ -756,7 +787,36 @@ def _get_similar_to_anchor(
         return []
 
     all_features = {**candidate_features, anchor_tconst: anchor_feat}
-    candidates = _batch_cosine_similarity(anchor_feat, valid_candidates, all_features)
+
+    # Score via ScorerRegistry
+    cand_feat_list = [candidate_features[t] for t in valid_candidates]
+    for i, t in enumerate(valid_candidates):
+        cand_feat_list[i]["tconst"] = t
+    scored = _scorer_registry.batch_compute(anchor_feat, cand_feat_list, weights)
+    candidates = [(t, s) for t, s in scored if s > 0.01]
+
+    # Taste-cluster affinity boost (10%)
+    try:
+        anchor_cluster = conn.execute(
+            "SELECT cluster_id FROM user_taste_assignments WHERE tconst = ?",
+            (anchor_tconst,),
+        ).fetchone()
+        if anchor_cluster:
+            cluster_id = anchor_cluster[0]
+            cluster_tconsts = {
+                r[0] for r in conn.execute(
+                    "SELECT tconst FROM user_taste_assignments WHERE cluster_id = ?",
+                    (cluster_id,),
+                ).fetchall()
+            }
+            candidates = [
+                (t, s * 1.10 if t in cluster_tconsts else s)
+                for t, s in candidates
+            ]
+    except sqlite3.OperationalError:
+        pass  # Clusters not built yet
+
+    candidates.sort(key=lambda x: x[1], reverse=True)
     top = candidates[:n * 3]
 
     if not top:
@@ -909,13 +969,14 @@ def _get_hidden_gems(
     candidate_tconsts = [r[0] for r in rows if r[0] not in watched]
     candidate_features = _load_features_for(conn, candidate_tconsts)
 
-    # Score candidates against taste profile
-    candidates = []
-    for t in candidate_tconsts:
-        if t not in candidate_features:
-            continue
-        sim = _weighted_cosine_similarity(taste_vectors, candidate_features[t])
-        candidates.append((t, sim))
+    # Score candidates against taste profile using ScorerRegistry
+    taste_weights = get_preset("hidden_gem")
+    cand_feat_list = [candidate_features[t] for t in candidate_tconsts if t in candidate_features]
+    valid_tconsts = [t for t in candidate_tconsts if t in candidate_features]
+    for i, t in enumerate(valid_tconsts):
+        cand_feat_list[i]["tconst"] = t
+    scored = _scorer_registry.batch_compute(taste_vectors, cand_feat_list, taste_weights)
+    candidates = [(t, s) for t, s in scored if s > 0.01]
 
     candidates.sort(key=lambda x: x[1], reverse=True)
     top = candidates[:n]
