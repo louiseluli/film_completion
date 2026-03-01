@@ -65,6 +65,29 @@ def get_db():
         conn.close()
 
 
+def _ensure_filmography_column():
+    """Add filmography_completed column to person_enrichment if missing.
+
+    Called once at startup so the column is always available.
+    """
+    try:
+        with get_db() as conn:
+            conn.execute(
+                "ALTER TABLE person_enrichment ADD COLUMN filmography_completed INTEGER DEFAULT 0"
+            )
+            conn.commit()
+            log.info("Added filmography_completed column to person_enrichment")
+    except sqlite3.OperationalError:
+        pass  # column already exists or table missing
+
+
+@app.on_event("startup")
+def startup_event():
+    """Run once when the server starts."""
+    _ensure_filmography_column()
+    log.info("Film Completion API started")
+
+
 # ─────────────────────────────────────────────────────────
 # Helpers
 # ─────────────────────────────────────────────────────────
@@ -232,7 +255,7 @@ def _get_title_deaths(conn, tconst: str) -> list[dict]:
                ORDER BY death_sex, actor_name""",
             (tconst,),
         ).fetchall()
-    except Exception:
+    except sqlite3.OperationalError:
         return []  # table may not exist yet
 
     return [
@@ -257,7 +280,7 @@ def _get_title_review_scores(conn, tconst: str) -> list[dict]:
                ORDER BY source_name""",
             (tconst,),
         ).fetchall()
-    except Exception:
+    except sqlite3.OperationalError:
         return []
     return [
         {
@@ -279,7 +302,7 @@ def _get_title_awards(conn, tconst: str) -> list[dict]:
                ORDER BY year DESC, result""",
             (tconst,),
         ).fetchall()
-    except Exception:
+    except sqlite3.OperationalError:
         return []
     return [
         {
@@ -299,7 +322,7 @@ def _get_title_wikidata_genres(conn, tconst: str) -> list[dict]:
             "SELECT genre_qid, genre_label FROM title_wikidata_genres WHERE tconst = ?",
             (tconst,),
         ).fetchall()
-    except Exception:
+    except sqlite3.OperationalError:
         return []
     return [{"qid": r["genre_qid"], "label": r["genre_label"]} for r in rows]
 
@@ -315,7 +338,7 @@ def _get_person_deaths(conn, nconst: str) -> list[dict]:
                ORDER BY film_year""",
             (nconst,),
         ).fetchall()
-    except Exception:
+    except sqlite3.OperationalError:
         return []
 
     return [
@@ -340,7 +363,7 @@ def _get_person_death_categories(conn, nconst: str) -> list[dict]:
                GROUP BY category ORDER BY count DESC""",
             (nconst,),
         ).fetchall()
-    except Exception:
+    except sqlite3.OperationalError:
         return []
     return [{"category": r["category"], "count": r["count"]} for r in rows]
 
@@ -375,7 +398,7 @@ def _get_person_enrichment(conn, nconst: str) -> dict | None:
                 "width": ir["width"],
                 "height": ir["height"],
             })
-    except Exception:
+    except sqlite3.OperationalError:
         pass  # person_images table may not exist yet
 
     # Gender label
@@ -661,39 +684,24 @@ def get_filmography(
             "SELECT tmdb_id FROM person_enrichment WHERE nconst = ?", (nconst,)
         ).fetchone()
         if enriched and enriched["tmdb_id"]:
-            # Check if filmography_completed flag exists (handle missing column)
-            try:
-                completed = conn.execute(
-                    """SELECT 1 FROM person_enrichment
-                       WHERE nconst = ? AND filmography_completed = 1""",
-                    (nconst,),
-                ).fetchone()
-            except Exception:
-                completed = None
-                # Add column if missing
-                try:
-                    conn.execute(
-                        "ALTER TABLE person_enrichment ADD COLUMN filmography_completed INTEGER DEFAULT 0"
-                    )
-                    conn.commit()
-                except Exception:
-                    pass
+            # Check if filmography already completed
+            completed = conn.execute(
+                """SELECT 1 FROM person_enrichment
+                   WHERE nconst = ? AND filmography_completed = 1""",
+                (nconst,),
+            ).fetchone()
 
             if not completed:
                 try:
                     from enrich_module import complete_person_filmography
                     added = complete_person_filmography(conn, nconst)
                     if added >= 0:
-                        # Mark as completed to avoid re-checking every time
-                        try:
-                            conn.execute(
-                                """UPDATE person_enrichment
-                                   SET filmography_completed = 1 WHERE nconst = ?""",
-                                (nconst,),
-                            )
-                            conn.commit()
-                        except Exception:
-                            pass
+                        conn.execute(
+                            """UPDATE person_enrichment
+                               SET filmography_completed = 1 WHERE nconst = ?""",
+                            (nconst,),
+                        )
+                        conn.commit()
                 except Exception as e:
                     log.warning("Filmography completion failed for %s: %s", nconst, e)
 
@@ -1152,7 +1160,7 @@ def title_similar(tconst: str, n: int = Query(12, ge=1, le=50)):
         try:
             results = get_similar(conn, tconst, n=n)
         except Exception as e:
-            log.error("Error computing similar titles for %s: %s", tconst, e)
+            log.exception("Error computing similar titles for %s", tconst)
             return {"tconst": tconst, "similar": [], "error": str(e)}
 
     return {"tconst": tconst, "similar": results}
@@ -1170,7 +1178,7 @@ def recommendations(n: int = Query(30, ge=1, le=100)):
         try:
             result = get_personalised_recommendations(conn, n=n)
         except Exception as e:
-            log.error("Error computing recommendations: %s", e)
+            log.exception("Error computing recommendations")
             return {"sections": [], "totalRecommendations": 0, "error": str(e)}
 
     return result

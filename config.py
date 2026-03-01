@@ -77,5 +77,7 @@ RECOMMENDER_WEIGHTS = {
 }
 RECOMMENDER_MMR_LAMBDA = 0.7       # diversity vs relevance trade-off
 RECOMMENDER_POPULARITY_ALPHA = 0.1 # popularity de-bias exponent
+RECOMMENDER_MMR_GENRE_BONUS = 0.05 # MMR bonus for unseen genre
+RECOMMENDER_MMR_LANGUAGE_BONUS = 0.03  # MMR bonus for unseen language
 SENTENCE_MODEL_NAME = "all-MiniLM-L6-v2"
 KEYWORD_TF_IDF_MAX_FEATURES = 500  # top-N keyword terms for TF-IDF

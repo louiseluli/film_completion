@@ -26,16 +26,14 @@ import logging
 import math
 import sqlite3
 import time
-from functools import lru_cache
-from typing import Any
 
 import numpy as np
-from sklearn.metrics.pairwise import cosine_similarity
-from sklearn.preprocessing import normalize
 
 from config import (
     DB_PATH,
+    RECOMMENDER_MMR_GENRE_BONUS,
     RECOMMENDER_MMR_LAMBDA,
+    RECOMMENDER_MMR_LANGUAGE_BONUS,
     RECOMMENDER_POPULARITY_ALPHA,
     RECOMMENDER_WEIGHTS,
     TMDB_IMAGE_BASE,
@@ -351,7 +349,7 @@ def _mmr_rerank(
 
                 # Genre diversity boost
                 if len(selected_genres) < genre_floor and cand_genres - selected_genres:
-                    mmr += 0.05
+                    mmr += RECOMMENDER_MMR_GENRE_BONUS
 
                 # Language diversity boost
                 if (
@@ -359,7 +357,7 @@ def _mmr_rerank(
                     and len(selected_languages) < language_floor
                     and cand_lang not in selected_languages
                 ):
-                    mmr += 0.03
+                    mmr += RECOMMENDER_MMR_LANGUAGE_BONUS
 
             if mmr > best_mmr:
                 best_mmr = mmr
