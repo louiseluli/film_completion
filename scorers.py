@@ -1,0 +1,274 @@
+"""Scorer registry for the recommendation engine.
+
+9 scorers: genre, keyword, text, metadata, person, mood, quality, nn, watch2vec.
+Each scorer computes a similarity score ∈ [0, 1] between a query and candidate.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass
+
+import numpy as np
+
+log = logging.getLogger(__name__)
+
+
+def _from_blob(blob: bytes | None) -> np.ndarray | None:
+    """Deserialize BLOB to float32 array."""
+    if blob is None:
+        return None
+    return np.frombuffer(blob, dtype=np.float32).copy()
+
+
+def _cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
+    """Compute cosine similarity between two vectors."""
+    dot = float(np.dot(a, b))
+    norm_a = float(np.linalg.norm(a))
+    norm_b = float(np.linalg.norm(b))
+    if norm_a == 0 or norm_b == 0:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
+def _jaccard_similarity(set_a: set, set_b: set) -> float:
+    """Compute Jaccard similarity between two sets."""
+    if not set_a or not set_b:
+        return 0.0
+    intersection = len(set_a & set_b)
+    union = len(set_a | set_b)
+    return intersection / union if union > 0 else 0.0
+
+
+# ── Scorer base classes ──────────────────────────────────
+
+@dataclass
+class ScorerResult:
+    """Result from a single scorer."""
+    name: str
+    score: float  # [0, 1]
+    weight: float
+
+
+class BaseVectorScorer:
+    """Base scorer using cosine similarity on BLOB vector columns."""
+
+    def __init__(self, name: str, col: str):
+        self.name = name
+        self.col = col  # column name in title_features
+
+    def score(self, query_feat: dict, candidate_feat: dict) -> float:
+        """Compute similarity between query and candidate feature dicts."""
+        q_blob = query_feat.get(self.col)
+        c_blob = candidate_feat.get(self.col)
+        q_vec = _from_blob(q_blob)
+        c_vec = _from_blob(c_blob)
+        if q_vec is None or c_vec is None:
+            return 0.0
+        if len(q_vec) != len(c_vec):
+            return 0.0
+        return max(0.0, _cosine_similarity(q_vec, c_vec))
+
+    def batch_score(
+        self, query_feat: dict, candidates: list[dict]
+    ) -> list[float]:
+        """Score multiple candidates against a query."""
+        q_blob = query_feat.get(self.col)
+        q_vec = _from_blob(q_blob)
+        if q_vec is None:
+            return [0.0] * len(candidates)
+
+        scores = []
+        for c in candidates:
+            c_blob = c.get(self.col)
+            c_vec = _from_blob(c_blob)
+            if c_vec is None or len(c_vec) != len(q_vec):
+                scores.append(0.0)
+            else:
+                scores.append(max(0.0, _cosine_similarity(q_vec, c_vec)))
+        return scores
+
+
+class PersonScorer:
+    """Scorer using Jaccard similarity on person sets."""
+
+    name = "person"
+
+    def score(self, query_feat: dict, candidate_feat: dict) -> float:
+        q_ps = query_feat.get("person_set")
+        c_ps = candidate_feat.get("person_set")
+        q_set = set(json.loads(q_ps)) if isinstance(q_ps, str) else (q_ps or set())
+        c_set = set(json.loads(c_ps)) if isinstance(c_ps, str) else (c_ps or set())
+        return _jaccard_similarity(q_set, c_set)
+
+    def batch_score(
+        self, query_feat: dict, candidates: list[dict]
+    ) -> list[float]:
+        q_ps = query_feat.get("person_set")
+        q_set = set(json.loads(q_ps)) if isinstance(q_ps, str) else (q_ps or set())
+        scores = []
+        for c in candidates:
+            c_ps = c.get("person_set")
+            c_set = set(json.loads(c_ps)) if isinstance(c_ps, str) else (c_ps or set())
+            scores.append(_jaccard_similarity(q_set, c_set))
+        return scores
+
+
+# ── Concrete scorers ─────────────────────────────────────
+
+class GenreScorer(BaseVectorScorer):
+    def __init__(self):
+        super().__init__("genre", "genre_vector")
+
+
+class KeywordScorer(BaseVectorScorer):
+    def __init__(self):
+        super().__init__("keyword", "keyword_vector")
+
+
+class TextScorer(BaseVectorScorer):
+    def __init__(self):
+        super().__init__("text", "text_embedding")
+
+
+class MetadataScorer(BaseVectorScorer):
+    def __init__(self):
+        super().__init__("metadata", "metadata_vector")
+
+
+class MoodScorer(BaseVectorScorer):
+    def __init__(self):
+        super().__init__("mood", "mood_vector")
+
+
+class QualityScorer(BaseVectorScorer):
+    def __init__(self):
+        super().__init__("quality", "quality_vector")
+
+
+class NNScorer(BaseVectorScorer):
+    def __init__(self):
+        super().__init__("nn", "nn_embedding")
+
+
+class Watch2VecScorer(BaseVectorScorer):
+    def __init__(self):
+        super().__init__("watch2vec", "watch2vec")
+
+
+# ── Registry ─────────────────────────────────────────────
+
+class ScorerRegistry:
+    """Registry of all scorers. Computes weighted combination scores."""
+
+    def __init__(self):
+        self._scorers: dict[str, BaseVectorScorer | PersonScorer] = {}
+        # Register all scorers
+        for scorer_cls in [
+            GenreScorer, KeywordScorer, TextScorer, MetadataScorer,
+            MoodScorer, QualityScorer, NNScorer, Watch2VecScorer,
+        ]:
+            s = scorer_cls()
+            self._scorers[s.name] = s
+        ps = PersonScorer()
+        self._scorers[ps.name] = ps
+
+    @property
+    def scorer_names(self) -> list[str]:
+        return list(self._scorers.keys())
+
+    def compute(
+        self,
+        query_feat: dict,
+        candidate_feat: dict,
+        weights: dict[str, float],
+    ) -> float:
+        """Compute weighted similarity score ∈ [0, 1].
+
+        Weights auto-renormalize for missing components (scorer returns 0
+        when vectors are None).
+        """
+        total_score = 0.0
+        total_weight = 0.0
+
+        for name, weight in weights.items():
+            if weight <= 0 or name not in self._scorers:
+                continue
+            scorer = self._scorers[name]
+            s = scorer.score(query_feat, candidate_feat)
+            if s > 0:
+                total_score += s * weight
+                total_weight += weight
+            else:
+                # Check if both query and candidate have data for this scorer
+                # If neither has data, exclude from normalization
+                has_data = True
+                if isinstance(scorer, BaseVectorScorer):
+                    q_blob = query_feat.get(scorer.col)
+                    c_blob = candidate_feat.get(scorer.col)
+                    if q_blob is None or c_blob is None:
+                        has_data = False
+                if has_data:
+                    # Scorer returned 0 but data exists — count weight
+                    total_weight += weight
+
+        if total_weight == 0:
+            return 0.0
+        return total_score / total_weight
+
+    def batch_compute(
+        self,
+        query_feat: dict,
+        candidates: list[dict],
+        weights: dict[str, float],
+    ) -> list[tuple[str, float]]:
+        """Score all candidates against query. Returns [(tconst, score)]."""
+        n = len(candidates)
+        if n == 0:
+            return []
+
+        # Gather per-scorer batch scores
+        scorer_scores: dict[str, list[float]] = {}
+        active_weights: dict[str, float] = {}
+
+        for name, weight in weights.items():
+            if weight <= 0 or name not in self._scorers:
+                continue
+            scorer = self._scorers[name]
+            scorer_scores[name] = scorer.batch_score(query_feat, candidates)
+            active_weights[name] = weight
+
+        if not active_weights:
+            return [(c.get("tconst", ""), 0.0) for c in candidates]
+
+        # Weighted combination with per-candidate renormalization
+        results = []
+        for i in range(n):
+            total_score = 0.0
+            total_weight = 0.0
+            for name, weight in active_weights.items():
+                s = scorer_scores[name][i]
+                if s > 0:
+                    total_score += s * weight
+                    total_weight += weight
+                else:
+                    # Check if data exists
+                    scorer = self._scorers[name]
+                    has_data = True
+                    if isinstance(scorer, BaseVectorScorer):
+                        c_blob = candidates[i].get(scorer.col)
+                        q_blob = query_feat.get(scorer.col)
+                        if c_blob is None or q_blob is None:
+                            has_data = False
+                    if has_data:
+                        total_weight += weight
+
+            final_score = total_score / total_weight if total_weight > 0 else 0.0
+            tconst = candidates[i].get("tconst", "")
+            results.append((tconst, final_score))
+
+        return results
+
+
+# Singleton registry
+registry = ScorerRegistry()

@@ -126,3 +126,14 @@ GENRE_TFIDF_MIN_DF = 3
 AUTOENCODER_DIM = 128
 AUTOENCODER_EPOCHS = 50
 AUTOENCODER_BATCH_SIZE = 256
+
+# ── Scorer & Preset system ──
+SCORER_NAMES = [
+    "genre", "keyword", "text", "metadata", "person",
+    "mood", "quality", "nn", "watch2vec",
+]
+SCORER_DEFAULT_WEIGHTS = {
+    "genre": 0.20, "keyword": 0.15, "text": 0.15, "metadata": 0.10,
+    "person": 0.10, "mood": 0.10, "quality": 0.05, "nn": 0.05, "watch2vec": 0.10,
+}
+PRESET_NAMES = ["default", "vibe_match", "hidden_gem", "award_circuit", "same_director", "genre_deep_dive"]
