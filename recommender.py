@@ -143,7 +143,7 @@ def _find_unwatched_candidates(
           AND ({genre_clauses})
           AND r.averageRating >= 5.0
           AND r.numVotes >= 500
-        ORDER BY r.numVotes DESC
+        ORDER BY RANDOM()
         LIMIT ?
     """, genre_params + [limit]).fetchall()
 
@@ -454,6 +454,34 @@ def _compute_match_reasons(
         if q_lang and c_lang and q_lang == c_lang and q_lang != "en":
             reasons.append(("language", 0.4, f"Same language ({c_lang})"))
 
+    # Mood similarity
+    q_mood = query_features.get("mood_vector")
+    c_mood = candidate_features.get("mood_vector")
+    if q_mood is not None and c_mood is not None:
+        from scorers import _from_blob
+        q_mv = _from_blob(q_mood) if isinstance(q_mood, bytes) else q_mood
+        c_mv = _from_blob(c_mood) if isinstance(c_mood, bytes) else c_mood
+        if q_mv is not None and c_mv is not None and len(q_mv) == len(c_mv):
+            norm_q = np.linalg.norm(q_mv)
+            norm_c = np.linalg.norm(c_mv)
+            if norm_q > 0 and norm_c > 0:
+                mood_sim = float(np.dot(q_mv, c_mv) / (norm_q * norm_c))
+                if mood_sim > 0.7:
+                    reasons.append(("mood", 0.75, "Similar mood and tone"))
+
+    # Both critically acclaimed
+    q_quality = query_features.get("quality_vector")
+    c_quality = candidate_features.get("quality_vector")
+    if q_quality is not None and c_quality is not None:
+        q_qv = _from_blob(q_quality) if isinstance(q_quality, bytes) else q_quality
+        c_qv = _from_blob(c_quality) if isinstance(c_quality, bytes) else c_quality
+        if q_qv is not None and c_qv is not None and len(q_qv) >= 12 and len(c_qv) >= 12:
+            # Check if both have award wins (indices 6-10 are win flags)
+            q_has_awards = any(q_qv[6:11] > 0.5)
+            c_has_awards = any(c_qv[6:11] > 0.5)
+            if q_has_awards and c_has_awards:
+                reasons.append(("quality", 0.65, "Both critically acclaimed"))
+
     # Sort by relevance and return top 3
     reasons.sort(key=lambda x: x[1], reverse=True)
     return [r[2] for r in reasons[:3]]
@@ -743,6 +771,24 @@ def get_personalised_recommendations(
             "type": "expandYourHorizons",
             "title": "Expand your horizons",
             "films": horizon_recs,
+        })
+
+    # ── Section 5: "Same vibe" ──
+    vibe_recs = _get_same_vibe(conn, watched_features, watched, section_size)
+    if vibe_recs:
+        sections.append({
+            "type": "sameVibe",
+            "title": "Same vibe",
+            "films": vibe_recs,
+        })
+
+    # ── Section 6: "Award winners" ──
+    award_recs = _get_award_winners(conn, watched, section_size)
+    if award_recs:
+        sections.append({
+            "type": "awardWinners",
+            "title": "Award winners you haven't seen",
+            "films": award_recs,
         })
 
     total = sum(len(s["films"]) for s in sections)
@@ -1084,6 +1130,129 @@ def _get_horizon_expansion(
         info = title_info.get(t)
         if info:
             info["matchReasons"] = ["Explore something different"]
+            info["similarityScore"] = None
+            results.append(info)
+
+    return results
+
+
+def _get_same_vibe(
+    conn: sqlite3.Connection,
+    watched_features: dict,
+    watched: set[str],
+    n: int,
+) -> list[dict]:
+    """Find unwatched titles with similar mood/atmosphere to watched titles.
+
+    Averages mood vectors of watched titles, scores candidates by MoodScorer,
+    then applies MMR reranking for diversity.
+    """
+    watched_with_mood = [
+        t for t in watched
+        if t in watched_features and watched_features[t].get("mood_vector") is not None
+    ]
+    if not watched_with_mood:
+        return []
+
+    # Average mood vector as vibe profile
+    mood_vecs = [watched_features[t]["mood_vector"] for t in watched_with_mood]
+    min_dim = min(len(v) for v in mood_vecs)
+    truncated = [v[:min_dim] for v in mood_vecs]
+    avg_mood = np.mean(truncated, axis=0).astype(np.float32)
+
+    # Build a synthetic query featuring mainly mood
+    taste_profile: dict = {"mood_vector": avg_mood}
+    for col in BLOB_COLS:
+        if col != "mood_vector":
+            vecs = [watched_features[t][col] for t in watched_with_mood
+                    if watched_features[t].get(col) is not None]
+            if vecs:
+                vmin = min(len(v) for v in vecs)
+                taste_profile[col] = np.mean([v[:vmin] for v in vecs], axis=0).astype(np.float32)
+
+    # Find candidates via a random highly-rated title
+    anchor = watched_with_mood[np.random.randint(len(watched_with_mood))]
+    candidate_tconsts = _find_unwatched_candidates(conn, anchor, limit=5000)
+    if not candidate_tconsts:
+        return []
+
+    candidate_features_map = _load_features_for(conn, candidate_tconsts)
+    valid = [t for t in candidate_tconsts if t in candidate_features_map]
+    if not valid:
+        return []
+
+    # Score with vibe_match preset (heavily weighted toward mood)
+    vibe_weights = get_preset("vibe_match")
+    cand_list = [candidate_features_map[t] for t in valid]
+    for i, t in enumerate(valid):
+        cand_list[i]["tconst"] = t
+    scored = _scorer_registry.batch_compute(taste_profile, cand_list, vibe_weights)
+    scored = [(t, s) for t, s in scored if s > 0.01]
+    scored.sort(key=lambda x: x[1], reverse=True)
+
+    top = scored[:n * 3]
+    if not top:
+        return []
+
+    top_tconsts = [t for t, _ in top]
+    title_info = _load_title_info(conn, top_tconsts)
+    all_feat = {**candidate_features_map}
+
+    # De-bias + MMR
+    debiased = [
+        (t, _popularity_debias(s, title_info.get(t, {}).get("numVotes")))
+        for t, s in top
+    ]
+    debiased.sort(key=lambda x: x[1], reverse=True)
+    reranked = _mmr_rerank(taste_profile, debiased, all_feat, n, title_info=title_info)
+
+    results = []
+    for t, score in reranked:
+        info = title_info.get(t, {})
+        info["matchReasons"] = ["Similar mood and tone"]
+        info["similarityScore"] = round(score, 4)
+        results.append(info)
+
+    return results
+
+
+def _get_award_winners(
+    conn: sqlite3.Connection,
+    watched: set[str],
+    n: int,
+) -> list[dict]:
+    """Find unwatched award-winning titles sorted by quality.
+
+    Queries title_awards for wins, filters to unwatched, sorted by votes.
+    """
+    try:
+        rows = conn.execute("""
+            SELECT DISTINCT ta.tconst
+            FROM title_awards ta
+            JOIN titles t ON t.tconst = ta.tconst
+            JOIN ratings r ON r.tconst = t.tconst
+            WHERE ta.result = 'win'
+              AND t.isWatched = 0
+              AND t.titleType IN ('movie', 'tvMovie')
+              AND r.numVotes >= 1000
+            ORDER BY r.numVotes DESC
+            LIMIT ?
+        """, (n * 5,)).fetchall()
+    except sqlite3.OperationalError:
+        # title_awards table may not exist
+        return []
+
+    if not rows:
+        return []
+
+    candidate_tconsts = [r[0] for r in rows if r[0] not in watched][:n]
+    title_info = _load_title_info(conn, candidate_tconsts)
+
+    results = []
+    for t in candidate_tconsts:
+        info = title_info.get(t)
+        if info:
+            info["matchReasons"] = ["Award-winning film"]
             info["similarityScore"] = None
             results.append(info)
 
