@@ -126,12 +126,48 @@ export function browseTrigger(slug) {
 
 // ─── Recommendations ───
 
-export function getSimilarTitles(tconst, n = 12) {
-  return request(`${BASE}/title/${tconst}/similar?n=${n}`);
+export function getSimilarTitles(tconst, n = 12, preset = 'default') {
+  return request(`${BASE}/title/${tconst}/similar?n=${n}&preset=${encodeURIComponent(preset)}`);
 }
 
-export function getRecommendations(n = 30) {
-  return request(`${BASE}/recommendations?n=${n}`);
+export function getRecommendations(n = 30, preset = 'default') {
+  return request(`${BASE}/recommendations?n=${n}&preset=${encodeURIComponent(preset)}`);
+}
+
+export function getPresets() {
+  return request(`${BASE}/presets`);
+}
+
+// ─── Tags & Notes ───
+
+export function getTitleTags(tconst) {
+  return request(`${BASE}/title/${tconst}/tags`);
+}
+
+export function addTitleTag(tconst, tag) {
+  return request(`${BASE}/title/${tconst}/tags`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tag }),
+  });
+}
+
+export function removeTitleTag(tconst, tag) {
+  return request(`${BASE}/title/${tconst}/tags/${encodeURIComponent(tag)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function getTitleNote(tconst) {
+  return request(`${BASE}/title/${tconst}/note`);
+}
+
+export function saveTitleNote(tconst, note) {
+  return request(`${BASE}/title/${tconst}/note`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ note }),
+  });
 }
 
 // ─── Discover / Search Engine ───
@@ -153,6 +189,9 @@ export function discover(filters = {}) {
   if (filters.sortBy) params.set("sortBy", filters.sortBy);
   if (filters.sortOrder) params.set("sortOrder", filters.sortOrder);
   if (filters.limit) params.set("limit", filters.limit);
+  if (filters.language) params.set("language", filters.language);
+  if (filters.hasAwards) params.set("hasAwards", filters.hasAwards);
+  if (filters.qualityMin) params.set("qualityMin", filters.qualityMin);
   return request(`${BASE}/discover?${params}`);
 }
 

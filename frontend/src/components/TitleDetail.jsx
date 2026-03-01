@@ -7,6 +7,7 @@ import {
   enrichTitle,
   getSimilarTitles,
   enrichCinemorgueTitle,
+  getPresets,
 } from "../api";
 
 // ── Trigger category icons ──
@@ -300,6 +301,8 @@ export default function TitleDetail() {
   const [enriching, setEnriching] = useState(false);
   const [similarFilms, setSimilarFilms] = useState([]);
   const [similarLoading, setSimilarLoading] = useState(false);
+  const [selectedPreset, setSelectedPreset] = useState('default');
+  const [availablePresets, setAvailablePresets] = useState({});
 
   const handleToggle = async () => {
     if (toggling || !title) return;
@@ -343,15 +346,22 @@ export default function TitleDetail() {
       });
   }, [tconst]);
 
+  // Load available presets
+  useEffect(() => {
+    getPresets()
+      .then(data => setAvailablePresets(data || {}))
+      .catch(() => {});
+  }, []);
+
   // Load similar films (non-blocking, after title loads)
   useEffect(() => {
     if (!title) return;
     setSimilarLoading(true);
-    getSimilarTitles(tconst, 12)
+    getSimilarTitles(tconst, 12, selectedPreset)
       .then(data => setSimilarFilms(data.similar || []))
       .catch(() => setSimilarFilms([]))
       .finally(() => setSimilarLoading(false));
-  }, [tconst]);
+  }, [tconst, selectedPreset]);
 
   // Update browser tab title
   useEffect(() => {
@@ -488,6 +498,11 @@ export default function TitleDetail() {
                 {title.numVotes && (
                   <span className="text-sm text-fc-text-sec">
                     ({title.numVotes.toLocaleString()} votes)
+                  </span>
+                )}
+                {e?.composite_rating && (
+                  <span className="ml-2 bg-fc-amber/15 text-fc-amber px-2 py-0.5 rounded text-xs font-medium">
+                    Composite: {Number(e.composite_rating).toFixed(1)}
                   </span>
                 )}
               </div>
@@ -746,7 +761,22 @@ export default function TitleDetail() {
       {/* Similar Films */}
       {(similarFilms.length > 0 || similarLoading) && (
         <div className="bg-fc-card border border-fc-border rounded-xl p-6">
-          <h2 className="font-display text-xl text-fc-text mb-4">Similar Films</h2>
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="font-display text-xl text-fc-text">Similar Films</h2>
+            {Object.keys(availablePresets).length > 0 && (
+              <select
+                value={selectedPreset}
+                onChange={e => setSelectedPreset(e.target.value)}
+                className="bg-fc-bg-sec text-fc-text text-sm border border-fc-border rounded-lg px-3 py-1.5 focus:outline-none focus:border-fc-gold/50"
+              >
+                {Object.entries(availablePresets).map(([key, preset]) => (
+                  <option key={key} value={key}>
+                    {key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
           {similarLoading ? (
             <p className="text-fc-text-sec text-sm animate-pulse">Finding similar titles…</p>
           ) : (
