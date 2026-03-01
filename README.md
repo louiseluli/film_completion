@@ -159,6 +159,7 @@ All endpoints are prefixed with `/api`.
 ### Search
 - `GET /api/search/title?q=...` — full-text title search
 - `GET /api/search/person?q=...` — person name search
+- `GET /api/search/semantic?q=...&n=20&watchedOnly=false` — natural language movie search (uses text embeddings)
 
 ### Titles
 - `GET /api/title/{tconst}` — full title detail (cast, enrichment, keywords, awards, triggers, images)

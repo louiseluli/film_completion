@@ -13,6 +13,7 @@ import TitleDetail from "./components/TitleDetail";
 import AddWatched from "./components/AddWatched";
 import BrowsePage from "./components/BrowsePage";
 import DiscoverPage from "./components/DiscoverPage";
+import MovieSearcher from "./components/MovieSearcher";
 
 export default function App() {
   return (
@@ -61,6 +62,14 @@ export default function App() {
               >
                 Discover
               </NavLink>
+              <NavLink
+                to="/search"
+                className={({ isActive }) =>
+                  `transition-colors ${isActive ? "text-fc-gold font-medium" : "text-fc-text-sec hover:text-fc-text"}`
+                }
+              >
+                Movie Searcher
+              </NavLink>
             </div>
           </div>
         </nav>
@@ -75,6 +84,7 @@ export default function App() {
             <Route path="/add-watched" element={<AddWatched />} />
             <Route path="/browse" element={<BrowsePage />} />
             <Route path="/recommendations" element={<DiscoverPage />} />
+            <Route path="/search" element={<MovieSearcher />} />
             <Route
               path="*"
               element={

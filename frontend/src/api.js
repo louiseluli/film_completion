@@ -78,6 +78,15 @@ export function searchTitle(query, signal) {
   });
 }
 
+// ─── Semantic Search (natural language) ───
+
+export function searchSemantic(query, { n = 20, watchedOnly = null, signal } = {}) {
+  const params = new URLSearchParams({ q: query, n });
+  if (watchedOnly !== null && watchedOnly !== undefined)
+    params.set("watchedOnly", watchedOnly);
+  return request(`${BASE}/search/semantic?${params}`, { signal });
+}
+
 // ─── Watched Toggle ───
 
 export function markWatched(tconst) {

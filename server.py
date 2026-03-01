@@ -634,6 +634,113 @@ def search_title(q: str = Query(..., min_length=2), limit: int = 20) -> dict:
 
 
 # ─────────────────────────────────────────────────────────
+# Semantic Movie Search (natural language)
+# ─────────────────────────────────────────────────────────
+
+# Lazy-loaded model — initialized once on first semantic search request
+_semantic_model = None
+
+
+def _get_semantic_model():
+    """Load sentence-transformer model lazily (first call ~2-5s, then cached)."""
+    global _semantic_model
+    if _semantic_model is None:
+        from sentence_transformers import SentenceTransformer
+        from config import SENTENCE_MODEL_NAME
+        log.info("Loading sentence-transformer model for semantic search...")
+        _semantic_model = SentenceTransformer(SENTENCE_MODEL_NAME)
+        log.info("Sentence-transformer model loaded.")
+    return _semantic_model
+
+
+@app.get("/api/search/semantic")
+def search_semantic(
+    q: str = Query(..., min_length=3, description="Natural language description of a movie"),
+    n: int = Query(20, ge=1, le=100),
+    watchedOnly: bool | None = None,
+) -> dict:
+    """Search movies by natural language description using text embeddings.
+
+    Encodes the query with the same sentence-transformer model used
+    to build text_vector features, then computes cosine similarity
+    against all titles with text vectors.
+
+    Examples:
+      - "a heist movie in space"
+      - "a coming-of-age story set in a small town"
+      - "dark psychological thriller about a chess player"
+    """
+    import numpy as np
+
+    model = _get_semantic_model()
+
+    # Encode the user query
+    query_vec = model.encode(
+        [q], normalize_embeddings=True, show_progress_bar=False
+    )[0].astype(np.float32)
+
+    with get_db() as conn:
+        # Load all text vectors
+        watched_filter = ""
+        if watchedOnly is True:
+            watched_filter = "AND t.isWatched = 1"
+        elif watchedOnly is False:
+            watched_filter = "AND t.isWatched = 0"
+
+        rows = conn.execute(f"""
+            SELECT tf.tconst, tf.text_vector,
+                   t.primaryTitle, t.originalTitle, t.titleType,
+                   t.startYear, t.runtimeMinutes, t.genres, t.isWatched,
+                   r.averageRating, r.numVotes
+            FROM title_features tf
+            JOIN titles t ON t.tconst = tf.tconst
+            LEFT JOIN ratings r ON t.tconst = r.tconst
+            WHERE tf.text_vector IS NOT NULL AND t.isAdult = 0
+            {watched_filter}
+        """).fetchall()
+
+        if not rows:
+            return {"results": [], "query": q, "total": 0}
+
+        # Decode vectors and compute cosine similarities
+        tconsts = []
+        similarities = []
+        title_data = []
+
+        for row in rows:
+            vec = np.frombuffer(row["text_vector"], dtype=np.float32)
+            sim = float(np.dot(query_vec, vec))  # vectors are normalized → dot = cosine
+            tconsts.append(row["tconst"])
+            similarities.append(sim)
+            title_data.append(row)
+
+        # Get top-N by similarity
+        top_indices = np.argsort(similarities)[::-1][:n]
+
+        results = []
+        for idx in top_indices:
+            row = title_data[idx]
+            results.append({
+                "tconst": row["tconst"],
+                "primaryTitle": row["primaryTitle"],
+                "originalTitle": row["originalTitle"],
+                "titleType": row["titleType"],
+                "startYear": row["startYear"],
+                "runtimeMinutes": row["runtimeMinutes"],
+                "genres": _split_genres(row["genres"]),
+                "isWatched": bool(row["isWatched"]),
+                "averageRating": row["averageRating"],
+                "numVotes": row["numVotes"],
+                "similarity": round(similarities[idx], 4),
+            })
+
+        # Attach poster URLs
+        _attach_poster_urls(conn, results)
+
+    return {"results": results, "query": q, "total": len(rows)}
+
+
+# ─────────────────────────────────────────────────────────
 # Person Detail
 # ─────────────────────────────────────────────────────────
 
