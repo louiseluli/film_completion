@@ -90,3 +90,30 @@ COMPOSITE_RATING_WEIGHTS = {
     "rt": 0.20,
     "metacritic": 0.20,
 }
+
+# ── Mood keyword groups (for mood vector builder) ──
+MOOD_KEYWORD_GROUPS = {
+    "dark": ["death", "murder", "violence", "torture", "serial killer", "gore",
+             "dark", "disturbing", "brutal", "grim", "sinister", "nightmare"],
+    "uplifting": ["hope", "inspiration", "triumph", "feel-good", "heartwarming",
+                  "redemption", "uplifting", "joyful", "happiness", "optimism"],
+    "tense": ["suspense", "thriller", "tension", "chase", "hostage", "escape",
+              "conspiracy", "paranoia", "kidnapping", "surveillance", "stalker"],
+    "funny": ["comedy", "humor", "satire", "parody", "slapstick", "farce",
+              "absurd", "wit", "gag", "prank", "hilarious", "funny"],
+    "romantic": ["romance", "love", "relationship", "passion", "wedding",
+                 "heartbreak", "kiss", "soulmate", "affair", "courtship"],
+    "scary": ["horror", "ghost", "zombie", "supernatural", "demon", "haunted",
+              "creature", "monster", "vampire", "werewolf", "possession", "fear"],
+    "thoughtful": ["philosophical", "existential", "identity", "memory", "dream",
+                   "consciousness", "moral", "ethics", "perception", "reality"],
+}
+
+# ── Award ceremony names (for quality vector) ──
+AWARD_CEREMONY_NAMES = [
+    "Academy Awards",
+    "Golden Globe",
+    "BAFTA",
+    "Cannes",
+    "Venice Film Festival",
+]

@@ -43,6 +43,8 @@ from config import (
     IMDB_GENRES,
     KEYWORD_TF_IDF_MAX_FEATURES,
     SENTENCE_MODEL_NAME,
+    MOOD_KEYWORD_GROUPS,
+    AWARD_CEREMONY_NAMES,
 )
 
 # ── Logging ──────────────────────────────────────────────
@@ -595,6 +597,264 @@ def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
     ).fetchone()[0] > 0
 
 
+# ── Mood Vector ─────────────────────────────────────────
+
+def _build_mood_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray], int]:
+    """Build mood vectors (~204d) from DDD triggers + mood keyword groups.
+
+    Structure: [7 mood group scores | 28 genre×mood cross-terms | 169 mood-keyword TF-IDF]
+    """
+    mood_groups = list(MOOD_KEYWORD_GROUPS.keys())  # 7 groups
+    n_moods = len(mood_groups)
+    n_genres = len(IMDB_GENRES)  # 28
+
+    # Map trigger topics to mood groups
+    trigger_mood_map: dict[str, str] = {}
+    for mood, keywords in MOOD_KEYWORD_GROUPS.items():
+        for kw in keywords:
+            trigger_mood_map[kw.lower()] = mood
+
+    # Load triggers
+    trigger_data: dict[str, dict[str, float]] = {}  # tconst -> {mood: score}
+    if _table_exists(conn, "title_triggers"):
+        rows = conn.execute(
+            "SELECT tconst, topic_name, result FROM title_triggers"
+        ).fetchall()
+        for r in rows:
+            tconst = r["tconst"]
+            topic = (r["topic_name"] or "").lower()
+            result = r["result"]
+            # Find mood group
+            matched_mood = None
+            for kw, mood in trigger_mood_map.items():
+                if kw in topic:
+                    matched_mood = mood
+                    break
+            if matched_mood and result == "yes":
+                if tconst not in trigger_data:
+                    trigger_data[tconst] = {}
+                trigger_data[tconst][matched_mood] = trigger_data[tconst].get(matched_mood, 0) + 1.0
+
+    # Load mood keywords from title_keywords
+    mood_kw_data: dict[str, list[str]] = {}
+    if _table_exists(conn, "title_keywords"):
+        rows = conn.execute("SELECT tconst, keyword FROM title_keywords").fetchall()
+        for r in rows:
+            tconst = r["tconst"]
+            kw = (r["keyword"] or "").lower()
+            for mood, keywords in MOOD_KEYWORD_GROUPS.items():
+                if any(mk.lower() in kw for mk in keywords):
+                    if tconst not in mood_kw_data:
+                        mood_kw_data[tconst] = []
+                    mood_kw_data[tconst].append(kw)
+
+    # Build TF-IDF over mood keywords
+    all_tconsts_with_mood = set(trigger_data.keys()) | set(mood_kw_data.keys())
+    if not all_tconsts_with_mood:
+        log.info("No mood data available (no triggers or mood keywords)")
+        return {}, 0
+
+    # Collect keyword texts for TF-IDF
+    kw_texts: dict[str, str] = {}
+    for t in all_tconsts_with_mood:
+        kws = mood_kw_data.get(t, [])
+        kw_texts[t] = " ".join(kws) if kws else ""
+
+    # Build TF-IDF
+    tconst_list = sorted(all_tconsts_with_mood)
+    texts = [kw_texts.get(t, "") for t in tconst_list]
+
+    tfidf_dim = 0
+    tfidf_vectors: dict[str, np.ndarray] = {}
+    non_empty = [t for t in texts if t.strip()]
+    if len(non_empty) > 5:
+        vectorizer = TfidfVectorizer(max_features=169, min_df=2)
+        try:
+            tfidf_matrix = vectorizer.fit_transform(texts)
+            tfidf_dim = tfidf_matrix.shape[1]
+            for idx, t in enumerate(tconst_list):
+                tfidf_vectors[t] = tfidf_matrix[idx].toarray().flatten().astype(np.float32)
+        except ValueError:
+            tfidf_dim = 0
+
+    # Total dimension
+    total_dim = n_moods + (n_genres * n_moods) + max(tfidf_dim, 0)
+    if total_dim == 0:
+        return {}, 0
+
+    # Load genre data for cross-terms
+    genre_data: dict[str, set[str]] = {}
+    rows = conn.execute("SELECT tconst, genres FROM titles WHERE genres IS NOT NULL").fetchall()
+    for r in rows:
+        genre_data[r["tconst"]] = {g.strip() for g in r["genres"].split(",") if g.strip()}
+
+    # Assemble vectors
+    vectors: dict[str, np.ndarray] = {}
+    for t in all_tconsts_with_mood:
+        vec = np.zeros(total_dim, dtype=np.float32)
+
+        # Part 1: Mood group scores (7d)
+        moods = trigger_data.get(t, {})
+        for i, mood in enumerate(mood_groups):
+            vec[i] = moods.get(mood, 0.0)
+
+        # Part 2: Genre × mood cross-terms (28 × 7 = 196d)
+        title_genres = genre_data.get(t, set())
+        offset = n_moods
+        for gi, genre in enumerate(IMDB_GENRES):
+            if genre in title_genres or GENRE_ALIAS.get(genre, genre) in title_genres:
+                for mi, mood in enumerate(mood_groups):
+                    if moods.get(mood, 0) > 0:
+                        vec[offset + gi * n_moods + mi] = moods[mood]
+
+        # Part 3: TF-IDF (up to 169d)
+        tfidf_offset = n_moods + n_genres * n_moods
+        if t in tfidf_vectors:
+            tfidf_vec = tfidf_vectors[t]
+            vec[tfidf_offset:tfidf_offset + len(tfidf_vec)] = tfidf_vec
+
+        # L2 normalize
+        norm = np.linalg.norm(vec)
+        if norm > 0:
+            vec /= norm
+        vectors[t] = vec
+
+    log.info("Built mood vectors for %d titles (dim=%d)", len(vectors), total_dim)
+    return vectors, total_dim
+
+
+# ── Quality Vector ───────────────────────────────────────
+
+def _build_quality_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray], int]:
+    """Build quality vectors (18d) from multi-source ratings + awards.
+
+    Structure: [composite/10, imdb/10, log(imdb_votes), rt/100, metacritic/100,
+                log(tmdb_votes), 5×award_win_flags, 5×nom_flags, has_awards, critical_consensus]
+    """
+    dim = 18
+    vectors: dict[str, np.ndarray] = {}
+    ceremony_names = AWARD_CEREMONY_NAMES
+
+    # Load ratings
+    rating_rows = conn.execute(
+        """SELECT r.tconst, r.averageRating, r.numVotes
+           FROM ratings r"""
+    ).fetchall()
+    ratings: dict[str, tuple[float, int]] = {}
+    for r in rating_rows:
+        ratings[r["tconst"]] = (r["averageRating"] or 0, r["numVotes"] or 0)
+
+    # Load TMDB data
+    tmdb_data: dict[str, tuple[float, int]] = {}
+    if _table_exists(conn, "title_enrichment"):
+        rows = conn.execute(
+            "SELECT tconst, tmdb_vote_average, tmdb_vote_count FROM title_enrichment"
+        ).fetchall()
+        for r in rows:
+            tmdb_data[r["tconst"]] = (r["tmdb_vote_average"] or 0, r["tmdb_vote_count"] or 0)
+
+    # Load composite ratings
+    composite: dict[str, float] = {}
+    if _table_exists(conn, "title_enrichment"):
+        try:
+            rows = conn.execute(
+                "SELECT tconst, composite_rating FROM title_enrichment WHERE composite_rating IS NOT NULL"
+            ).fetchall()
+            for r in rows:
+                composite[r["tconst"]] = r["composite_rating"]
+        except Exception:
+            pass
+
+    # Load RT and Metacritic
+    rt_scores: dict[str, float] = {}
+    mc_scores: dict[str, float] = {}
+    if _table_exists(conn, "title_review_scores"):
+        rows = conn.execute("SELECT tconst, source_name, score FROM title_review_scores").fetchall()
+        for r in rows:
+            src = (r["source_name"] or "").lower()
+            try:
+                score_val = float(str(r["score"]).replace("%", "").split("/")[0])
+            except (ValueError, TypeError):
+                continue
+            if "rotten" in src or "tomato" in src:
+                rt_scores[r["tconst"]] = score_val
+            elif "metacritic" in src:
+                mc_scores[r["tconst"]] = score_val
+
+    # Load awards
+    award_wins: dict[str, set[str]] = {}
+    award_noms: dict[str, set[str]] = {}
+    if _table_exists(conn, "title_awards"):
+        rows = conn.execute(
+            "SELECT tconst, ceremony_label, result FROM title_awards"
+        ).fetchall()
+        for r in rows:
+            t = r["tconst"]
+            ceremony = r["ceremony_label"] or ""
+            if r["result"] == "win":
+                award_wins.setdefault(t, set()).add(ceremony)
+            elif r["result"] in ("nominated", "nomination"):
+                award_noms.setdefault(t, set()).add(ceremony)
+
+    # All tconsts with any data
+    all_tconsts = set(ratings.keys()) | set(tmdb_data.keys())
+    if not all_tconsts:
+        return {}, 0
+
+    import math
+
+    for t in all_tconsts:
+        vec = np.zeros(dim, dtype=np.float32)
+
+        # 0: composite_rating / 10
+        if t in composite:
+            vec[0] = composite[t] / 10.0
+
+        # 1: imdb_rating / 10
+        imdb_r, imdb_v = ratings.get(t, (0, 0))
+        vec[1] = imdb_r / 10.0
+
+        # 2: log(imdb_votes + 1), normalized by log(1M)
+        vec[2] = math.log1p(imdb_v) / math.log1p(1_000_000)
+
+        # 3: rt_score / 100
+        if t in rt_scores:
+            vec[3] = rt_scores[t] / 100.0
+
+        # 4: metacritic_score / 100
+        if t in mc_scores:
+            vec[4] = mc_scores[t] / 100.0
+
+        # 5: log(tmdb_votes + 1), normalized
+        tmdb_avg, tmdb_v = tmdb_data.get(t, (0, 0))
+        vec[5] = math.log1p(tmdb_v) / math.log1p(1_000_000)
+
+        # 6-10: award win flags (top 5 ceremonies)
+        wins = award_wins.get(t, set())
+        for i, ceremony in enumerate(ceremony_names[:5]):
+            if any(ceremony.lower() in w.lower() for w in wins):
+                vec[6 + i] = 1.0
+
+        # 11-15: nomination flags (top 5 ceremonies)
+        noms = award_noms.get(t, set())
+        for i, ceremony in enumerate(ceremony_names[:5]):
+            if any(ceremony.lower() in n.lower() for n in noms):
+                vec[11 + i] = 1.0
+
+        # 16: has_any_awards
+        if wins or noms:
+            vec[16] = 1.0
+
+        # 17: critical_consensus (has RT or Metacritic score)
+        if t in rt_scores or t in mc_scores:
+            vec[17] = 1.0
+
+        vectors[t] = vec
+
+    log.info("Built quality vectors for %d titles (dim=%d)", len(vectors), dim)
+    return vectors, dim
+
+
 # ── Main build pipeline ────────────────────────────────
 
 def build_all_features(conn: sqlite3.Connection, force: bool = False):
@@ -642,6 +902,16 @@ def build_all_features(conn: sqlite3.Connection, force: bool = False):
     log.info("Building person sets...")
     person_sets = _build_person_sets(conn)
 
+    # ── 6. Mood vectors ──
+    log.info("─" * 50)
+    log.info("Building mood vectors...")
+    mood_vectors, mood_dim = _build_mood_vectors(conn)
+
+    # ── 7. Quality vectors ──
+    log.info("─" * 50)
+    log.info("Building quality vectors...")
+    quality_vectors, quality_dim = _build_quality_vectors(conn)
+
     # ── Merge and store ──
     log.info("─" * 50)
     log.info("Storing feature vectors...")
@@ -653,6 +923,8 @@ def build_all_features(conn: sqlite3.Connection, force: bool = False):
     all_tconsts.update(text_embeddings.keys())
     all_tconsts.update(metadata_vectors.keys())
     all_tconsts.update(person_sets.keys())
+    all_tconsts.update(mood_vectors.keys())
+    all_tconsts.update(quality_vectors.keys())
 
     if not force:
         all_tconsts -= existing
@@ -667,6 +939,8 @@ def build_all_features(conn: sqlite3.Connection, force: bool = False):
     zero_kw = np.zeros(kw_dim, dtype=np.float32) if kw_dim > 0 else None
     zero_text = np.zeros(text_dim, dtype=np.float32) if text_dim > 0 else None
     zero_meta = np.zeros(meta_dim, dtype=np.float32) if meta_dim > 0 else None
+    zero_mood = np.zeros(mood_dim, dtype=np.float32) if mood_dim > 0 else None
+    zero_quality = np.zeros(quality_dim, dtype=np.float32) if quality_dim > 0 else None
 
     now = datetime.now(timezone.utc).isoformat()
     batch = []
@@ -676,6 +950,8 @@ def build_all_features(conn: sqlite3.Connection, force: bool = False):
         te = text_embeddings.get(t)
         mv = metadata_vectors.get(t)
         ps = person_sets.get(t)
+        mo = mood_vectors.get(t)
+        qu = quality_vectors.get(t)
 
         batch.append((
             t,
@@ -684,13 +960,16 @@ def build_all_features(conn: sqlite3.Connection, force: bool = False):
             _to_blob(te) if te is not None else (_to_blob(zero_text) if zero_text is not None else None),
             _to_blob(mv) if mv is not None else (_to_blob(zero_meta) if zero_meta is not None else None),
             json.dumps(ps) if ps else None,
+            _to_blob(mo) if mo is not None else (_to_blob(zero_mood) if zero_mood is not None else None),
+            _to_blob(qu) if qu is not None else (_to_blob(zero_quality) if zero_quality is not None else None),
             now,
         ))
 
     conn.executemany("""
         INSERT OR REPLACE INTO title_features
-            (tconst, genre_vector, keyword_vector, text_embedding, metadata_vector, person_set, built_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+            (tconst, genre_vector, keyword_vector, text_embedding, metadata_vector,
+             person_set, mood_vector, quality_vector, built_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, batch)
     conn.commit()
 
