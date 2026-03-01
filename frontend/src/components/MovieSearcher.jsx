@@ -166,16 +166,27 @@ export default function MovieSearcher() {
                   </span>
                 )}
               </div>
-              <div className="flex items-center gap-3 text-xs text-fc-text-sec mt-1">
+              <div className="flex items-center gap-3 text-xs text-fc-text-sec mt-1 flex-wrap">
                 {r.startYear && <span>{r.startYear}</span>}
                 {r.runtimeMinutes && <span>{r.runtimeMinutes} min</span>}
                 {r.averageRating && (
                   <span className="text-fc-gold">★ {r.averageRating}</span>
                 )}
+                {r.countries && r.countries.length > 0 && (
+                  <span className="uppercase tracking-wide">{r.countries.join(", ")}</span>
+                )}
+                {r.originalLanguage && (
+                  <span className="uppercase tracking-wide">{r.originalLanguage}</span>
+                )}
                 {r.genres && r.genres.length > 0 && (
                   <span className="truncate">{r.genres.join(", ")}</span>
                 )}
               </div>
+              {r.overview && (
+                <p className="text-xs text-fc-text-sec/70 mt-1.5 line-clamp-2">
+                  {r.overview}
+                </p>
+              )}
             </div>
 
             {/* Similarity score */}

@@ -662,8 +662,8 @@ def search_semantic(
     """Search movies by natural language description using text embeddings.
 
     Encodes the query with the same sentence-transformer model used
-    to build text_vector features, then computes cosine similarity
-    against all titles with text vectors.
+    to build text_embedding features, then computes cosine similarity
+    against all titles with text embeddings.
 
     Examples:
       - "a heist movie in space"
@@ -680,7 +680,7 @@ def search_semantic(
     )[0].astype(np.float32)
 
     with get_db() as conn:
-        # Load all text vectors
+        # Load all text embeddings + enrichment data (country, overview)
         watched_filter = ""
         if watchedOnly is True:
             watched_filter = "AND t.isWatched = 1"
@@ -688,14 +688,16 @@ def search_semantic(
             watched_filter = "AND t.isWatched = 0"
 
         rows = conn.execute(f"""
-            SELECT tf.tconst, tf.text_vector,
+            SELECT tf.tconst, tf.text_embedding,
                    t.primaryTitle, t.originalTitle, t.titleType,
                    t.startYear, t.runtimeMinutes, t.genres, t.isWatched,
-                   r.averageRating, r.numVotes
+                   r.averageRating, r.numVotes,
+                   te.origin_country, te.overview, te.original_language
             FROM title_features tf
             JOIN titles t ON t.tconst = tf.tconst
             LEFT JOIN ratings r ON t.tconst = r.tconst
-            WHERE tf.text_vector IS NOT NULL AND t.isAdult = 0
+            LEFT JOIN title_enrichment te ON t.tconst = te.tconst
+            WHERE tf.text_embedding IS NOT NULL AND t.isAdult = 0
             {watched_filter}
         """).fetchall()
 
@@ -708,7 +710,7 @@ def search_semantic(
         title_data = []
 
         for row in rows:
-            vec = np.frombuffer(row["text_vector"], dtype=np.float32)
+            vec = np.frombuffer(row["text_embedding"], dtype=np.float32)
             sim = float(np.dot(query_vec, vec))  # vectors are normalized → dot = cosine
             tconsts.append(row["tconst"])
             similarities.append(sim)
@@ -720,6 +722,13 @@ def search_semantic(
         results = []
         for idx in top_indices:
             row = title_data[idx]
+            # Parse origin_country JSON
+            countries = []
+            if row["origin_country"]:
+                try:
+                    countries = json.loads(row["origin_country"])
+                except (json.JSONDecodeError, TypeError):
+                    pass
             results.append({
                 "tconst": row["tconst"],
                 "primaryTitle": row["primaryTitle"],
@@ -732,6 +741,9 @@ def search_semantic(
                 "averageRating": row["averageRating"],
                 "numVotes": row["numVotes"],
                 "similarity": round(similarities[idx], 4),
+                "countries": countries,
+                "overview": row["overview"] or None,
+                "originalLanguage": row["original_language"] or None,
             })
 
         # Attach poster URLs
