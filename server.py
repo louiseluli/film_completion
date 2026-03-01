@@ -1222,6 +1222,9 @@ def discover(
     excludeGenres: str | None = "Documentary",
     sortBy: str | None = "rating",
     sortOrder: str | None = "desc",
+    language: str | None = None,
+    hasAwards: bool | None = None,
+    qualityMin: float | None = None,
     limit: int = Query(100, ge=1, le=500),
 ):
     """Search/discover movies by genre, keywords, people, years, rating, etc.
@@ -1289,6 +1292,22 @@ def discover(
                 conditions.append("t.genres NOT LIKE ?")
                 params.append(f"%{genre}%")
 
+        # Language filter
+        enrichment_join = ""
+        if language or qualityMin:
+            enrichment_join = " LEFT JOIN title_enrichment te ON t.tconst = te.tconst"
+            if language:
+                conditions.append("te.original_language = ?")
+                params.append(language.strip().lower())
+            if qualityMin:
+                conditions.append("COALESCE(te.composite_rating, 0) >= ?")
+                params.append(qualityMin)
+
+        # Has awards filter
+        awards_join = ""
+        if hasAwards:
+            awards_join = " JOIN title_awards ta ON t.tconst = ta.tconst AND ta.result = 'win'"
+
         # Person filter: all specified persons must be in the title
         person_join = ""
         person_params = []
@@ -1325,6 +1344,8 @@ def discover(
                    r.averageRating, r.numVotes
             FROM titles t
             LEFT JOIN ratings r ON t.tconst = r.tconst
+            {enrichment_join}
+            {awards_join}
             {keyword_join}
             {person_join}
             WHERE {where_clause}
@@ -1678,3 +1699,94 @@ def batch_toggle_watched(body: BatchWatchedRequest):
         "notFound": len(not_found),
         "message": f"{len(updated)} titles {'marked as watched' if body.watched else 'unmarked'}.",
     }
+
+
+# ─────────────────────────────────────────────────────────
+# Tags & Notes CRUD
+# ─────────────────────────────────────────────────────────
+
+
+class TagRequest(BaseModel):
+    tag: str
+
+
+class NoteRequest(BaseModel):
+    note: str
+
+
+@app.post("/api/title/{tconst}/tags")
+def add_tag(tconst: str, body: TagRequest):
+    """Add a tag to a title. Normalized to lowercase, max 50 chars."""
+    tag = body.tag.strip().lower()[:50]
+    if not tag:
+        raise HTTPException(400, "Tag cannot be empty.")
+    with get_db() as conn:
+        row = conn.execute("SELECT tconst FROM titles WHERE tconst = ?", (tconst,)).fetchone()
+        if not row:
+            raise HTTPException(404, f"Title {tconst} not found.")
+        try:
+            conn.execute(
+                "INSERT INTO user_tags (tconst, tag, created_at) VALUES (?, ?, datetime('now'))",
+                (tconst, tag),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError:
+            pass  # Already exists (UNIQUE constraint)
+    return {"tconst": tconst, "tag": tag}
+
+
+@app.get("/api/title/{tconst}/tags")
+def get_title_tags(tconst: str):
+    """List all tags for a title."""
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT tag, created_at FROM user_tags WHERE tconst = ? ORDER BY created_at",
+            (tconst,),
+        ).fetchall()
+    return [{"tag": r["tag"], "createdAt": r["created_at"]} for r in rows]
+
+
+@app.delete("/api/title/{tconst}/tags/{tag}")
+def remove_tag(tconst: str, tag: str):
+    """Remove a tag from a title."""
+    with get_db() as conn:
+        conn.execute("DELETE FROM user_tags WHERE tconst = ? AND tag = ?", (tconst, tag.lower()))
+        conn.commit()
+    return {"deleted": True}
+
+
+@app.get("/api/tags")
+def list_all_tags():
+    """List all tags with counts."""
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT tag, COUNT(*) as count FROM user_tags GROUP BY tag ORDER BY count DESC"
+        ).fetchall()
+    return [{"tag": r["tag"], "count": r["count"]} for r in rows]
+
+
+@app.get("/api/title/{tconst}/note")
+def get_note(tconst: str):
+    """Get note for a title."""
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT note, updated_at FROM user_notes WHERE tconst = ?", (tconst,)
+        ).fetchone()
+    if not row:
+        return {"tconst": tconst, "note": None}
+    return {"tconst": tconst, "note": row["note"], "updatedAt": row["updated_at"]}
+
+
+@app.put("/api/title/{tconst}/note")
+def save_note(tconst: str, body: NoteRequest):
+    """Create or update a note for a title."""
+    with get_db() as conn:
+        row = conn.execute("SELECT tconst FROM titles WHERE tconst = ?", (tconst,)).fetchone()
+        if not row:
+            raise HTTPException(404, f"Title {tconst} not found.")
+        conn.execute(
+            "INSERT OR REPLACE INTO user_notes (tconst, note, updated_at) VALUES (?, ?, datetime('now'))",
+            (tconst, body.note.strip()),
+        )
+        conn.commit()
+    return {"tconst": tconst, "note": body.note.strip()}
