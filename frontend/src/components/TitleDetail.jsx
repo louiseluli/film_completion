@@ -351,7 +351,7 @@ export default function TitleDetail() {
       .then(data => setSimilarFilms(data.similar || []))
       .catch(() => setSimilarFilms([]))
       .finally(() => setSimilarLoading(false));
-  }, [tconst, title]);
+  }, [tconst]);
 
   // Update browser tab title
   useEffect(() => {

@@ -29,7 +29,7 @@ from pydantic import BaseModel
 import csv
 import sqlite3
 
-from config import DB_PATH, USER_CSV_PATH, TMDB_IMAGE_BASE
+from config import DB_PATH, USER_CSV_PATH, TMDB_IMAGE_BASE, GENRE_ALIAS
 from recommender import get_similar, get_personalised_recommendations
 
 log = logging.getLogger(__name__)
@@ -1271,21 +1271,23 @@ def discover(
 
         # Person filter: all specified persons must be in the title
         person_join = ""
+        person_params = []
         if persons:
             person_list = [p.strip() for p in persons.split(",") if p.strip()]
             for i, nconst in enumerate(person_list):
                 alias = f"pr{i}"
                 person_join += f" JOIN principals {alias} ON t.tconst = {alias}.tconst AND {alias}.nconst = ?"
-                params.insert(0, nconst)  # JOINs come before WHERE
+                person_params.append(nconst)
 
         # Keyword filter
         keyword_join = ""
+        kw_params = []
         if keywords:
             kw_terms = [k.strip().lower() for k in keywords.split(",") if k.strip()]
             for i, kw in enumerate(kw_terms):
                 alias = f"kw{i}"
                 keyword_join += f" JOIN title_keywords {alias} ON t.tconst = {alias}.tconst AND LOWER({alias}.keyword) LIKE ?"
-                params.insert(0, f"%{kw}%")  # JOINs come before WHERE
+                kw_params.append(f"%{kw}%")
 
         where_clause = " AND ".join(conditions)
 
@@ -1309,9 +1311,10 @@ def discover(
             ORDER BY {sort_col} {order} NULLS LAST
             LIMIT ?
         """
-        params.append(limit)
+        # Params order: keyword JOINs → person JOINs → WHERE conditions → LIMIT
+        all_params = kw_params + person_params + params + [limit]
 
-        rows = conn.execute(sql, params).fetchall()
+        rows = conn.execute(sql, all_params).fetchall()
 
         films = []
         for row in rows:
@@ -1427,13 +1430,15 @@ def get_stats():
 
 @app.get("/api/genres")
 def get_genres():
-    """List all distinct genre values from the database."""
+    """List all distinct genre values from the database, with canonical normalization."""
     with get_db() as conn:
         rows = conn.execute("SELECT DISTINCT genres FROM titles WHERE genres IS NOT NULL").fetchall()
     genre_set = set()
     for row in rows:
         for g in row["genres"].split(","):
-            genre_set.add(g.strip())
+            g = g.strip()
+            # Apply canonical alias if one exists
+            genre_set.add(GENRE_ALIAS.get(g, g))
     return {"genres": sorted(genre_set)}
 
 
