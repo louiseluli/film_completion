@@ -637,6 +637,10 @@ def search_title(q: str = Query(..., min_length=2), limit: int = 20) -> dict:
 # Semantic Movie Search (natural language)
 # ─────────────────────────────────────────────────────────
 
+# ─────────────────────────────────────────────────────────
+# Semantic Search — Hybrid scoring (embedding + keywords + people + year)
+# ─────────────────────────────────────────────────────────
+
 # Lazy-loaded model — initialized once on first semantic search request
 _semantic_model = None
 
@@ -653,82 +657,312 @@ def _get_semantic_model():
     return _semantic_model
 
 
+# Stopwords excluded from keyword matching
+_SEARCH_STOPWORDS = frozenset({
+    "a", "an", "the", "and", "or", "but", "in", "on", "at", "to", "for",
+    "of", "with", "by", "from", "is", "are", "was", "were", "be", "been",
+    "being", "have", "has", "had", "do", "does", "did", "will", "would",
+    "could", "should", "may", "might", "can", "about", "into", "through",
+    "during", "before", "after", "above", "below", "between", "out", "off",
+    "over", "under", "again", "then", "once", "here", "there", "when",
+    "where", "why", "how", "all", "each", "every", "both", "few", "more",
+    "most", "other", "some", "such", "no", "not", "only", "so", "than",
+    "too", "very", "just", "that", "this", "it", "its", "who", "whom",
+    "which", "what", "their", "they", "them", "my", "your", "his", "her",
+    "up", "down", "as", "movie", "film", "story", "scene", "man", "woman",
+    "one", "two", "new", "old", "get", "gets", "got", "set",
+})
+
+# Hybrid score weights
+_W_EMBED = 0.60
+_W_KEYWORD = 0.25
+_W_PERSON = 0.10
+_W_YEAR = 0.05
+
+
+def _tokenize_query(q: str) -> list[str]:
+    """Extract meaningful words from a search query (lowercase, no stopwords, len >= 3)."""
+    import re
+    words = re.findall(r"[a-zA-Z]+", q.lower())
+    return [w for w in words if w not in _SEARCH_STOPWORDS and len(w) >= 3]
+
+
+def _keyword_match_scores(
+    conn: sqlite3.Connection, query_words: list[str],
+) -> dict[str, tuple[float, list[str]]]:
+    """Find movies whose TMDB keywords match query words.
+
+    Returns: {tconst: (score 0-1, [matched_keywords])}
+    """
+    if not query_words:
+        return {}
+
+    from collections import defaultdict
+
+    # Parameterized LIKE conditions (query_words are pure-alpha from regex)
+    conditions = " OR ".join("LOWER(keyword) LIKE ?" for _ in query_words)
+    params = [f"%{w}%" for w in query_words]
+
+    try:
+        rows = conn.execute(
+            f"SELECT tconst, keyword FROM title_keywords WHERE {conditions}",
+            params,
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+
+    matches: dict[str, set[str]] = defaultdict(set)
+    for r in rows:
+        matches[r["tconst"]].add(r["keyword"])
+
+    return {
+        tconst: (min(len(kws) / len(query_words), 1.0), sorted(kws))
+        for tconst, kws in matches.items()
+    }
+
+
+def _extract_person_candidates(q: str) -> list[str]:
+    """Extract potential person names from query (2+ consecutive capitalized words)."""
+    import re
+
+    names: list[str] = []
+    # Standard "Firstname Lastname" patterns
+    names.extend(re.findall(r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)\b", q))
+    # After directing/acting cues even if lowercase ("directed by ridley scott")
+    for m in re.finditer(
+        r"(?:directed|starring|with|by|actor|actress|director|written)\s+"
+        r"([A-Za-z]+(?:\s+[A-Za-z]+){1,3})",
+        q, re.IGNORECASE,
+    ):
+        candidate = m.group(1).strip()
+        # Filter out obvious non-names (all lowercase common words)
+        words = candidate.split()
+        if any(w[0].isupper() for w in words) or len(words) >= 2:
+            names.append(candidate)
+
+    return list(set(names))
+
+
+def _person_match_scores(
+    conn: sqlite3.Connection, person_names: list[str],
+) -> dict[str, tuple[float, list[dict]]]:
+    """Find movies featuring people whose names match the query.
+
+    Returns: {tconst: (1.0, [{"name": str, "role": str}])}
+    """
+    if not person_names:
+        return {}
+
+    from collections import defaultdict
+
+    all_matches: dict[str, list[dict]] = defaultdict(list)
+
+    for name in person_names:
+        name_lower = name.lower()
+        # Search principals (actors, actresses, directors, etc.)
+        try:
+            rows = conn.execute("""
+                SELECT p.primaryName, pr.tconst, pr.category
+                FROM persons p
+                JOIN principals pr ON p.nconst = pr.nconst
+                WHERE LOWER(p.primaryName) = ?
+            """, (name_lower,)).fetchall()
+            for r in rows:
+                all_matches[r["tconst"]].append({
+                    "name": r["primaryName"], "role": r["category"],
+                })
+        except sqlite3.OperationalError:
+            pass
+
+        # Search crew table (directors, writers)
+        try:
+            rows = conn.execute("""
+                SELECT p.primaryName, c.tconst, c.role
+                FROM persons p
+                JOIN crew c ON p.nconst = c.nconst
+                WHERE LOWER(p.primaryName) = ?
+            """, (name_lower,)).fetchall()
+            for r in rows:
+                all_matches[r["tconst"]].append({
+                    "name": r["primaryName"], "role": r["role"],
+                })
+        except sqlite3.OperationalError:
+            pass
+
+    # Deduplicate per movie
+    result: dict[str, tuple[float, list[dict]]] = {}
+    for tconst, people in all_matches.items():
+        seen: set[tuple[str, str]] = set()
+        unique: list[dict] = []
+        for p in people:
+            key = (p["name"], p["role"])
+            if key not in seen:
+                seen.add(key)
+                unique.append(p)
+        result[tconst] = (1.0, unique)
+
+    return result
+
+
+def _extract_year_from_query(q: str) -> tuple[int | None, int | None]:
+    """Extract year or decade from query text.
+
+    Returns: (year_from, year_to)  or  (None, None)
+    """
+    import re
+
+    # Exact year: "1997", "from 2015"
+    m = re.search(r"\b(19\d{2}|20[0-2]\d)\b", q)
+    if m:
+        year = int(m.group(1))
+        return year, year
+
+    # Decade: "1980s", "80s", "the 90s"
+    m = re.search(r"\b(?:the\s+)?(19|20)?(\d)0s\b", q, re.IGNORECASE)
+    if m:
+        decade_digit = int(m.group(2))
+        if m.group(1):
+            century = int(m.group(1)) * 100
+        else:
+            century = 1900 if decade_digit >= 2 else 2000
+        start = century + decade_digit * 10
+        return start, start + 9
+
+    return None, None
+
+
 @app.get("/api/search/semantic")
 def search_semantic(
     q: str = Query(..., min_length=3, description="Natural language description of a movie"),
     n: int = Query(20, ge=1, le=100),
     watchedOnly: bool | None = None,
 ) -> dict:
-    """Search movies by natural language description using text embeddings.
+    """Hybrid semantic search combining embedding similarity with keyword,
+    person, and year matching for richer, more intelligent results.
 
-    Encodes the query with the same sentence-transformer model used
-    to build text_embedding features, then computes cosine similarity
-    against all titles with text embeddings.
-
-    Examples:
-      - "a heist movie in space"
-      - "a coming-of-age story set in a small town"
-      - "dark psychological thriller about a chess player"
+    Signals used:
+      1. Embedding cosine similarity (60%) — semantic understanding of plot/theme
+      2. TMDB keyword overlap (25%) — exact topic matching (e.g. "iceberg")
+      3. Person name matching (10%) — actors, directors, writers
+      4. Year / decade matching (5%) — temporal relevance
     """
     import numpy as np
 
     model = _get_semantic_model()
-
-    # Encode the user query
     query_vec = model.encode(
-        [q], normalize_embeddings=True, show_progress_bar=False
+        [q], normalize_embeddings=True, show_progress_bar=False,
     )[0].astype(np.float32)
 
+    # Extract search signals from query text
+    query_words = _tokenize_query(q)
+    person_names = _extract_person_candidates(q)
+    year_from, year_to = _extract_year_from_query(q)
+
     with get_db() as conn:
-        # Load all text embeddings + enrichment data (country, overview)
+        # Check if the rich search index has been built
+        has_search_index = False
+        try:
+            cnt = conn.execute(
+                "SELECT COUNT(*) FROM movie_search_index WHERE search_embedding IS NOT NULL"
+            ).fetchone()[0]
+            has_search_index = cnt > 0
+        except sqlite3.OperationalError:
+            pass
+
         watched_filter = ""
         if watchedOnly is True:
             watched_filter = "AND t.isWatched = 1"
         elif watchedOnly is False:
             watched_filter = "AND t.isWatched = 0"
 
-        rows = conn.execute(f"""
-            SELECT tf.tconst, tf.text_embedding,
-                   t.primaryTitle, t.originalTitle, t.titleType,
-                   t.startYear, t.runtimeMinutes, t.genres, t.isWatched,
-                   r.averageRating, r.numVotes,
-                   te.origin_country, te.overview, te.original_language
-            FROM title_features tf
-            JOIN titles t ON t.tconst = tf.tconst
-            LEFT JOIN ratings r ON t.tconst = r.tconst
-            LEFT JOIN title_enrichment te ON t.tconst = te.tconst
-            WHERE tf.text_embedding IS NOT NULL AND t.isAdult = 0
-            {watched_filter}
-        """).fetchall()
+        # Prefer rich search_embedding; fall back to title_features.text_embedding
+        if has_search_index:
+            rows = conn.execute(f"""
+                SELECT si.tconst, si.search_embedding AS embedding,
+                       t.primaryTitle, t.originalTitle, t.titleType,
+                       t.startYear, t.runtimeMinutes, t.genres, t.isWatched,
+                       r.averageRating, r.numVotes,
+                       te.origin_country, te.overview, te.original_language
+                FROM movie_search_index si
+                JOIN titles t ON t.tconst = si.tconst
+                LEFT JOIN ratings r ON t.tconst = r.tconst
+                LEFT JOIN title_enrichment te ON t.tconst = te.tconst
+                WHERE si.search_embedding IS NOT NULL AND t.isAdult = 0
+                {watched_filter}
+            """).fetchall()
+        else:
+            rows = conn.execute(f"""
+                SELECT tf.tconst, tf.text_embedding AS embedding,
+                       t.primaryTitle, t.originalTitle, t.titleType,
+                       t.startYear, t.runtimeMinutes, t.genres, t.isWatched,
+                       r.averageRating, r.numVotes,
+                       te.origin_country, te.overview, te.original_language
+                FROM title_features tf
+                JOIN titles t ON t.tconst = tf.tconst
+                LEFT JOIN ratings r ON t.tconst = r.tconst
+                LEFT JOIN title_enrichment te ON t.tconst = te.tconst
+                WHERE tf.text_embedding IS NOT NULL AND t.isAdult = 0
+                {watched_filter}
+            """).fetchall()
 
         if not rows:
             return {"results": [], "query": q, "total": 0}
 
-        # Decode vectors and compute cosine similarities
-        tconsts = []
-        similarities = []
-        title_data = []
+        # Compute bonus scores from keywords and people
+        keyword_scores = _keyword_match_scores(conn, query_words)
+        person_scores = _person_match_scores(conn, person_names)
 
+        # Score every title
+        scored: list[tuple] = []
         for row in rows:
-            vec = np.frombuffer(row["text_embedding"], dtype=np.float32)
-            sim = float(np.dot(query_vec, vec))  # vectors are normalized → dot = cosine
-            tconsts.append(row["tconst"])
-            similarities.append(sim)
-            title_data.append(row)
+            tconst = row["tconst"]
 
-        # Get top-N by similarity
-        top_indices = np.argsort(similarities)[::-1][:n]
+            # 1. Embedding similarity
+            vec = np.frombuffer(row["embedding"], dtype=np.float32)
+            embed_sim = float(np.dot(query_vec, vec))
+
+            # 2. Keyword bonus
+            kw_score, kw_matched = keyword_scores.get(tconst, (0.0, []))
+
+            # 3. Person bonus
+            p_score, p_matched = person_scores.get(tconst, (0.0, []))
+
+            # 4. Year bonus
+            year_score = 0.0
+            if year_from is not None and row["startYear"]:
+                if year_from <= row["startYear"] <= (year_to or year_from):
+                    year_score = 1.0
+                elif abs(row["startYear"] - year_from) <= 2:
+                    year_score = 0.5
+
+            hybrid = (
+                _W_EMBED * embed_sim
+                + _W_KEYWORD * kw_score
+                + _W_PERSON * p_score
+                + _W_YEAR * year_score
+            )
+
+            scored.append((
+                hybrid, embed_sim, kw_score, kw_matched,
+                p_score, p_matched, year_score, row,
+            ))
+
+        # Rank by hybrid score
+        scored.sort(key=lambda x: x[0], reverse=True)
+        top = scored[:n]
 
         results = []
-        for idx in top_indices:
-            row = title_data[idx]
-            # Parse origin_country JSON
+        for (
+            hybrid, embed_sim, kw_score, kw_matched,
+            p_score, p_matched, year_score, row,
+        ) in top:
             countries = []
             if row["origin_country"]:
                 try:
                     countries = json.loads(row["origin_country"])
                 except (json.JSONDecodeError, TypeError):
                     pass
+
             results.append({
                 "tconst": row["tconst"],
                 "primaryTitle": row["primaryTitle"],
@@ -740,16 +974,197 @@ def search_semantic(
                 "isWatched": bool(row["isWatched"]),
                 "averageRating": row["averageRating"],
                 "numVotes": row["numVotes"],
-                "similarity": round(similarities[idx], 4),
+                "similarity": round(hybrid, 4),
+                "embeddingSimilarity": round(embed_sim, 4),
+                "matchedKeywords": kw_matched,
+                "matchedPeople": p_matched,
+                "yearMatch": year_score > 0,
                 "countries": countries,
                 "overview": row["overview"] or None,
                 "originalLanguage": row["original_language"] or None,
             })
 
-        # Attach poster URLs
         _attach_poster_urls(conn, results)
 
-    return {"results": results, "query": q, "total": len(rows)}
+    return {
+        "results": results,
+        "query": q,
+        "total": len(rows),
+        "queryAnalysis": {
+            "tokens": query_words,
+            "detectedPeople": person_names,
+            "detectedYear": [year_from, year_to] if year_from else None,
+        },
+        "usingSearchIndex": has_search_index,
+    }
+
+
+@app.post("/api/search/build-index")
+def build_search_index() -> dict:
+    """Build the rich search index with all available metadata baked into
+    sentence-transformer embeddings.
+
+    For each movie, creates a text blob from:  title, tagline, overview,
+    genres, TMDB keywords, top-5 cast with character names, directors,
+    writers, year, and country.
+
+    One-time operation (~5-10 min for 80k movies on CPU).
+    """
+    import numpy as np
+
+    model = _get_semantic_model()
+
+    with get_db() as conn:
+        # Ensure table exists
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS movie_search_index (
+                tconst TEXT PRIMARY KEY,
+                search_text TEXT NOT NULL,
+                search_embedding BLOB
+            )
+        """)
+
+        # ── Gather all metadata ──
+
+        titles = conn.execute("""
+            SELECT t.tconst, t.primaryTitle, t.startYear, t.genres,
+                   te.overview, te.tagline, te.origin_country,
+                   te.original_language, te.collection_name
+            FROM titles t
+            JOIN title_enrichment te ON t.tconst = te.tconst
+            WHERE te.overview IS NOT NULL AND te.overview != ''
+              AND t.isAdult = 0
+        """).fetchall()
+
+        if not titles:
+            return {"status": "error", "message": "No titles with overviews found"}
+
+        # Keywords per movie
+        kw_map: dict[str, str] = {}
+        for r in conn.execute(
+            "SELECT tconst, GROUP_CONCAT(keyword, ', ') AS kws "
+            "FROM title_keywords GROUP BY tconst"
+        ).fetchall():
+            kw_map[r["tconst"]] = r["kws"]
+
+        # Top-5 cast per movie
+        cast_map: dict[str, list[str]] = {}
+        for r in conn.execute("""
+            SELECT pr.tconst, p.primaryName, pr.category, pr.characters
+            FROM principals pr
+            JOIN persons p ON p.nconst = pr.nconst
+            WHERE pr.category IN ('actor', 'actress', 'self')
+            ORDER BY pr.tconst, pr.ordering
+        """).fetchall():
+            lst = cast_map.setdefault(r["tconst"], [])
+            if len(lst) < 5:
+                chars = ""
+                if r["characters"]:
+                    try:
+                        chars = ", ".join(json.loads(r["characters"]))
+                    except (json.JSONDecodeError, TypeError):
+                        chars = str(r["characters"])
+                entry = f"{r['primaryName']} as {chars}" if chars else r["primaryName"]
+                lst.append(entry)
+
+        # Directors per movie
+        dir_map: dict[str, list[str]] = {}
+        for r in conn.execute("""
+            SELECT c.tconst, p.primaryName
+            FROM crew c
+            JOIN persons p ON p.nconst = c.nconst
+            WHERE c.role = 'director'
+        """).fetchall():
+            dir_map.setdefault(r["tconst"], []).append(r["primaryName"])
+
+        # Writers per movie
+        writer_map: dict[str, list[str]] = {}
+        for r in conn.execute("""
+            SELECT c.tconst, p.primaryName
+            FROM crew c
+            JOIN persons p ON p.nconst = c.nconst
+            WHERE c.role = 'writer'
+        """).fetchall():
+            writer_map.setdefault(r["tconst"], []).append(r["primaryName"])
+
+        # ── Build rich text per movie ──
+
+        tconsts: list[str] = []
+        texts: list[str] = []
+
+        for t in titles:
+            tc = t["tconst"]
+            parts: list[str] = []
+
+            if t["primaryTitle"]:
+                parts.append(t["primaryTitle"])
+            if t["tagline"]:
+                parts.append(t["tagline"])
+            if t["overview"]:
+                parts.append(t["overview"])
+            if t["genres"]:
+                parts.append(f"Genres: {t['genres']}")
+
+            kws = kw_map.get(tc)
+            if kws:
+                parts.append(f"Keywords: {kws}")
+
+            cast = cast_map.get(tc)
+            if cast:
+                parts.append(f"Cast: {', '.join(cast)}")
+
+            dirs = dir_map.get(tc)
+            if dirs:
+                parts.append(f"Director: {', '.join(dirs)}")
+
+            writers = writer_map.get(tc)
+            if writers:
+                parts.append(f"Writer: {', '.join(writers[:3])}")
+
+            if t["startYear"]:
+                parts.append(f"Year: {t['startYear']}")
+
+            if t["collection_name"]:
+                parts.append(f"Collection: {t['collection_name']}")
+
+            if t["origin_country"]:
+                try:
+                    cc = json.loads(t["origin_country"])
+                    if cc:
+                        parts.append(f"Country: {', '.join(cc)}")
+                except (json.JSONDecodeError, TypeError):
+                    pass
+
+            cleaned = [p.rstrip(".").strip() for p in parts if p]
+            texts.append(". ".join(cleaned) + "." if cleaned else "")
+            tconsts.append(tc)
+
+        # ── Encode in batches ──
+
+        log.info("Building search index: encoding %d texts…", len(texts))
+        embeddings = model.encode(
+            texts, batch_size=64, show_progress_bar=True,
+            normalize_embeddings=True,
+        )
+
+        # ── Store ──
+
+        conn.execute("DELETE FROM movie_search_index")
+        for i, tc in enumerate(tconsts):
+            vec_bytes = embeddings[i].astype(np.float32).tobytes()
+            conn.execute(
+                "INSERT INTO movie_search_index (tconst, search_text, search_embedding) "
+                "VALUES (?, ?, ?)",
+                (tc, texts[i], vec_bytes),
+            )
+        conn.commit()
+
+    log.info("Search index built: %d movies indexed.", len(tconsts))
+    return {
+        "status": "ok",
+        "indexed": len(tconsts),
+        "message": f"Search index built for {len(tconsts):,} movies",
+    }
 
 
 # ─────────────────────────────────────────────────────────

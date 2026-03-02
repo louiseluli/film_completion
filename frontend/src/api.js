@@ -87,6 +87,10 @@ export function searchSemantic(query, { n = 20, watchedOnly = null, signal } = {
   return request(`${BASE}/search/semantic?${params}`, { signal });
 }
 
+export function buildSearchIndex() {
+  return request(`${BASE}/search/build-index`, { method: "POST" });
+}
+
 // ─── Watched Toggle ───
 
 export function markWatched(tconst) {
