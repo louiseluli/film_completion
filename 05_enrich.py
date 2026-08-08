@@ -15,16 +15,18 @@ Usage:
 import argparse
 import json
 import logging
+import random
 import sqlite3
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import requests
 
 from config import (
     DB_PATH,
     DDD_API_KEY,
+    ENRICHMENT_STALE_DAYS,
     GENRE_ALIAS,
     IMDB_GENRES,
     TMDB_API_KEY,
@@ -45,12 +47,15 @@ _TMDB_DELAY = 0.26          # ~4 req/s (TMDB allows 40/10s)
 _DDD_DELAY  = 0.50          # conservative
 _last_tmdb  = 0.0
 _last_ddd   = 0.0
-_backoff    = 0.0           # extra delay after 429
+_tmdb_backoff = 0.0         # extra delay after 429
+_ddd_backoff  = 0.0
+_JITTER_FRACTION = 0.35     # +0-35% random jitter on top of the base delay,
+                            # so request timing isn't a perfectly periodic signal
 
 
 def _throttle_tmdb():
-    global _last_tmdb, _backoff
-    delay = max(_TMDB_DELAY, _backoff)
+    global _last_tmdb, _tmdb_backoff
+    delay = max(_TMDB_DELAY, _tmdb_backoff) * (1 + random.random() * _JITTER_FRACTION)
     elapsed = time.time() - _last_tmdb
     if elapsed < delay:
         time.sleep(delay - elapsed)
@@ -59,24 +64,32 @@ def _throttle_tmdb():
 
 def _throttle_ddd():
     global _last_ddd
+    delay = max(_DDD_DELAY, _ddd_backoff) * (1 + random.random() * _JITTER_FRACTION)
     elapsed = time.time() - _last_ddd
-    if elapsed < _DDD_DELAY:
-        time.sleep(_DDD_DELAY - elapsed)
+    if elapsed < delay:
+        time.sleep(delay - elapsed)
     _last_ddd = time.time()
 
 
-def _handle_rate_limit(response):
+def _handle_rate_limit(response, *, service: str = "tmdb") -> bool:
     """If we got HTTP 429, back off and return True (caller should retry)."""
-    global _backoff
+    global _tmdb_backoff, _ddd_backoff
     if response.status_code == 429:
         retry_after = int(response.headers.get("Retry-After", 5))
-        _backoff = max(_backoff, retry_after + 1)
-        log.warning("⚠  Rate-limited (429). Backing off %ds…", _backoff)
-        time.sleep(_backoff)
+        if service == "tmdb":
+            _tmdb_backoff = max(_tmdb_backoff, retry_after + 1)
+            wait = _tmdb_backoff
+        else:
+            _ddd_backoff = max(_ddd_backoff, retry_after + 1)
+            wait = _ddd_backoff
+        log.warning("⚠  %s rate-limited (429). Backing off %ds…", service.upper(), wait)
+        time.sleep(wait)
         return True
     # Successful request → decay backoff
-    if _backoff > 0:
-        _backoff = max(0, _backoff - 0.05)
+    if service == "tmdb" and _tmdb_backoff > 0:
+        _tmdb_backoff = max(0, _tmdb_backoff - 0.05)
+    elif service == "ddd" and _ddd_backoff > 0:
+        _ddd_backoff = max(0, _ddd_backoff - 0.05)
     return False
 
 
@@ -144,32 +157,52 @@ def tmdb_movie_external_ids(tmdb_id: int) -> dict | None:
 DDD_HEADERS = {"X-API-KEY": DDD_API_KEY, "Accept": "application/json"}
 
 
+def _ddd_get(url: str, label: str = "") -> dict | None:
+    """GET a DDD URL with throttle, retry on network errors/429, and error handling.
+
+    Mirrors _tmdb_get — without this, a transient network blip on DDD would
+    raise uncaught mid-enrich_title, discarding an otherwise-successful
+    TMDB fetch for that title (rolled back, not corrupted, but wastefully
+    lost and needing a full re-attempt later).
+    """
+    for attempt in range(3):
+        _throttle_ddd()
+        try:
+            r = requests.get(url, headers=DDD_HEADERS, timeout=15)
+        except requests.RequestException as exc:
+            log.warning("DDD %s network error: %s", label, exc)
+            time.sleep(2 ** attempt)
+            continue
+        if _handle_rate_limit(r, service="ddd"):
+            continue  # retry after backoff
+        if r.status_code != 200:
+            log.warning("DDD %s → %s", label, r.status_code)
+            return None
+        return r.json()
+    log.warning("DDD %s failed after 3 attempts.", label)
+    return None
+
+
 def ddd_search(name: str) -> dict | None:
     """Search Does the Dog Die by title name."""
-    _throttle_ddd()
     url = f"https://www.doesthedogdie.com/dddsearch?q={requests.utils.quote(name)}"
-    r = requests.get(url, headers=DDD_HEADERS, timeout=15)
-    if r.status_code != 200:
-        log.warning("DDD search '%s' → %s", name, r.status_code)
-        return None
-    return r.json()
+    return _ddd_get(url, label=f"search '{name}'")
 
 
 def ddd_media(media_id: int) -> dict | None:
     """Full trigger data for a DDD media entry."""
-    _throttle_ddd()
     url = f"https://www.doesthedogdie.com/media/{media_id}"
-    r = requests.get(url, headers=DDD_HEADERS, timeout=15)
-    if r.status_code != 200:
-        log.warning("DDD /media/%s → %s", media_id, r.status_code)
-        return None
-    return r.json()
+    return _ddd_get(url, label=f"/media/{media_id}")
 
 
-def ddd_find_by_imdb(imdb_id: str, title_name: str) -> dict | None:
+def ddd_find_by_imdb(imdb_id: str, title_name: str, release_year: int | None = None) -> dict | None:
     """Find the DDD media entry matching an IMDb tconst.
 
-    Searches by name, then cross-references the imdbId field.
+    Searches by name, then cross-references the imdbId field. Without an
+    exact imdbId match, falls back to the first "Movie" result whose
+    releaseYear matches ours — an unqualified "first Movie result" fallback
+    risks attaching trigger-warning data to the wrong film for any
+    title/remake collision (e.g. multiple films named "It").
     """
     search_data = ddd_search(title_name)
     if not search_data:
@@ -179,10 +212,18 @@ def ddd_find_by_imdb(imdb_id: str, title_name: str) -> dict | None:
     for item in items:
         if item.get("imdbId") == imdb_id:
             return ddd_media(item["id"])
-    # Fallback: first movie result
+    # Fallback: first movie result matching our release year (if known)
     for item in items:
-        if item.get("itemType", {}).get("name") == "Movie":
+        if item.get("itemType", {}).get("name") != "Movie":
+            continue
+        if release_year is None:
             return ddd_media(item["id"])
+        ddd_year = item.get("releaseYear")
+        try:
+            if ddd_year is not None and int(ddd_year) == int(release_year):
+                return ddd_media(item["id"])
+        except (TypeError, ValueError):
+            continue
     return None
 
 
@@ -618,20 +659,38 @@ def _merge_languages(imdb_akas_langs: list[str], tmdb_languages: list[dict]) -> 
     return json.dumps(result, ensure_ascii=False)
 
 
+def _is_stale(enriched_at: str | None) -> bool:
+    """True if enriched_at is missing/unparseable or older than the TTL.
+
+    Without this, "enrich once, never touch again" means TMDB rating,
+    popularity, and vote-count data stay frozen at whatever they were on
+    the first enrichment, forever — even on a routine incremental re-run.
+    """
+    if not enriched_at:
+        return True
+    try:
+        dt = datetime.fromisoformat(enriched_at)
+    except ValueError:
+        return True
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - dt) > timedelta(days=ENRICHMENT_STALE_DAYS)
+
+
 def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) -> dict | None:
     """Enrich a single title. Returns the enrichment dict or None on failure."""
     # Check cache
-    if not force:
-        existing = conn.execute(
-            "SELECT * FROM title_enrichment WHERE tconst = ?", (tconst,)
-        ).fetchone()
-        if existing:
-            log.debug("Title %s already enriched, skipping.", tconst)
-            return dict(existing)
+    existing = conn.execute(
+        "SELECT * FROM title_enrichment WHERE tconst = ?", (tconst,)
+    ).fetchone()
+    refetch = force or (existing is not None and _is_stale(existing["enriched_at"]))
+    if existing and not refetch:
+        log.debug("Title %s already enriched, skipping.", tconst)
+        return dict(existing)
 
     # Get title info from our DB
     title_row = conn.execute(
-        "SELECT primaryTitle, genres FROM titles WHERE tconst = ?", (tconst,)
+        "SELECT primaryTitle, genres, startYear FROM titles WHERE tconst = ?", (tconst,)
     ).fetchone()
     if not title_row:
         log.warning("Title %s not found in DB.", tconst)
@@ -639,6 +698,7 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
 
     title_name = title_row["primaryTitle"]
     imdb_genres = title_row["genres"]
+    title_year = title_row["startYear"]
     log.info("Enriching title: %s (%s)", title_name, tconst)
 
     # ── TMDB ──
@@ -724,6 +784,14 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
         log.info("  TMDB: %d keywords, %d images stored.",
                  len(detail.get("keywords", {}).get("keywords", [])),
                  sum(len(detail.get("images", {}).get(t, [])) for t in ("backdrops", "posters", "logos")))
+    elif refetch and existing and existing["tmdb_id"] is not None:
+        # Re-fetch found nothing (transient failure, rate limit, delisted title, ...).
+        # Keep the previously-fetched good data instead of overwriting it with blanks.
+        log.warning(
+            "  No TMDB data found for %s on re-fetch; keeping existing enrichment.", tconst,
+        )
+        enrichment = dict(existing)
+        enrichment["enriched_at"] = now
     else:
         log.warning("  No TMDB data found for %s.", tconst)
         enrichment = {
@@ -790,7 +858,7 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
 
     # ── DDD triggers ──
     conn.execute("DELETE FROM title_triggers WHERE tconst = ?", (tconst,))
-    ddd_data = ddd_find_by_imdb(tconst, title_name)
+    ddd_data = ddd_find_by_imdb(tconst, title_name, title_year)
     if ddd_data:
         stats = ddd_data.get("topicItemStats", [])
         inserted = 0
@@ -977,13 +1045,13 @@ def enrich_person(conn: sqlite3.Connection, nconst: str, *, force: bool = False)
     Stores: biography, birthday, deathday, gender, also_known_as,
     place_of_birth, homepage, profile photo, and all profile images.
     """
-    if not force:
-        existing = conn.execute(
-            "SELECT * FROM person_enrichment WHERE nconst = ?", (nconst,)
-        ).fetchone()
-        if existing:
-            log.debug("Person %s already enriched, skipping.", nconst)
-            return dict(existing)
+    existing = conn.execute(
+        "SELECT * FROM person_enrichment WHERE nconst = ?", (nconst,)
+    ).fetchone()
+    refetch = force or (existing is not None and _is_stale(existing["enriched_at"]))
+    if existing and not refetch:
+        log.debug("Person %s already enriched, skipping.", nconst)
+        return dict(existing)
 
     person_row = conn.execute(
         "SELECT primaryName FROM persons WHERE nconst = ?", (nconst,)
@@ -1044,6 +1112,14 @@ def enrich_person(conn: sqlite3.Connection, nconst: str, *, force: bool = False)
                  len(detail.get("biography", "")),
                  len(profiles),
                  detail.get("birthday", "—"))
+    elif refetch and existing and existing["tmdb_id"] is not None:
+        # Re-fetch found nothing (transient failure, rate limit, ...).
+        # Keep the previously-fetched good data instead of overwriting it with blanks.
+        log.warning(
+            "  No TMDB data found for %s on re-fetch; keeping existing enrichment.", nconst,
+        )
+        enrichment = dict(existing)
+        enrichment["enriched_at"] = now
     else:
         log.warning("  No TMDB data found for %s.", nconst)
         enrichment = {
@@ -1824,6 +1900,7 @@ def _batch_enrich(
             else:
                 skipped += 1
         except KeyboardInterrupt:
+            conn.rollback()  # discard any partial writes from the interrupted item
             elapsed = time.time() - t0
             log.info(
                 "\n⏸  Interrupted after %s! %d/%d done (enriched=%d, skipped=%d, failed=%d)."
@@ -1833,6 +1910,11 @@ def _batch_enrich(
             return enriched, skipped, failed
         except Exception:
             log.exception("Failed to enrich %s", item_id)
+            # A failure mid-enrich_fn can leave partial writes (e.g. a
+            # DELETE issued before a since-failed API call) pending in the
+            # connection's implicit transaction. Roll them back so they
+            # aren't silently persisted by a later, unrelated item's commit.
+            conn.rollback()
             failed += 1
 
         # Progress + ETA
@@ -2057,15 +2139,43 @@ def _collect_expand_persons(conn, batch_size: int) -> list[str]:
     return result
 
 
-def _collect_all_movies(conn, batch_size: int) -> list[str]:
-    """All movies in the DB not yet enriched, ordered by numVotes desc."""
+def _collect_all_movies(
+    conn,
+    batch_size: int,
+    min_votes: int | None = None,
+    min_rating: float | None = None,
+    min_year: int | None = None,
+    max_year: int | None = None,
+) -> list[str]:
+    """Movies in the DB not yet enriched, ordered by numVotes desc.
+
+    min_votes/min_rating optionally scope this to the same "quality pool"
+    the feature builders and recommender candidate queries already
+    restrict themselves to. min_year/max_year (inclusive) scope it to a
+    decade/year range for batched full-coverage runs; a title with a NULL
+    startYear is only picked up by a call with neither bound set.
+    """
     already = _already_enriched(conn, "title_enrichment", "tconst")
-    rows = conn.execute("""
+    where = ["t.titleType IN ('movie', 'tvMovie')"]
+    params: list[float | int] = []
+    if min_votes is not None:
+        where.append("r.numVotes >= ?")
+        params.append(min_votes)
+    if min_rating is not None:
+        where.append("r.averageRating >= ?")
+        params.append(min_rating)
+    if min_year is not None:
+        where.append("t.startYear >= ?")
+        params.append(min_year)
+    if max_year is not None:
+        where.append("t.startYear <= ?")
+        params.append(max_year)
+    rows = conn.execute(f"""
         SELECT t.tconst FROM titles t
         LEFT JOIN ratings r ON r.tconst = t.tconst
-        WHERE t.titleType IN ('movie', 'tvMovie')
+        WHERE {" AND ".join(where)}
         ORDER BY COALESCE(r.numVotes, 0) DESC, t.tconst
-    """).fetchall()
+    """, params).fetchall()
     result = [r["tconst"] for r in rows if r["tconst"] not in already]
     total = len(result)
     if batch_size > 0:
@@ -2231,6 +2341,14 @@ Rate limits:
                         help="Graph expansion: filmographies of enriched persons → their cast → repeat")
     parser.add_argument("--all-movies", action="store_true",
                         help="All movies in the DB (by popularity), excluding TV series/episodes")
+    parser.add_argument("--min-votes", type=int, default=None,
+                        help="With --all-movies, skip titles below this numVotes")
+    parser.add_argument("--min-rating", type=float, default=None,
+                        help="With --all-movies, skip titles below this averageRating")
+    parser.add_argument("--min-year", type=int, default=None,
+                        help="With --all-movies, skip titles released before this year")
+    parser.add_argument("--max-year", type=int, default=None,
+                        help="With --all-movies, skip titles released after this year")
     parser.add_argument("--auto", action="store_true",
                         help="Full autopilot: watched→persons→expand→all movies")
     parser.add_argument("--batch-wikidata", action="store_true",
@@ -2287,7 +2405,9 @@ Rate limits:
 
     # ── All movies ──
     if args.all_movies:
-        movies = _collect_all_movies(conn, args.batch_size)
+        movies = _collect_all_movies(
+            conn, args.batch_size, args.min_votes, args.min_rating, args.min_year, args.max_year,
+        )
         if args.dry_run:
             log.info("[DRY RUN] Would enrich %d movies.", len(movies))
             log.info("  Estimated time: %s", _format_duration(len(movies) * 1.5))

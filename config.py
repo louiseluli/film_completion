@@ -37,6 +37,11 @@ DB_SCHEMA_VERSION = 2
 # ── Batch size for DB inserts ──
 INSERT_BATCH_SIZE = 50_000
 
+# ── Enrichment staleness: re-fetch TMDB data older than this on a normal
+#    (non --force) run, so ratings/popularity/collection data doesn't stay
+#    frozen at whatever it was the first time a title was enriched. ──
+ENRICHMENT_STALE_DAYS = 30
+
 # ── External API keys (loaded from .env) ──
 TMDB_API_KEY = os.getenv("TMDB_API_KEY", "")
 TMDB_READ_TOKEN = os.getenv("TMDB_READ_TOKEN", "")
