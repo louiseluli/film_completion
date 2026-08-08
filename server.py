@@ -1725,9 +1725,9 @@ def title_similar(
             results = get_similar(
                 conn, tconst, n=n, preset=preset, custom_weights=custom_weights,
             )
-        except Exception as e:
+        except Exception:
             log.exception("Error computing similar titles for %s", tconst)
-            return {"tconst": tconst, "similar": [], "error": str(e)}
+            raise HTTPException(500, "Failed to compute similar titles.") from None
 
     return {"tconst": tconst, "similar": results, "preset": preset}
 
@@ -1746,9 +1746,9 @@ def recommendations(
     with get_db() as conn:
         try:
             result = get_personalised_recommendations(conn, n=n, preset=preset)
-        except Exception as e:
+        except Exception:
             log.exception("Error computing recommendations")
-            return {"sections": [], "totalRecommendations": 0, "error": str(e)}
+            raise HTTPException(500, "Failed to compute recommendations.") from None
 
     return result
 
