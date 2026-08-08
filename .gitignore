@@ -30,3 +30,7 @@ Thumbs.db
 
 # Progress log (not committed — personal tracking)
 PROGRESS.md
+
+# SQLite WAL sidecar files
+data/*.db-shm
+data/*.db-wal
