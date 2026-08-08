@@ -43,6 +43,7 @@ from config import (
     MOOD_KEYWORD_GROUPS,
     SENTENCE_MODEL_NAME,
 )
+from db_migrations import apply_migrations
 
 # ── Logging ──────────────────────────────────────────────
 
@@ -57,7 +58,10 @@ log = logging.getLogger(__name__)
 # ── Helpers ──────────────────────────────────────────────
 
 def _ensure_schema(conn: sqlite3.Connection):
-    """Create the title_features table if it doesn't exist."""
+    """Create the title_features table if it doesn't exist, and apply any
+    pending migrations (mood_vector/quality_vector/nn_embedding/watch2vec
+    columns, feature_metadata, etc.) so this script is self-sufficient even
+    if server.py has never been started on this database."""
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS title_features (
             tconst          TEXT PRIMARY KEY,
@@ -70,6 +74,7 @@ def _ensure_schema(conn: sqlite3.Connection):
         );
     """)
     conn.commit()
+    apply_migrations(conn)
 
 
 def _to_blob(arr: np.ndarray) -> bytes:
@@ -82,6 +87,77 @@ def _from_blob(blob: bytes | None, dim: int) -> np.ndarray | None:
     if blob is None:
         return None
     return np.frombuffer(blob, dtype=np.float32).reshape(-1)[:dim]
+
+
+# ── Feature metadata persistence (TF-IDF vocab, index maps, ...) ──
+#
+# Column index `i` in a stored vector must mean the same term/QID/component
+# on every run, or cosine similarity silently compares unrelated dimensions
+# between titles vectorized on different runs. These helpers persist the
+# fitted vocabulary/index mapping in `feature_metadata` so incremental runs
+# reuse it instead of refitting against whatever the corpus looks like today.
+
+def _load_feature_metadata(conn: sqlite3.Connection, key: str):
+    """Load a JSON-serialized value from feature_metadata, or None if absent."""
+    try:
+        row = conn.execute(
+            "SELECT value FROM feature_metadata WHERE key = ?", (key,)
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    if row is None:
+        return None
+    try:
+        return json.loads(row[0])
+    except (json.JSONDecodeError, TypeError):
+        return None
+
+
+def _save_feature_metadata(conn: sqlite3.Connection, key: str, value) -> None:
+    """Persist a JSON-serializable value to feature_metadata (upsert)."""
+    conn.execute(
+        "INSERT OR REPLACE INTO feature_metadata (key, value) VALUES (?, ?)",
+        (key, json.dumps(value)),
+    )
+    conn.commit()
+
+
+def _get_or_fit_tfidf(
+    conn: sqlite3.Connection,
+    metadata_key: str,
+    corpus: list[str],
+    *,
+    force: bool,
+    fit_kwargs: dict,
+    reuse_kwargs: dict,
+):
+    """Fit a TfidfVectorizer, reusing a persisted vocabulary across runs.
+
+    On the first run (or --force), fits normally and persists
+    `vectorizer.vocabulary_` under `metadata_key`. On later incremental
+    runs, reuses that vocabulary (via TfidfVectorizer(vocabulary=...)) so
+    column indices stay stable — new terms outside the persisted vocabulary
+    are simply not counted until the next --force rebuild refits it.
+
+    Returns (matrix, vectorizer), or (None, None) if fitting fails.
+    """
+    persisted_vocab = None if force else _load_feature_metadata(conn, metadata_key)
+
+    if persisted_vocab is not None:
+        vectorizer = TfidfVectorizer(vocabulary=persisted_vocab, **reuse_kwargs)
+    else:
+        vectorizer = TfidfVectorizer(**fit_kwargs)
+
+    try:
+        matrix = vectorizer.fit_transform(corpus)
+    except ValueError:
+        return None, None
+
+    if persisted_vocab is None:
+        vocab = {term: int(idx) for term, idx in vectorizer.vocabulary_.items()}
+        _save_feature_metadata(conn, metadata_key, vocab)
+
+    return matrix, vectorizer
 
 
 # ── Genre Vector ─────────────────────────────────────────
@@ -102,7 +178,9 @@ def _build_canonical_genre_list(conn: sqlite3.Connection) -> list[str]:
     return sorted(canonical)
 
 
-def _build_genre_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray], list[str]]:
+def _build_genre_vectors(
+    conn: sqlite3.Connection, force: bool = False,
+) -> tuple[dict[str, np.ndarray], list[str]]:
     """Build multi-resolution genre vectors for all enriched titles.
 
     Resolution layers:
@@ -116,14 +194,30 @@ def _build_genre_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray
     canonical_idx = {g: i for i, g in enumerate(canonical_list)}
 
     # Collect all Wikidata QIDs present
-    wd_qids = []
+    wd_qids_seen = []
     try:
-        wd_qids = [r[0] for r in conn.execute(
+        wd_qids_seen = [r[0] for r in conn.execute(
             "SELECT DISTINCT genre_qid FROM title_wikidata_genres ORDER BY genre_qid"
         ).fetchall()]
     except sqlite3.OperationalError:
         pass
-    wd_qid_idx = {q: len(canonical_list) + i for i, q in enumerate(wd_qids)}
+
+    # Reuse the persisted QID → local-index mapping so a QID's column
+    # position never shifts between runs; only append genuinely new QIDs.
+    persisted_qid_idx = None if force else _load_feature_metadata(conn, "genre_wd_qid_idx")
+    if persisted_qid_idx is not None:
+        local_qid_idx = persisted_qid_idx
+        next_local_idx = max(local_qid_idx.values(), default=-1) + 1
+        for q in wd_qids_seen:
+            if q not in local_qid_idx:
+                local_qid_idx[q] = next_local_idx
+                next_local_idx += 1
+    else:
+        local_qid_idx = {q: i for i, q in enumerate(wd_qids_seen)}
+    _save_feature_metadata(conn, "genre_wd_qid_idx", local_qid_idx)
+
+    wd_qids = sorted(local_qid_idx, key=lambda q: local_qid_idx[q])
+    wd_qid_idx = {q: len(canonical_list) + local_qid_idx[q] for q in wd_qids}
 
     binary_dim = len(canonical_list) + len(wd_qids)
 
@@ -198,14 +292,15 @@ def _build_genre_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray
         ordered_tconsts = [t for t in tconst_list if t in wd_label_docs]
         if ordered_tconsts:
             corpus = [" ".join(wd_label_docs.get(t, [])) for t in ordered_tconsts]
-            vectorizer = TfidfVectorizer(max_features=50, stop_words="english", min_df=3)
-            try:
-                tfidf_matrix = vectorizer.fit_transform(corpus)
+            tfidf_matrix, _ = _get_or_fit_tfidf(
+                conn, "genre_wd_label_tfidf_vocab", corpus, force=force,
+                fit_kwargs=dict(max_features=50, stop_words="english", min_df=3),
+                reuse_kwargs=dict(stop_words="english"),
+            )
+            if tfidf_matrix is not None:
                 tfidf_dim = tfidf_matrix.shape[1]
                 for i, t in enumerate(ordered_tconsts):
                     tfidf_vectors[t] = tfidf_matrix[i].toarray().flatten().astype(np.float32)
-            except ValueError:
-                pass  # empty corpus
 
     # Combine: binary + tfidf
     total_dim = binary_dim + tfidf_dim
@@ -224,7 +319,9 @@ def _build_genre_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray
 
 # ── Keyword TF-IDF ──────────────────────────────────────
 
-def _build_keyword_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray], int]:
+def _build_keyword_vectors(
+    conn: sqlite3.Connection, force: bool = False,
+) -> tuple[dict[str, np.ndarray], int]:
     """Build TF-IDF keyword vectors for all enriched titles.
 
     Returns: (tconst→vector mapping, vector_dim)
@@ -248,16 +345,18 @@ def _build_keyword_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarr
         keywords = [kw.strip().replace(" ", "_") for kw in raw.split("|") if kw.strip()]
         corpus.append(" ".join(keywords))
 
-    vectorizer = TfidfVectorizer(
-        max_features=KEYWORD_TF_IDF_MAX_FEATURES,
-        stop_words="english",
-        ngram_range=(1, 2),
-        min_df=2,
-        max_df=0.8,
+    tfidf_matrix, vectorizer = _get_or_fit_tfidf(
+        conn, "keyword_tfidf_vocab", corpus, force=force,
+        fit_kwargs=dict(
+            max_features=KEYWORD_TF_IDF_MAX_FEATURES,
+            stop_words="english",
+            ngram_range=(1, 2),
+            min_df=2,
+            max_df=0.8,
+        ),
+        reuse_kwargs=dict(stop_words="english", ngram_range=(1, 2)),
     )
-    try:
-        tfidf_matrix = vectorizer.fit_transform(corpus)
-    except ValueError:
+    if tfidf_matrix is None:
         log.warning("TF-IDF fitting failed (insufficient keyword data).")
         return {}, 0
 
@@ -604,7 +703,9 @@ def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
 
 # ── Mood Vector ─────────────────────────────────────────
 
-def _build_mood_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray], int]:
+def _build_mood_vectors(
+    conn: sqlite3.Connection, force: bool = False,
+) -> tuple[dict[str, np.ndarray], int]:
     """Build mood vectors (~204d) from DDD triggers + mood keyword groups.
 
     Structure: [7 mood group scores | 28 genre×mood cross-terms | 169 mood-keyword TF-IDF]
@@ -673,14 +774,15 @@ def _build_mood_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray]
     tfidf_vectors: dict[str, np.ndarray] = {}
     non_empty = [t for t in texts if t.strip()]
     if len(non_empty) > 5:
-        vectorizer = TfidfVectorizer(max_features=169, min_df=2)
-        try:
-            tfidf_matrix = vectorizer.fit_transform(texts)
+        tfidf_matrix, _ = _get_or_fit_tfidf(
+            conn, "mood_tfidf_vocab", texts, force=force,
+            fit_kwargs=dict(max_features=169, min_df=2),
+            reuse_kwargs={},
+        )
+        if tfidf_matrix is not None:
             tfidf_dim = tfidf_matrix.shape[1]
             for idx, t in enumerate(tconst_list):
                 tfidf_vectors[t] = tfidf_matrix[idx].toarray().flatten().astype(np.float32)
-        except ValueError:
-            tfidf_dim = 0
 
     # Total dimension
     total_dim = n_moods + (n_genres * n_moods) + max(tfidf_dim, 0)
@@ -875,12 +977,28 @@ def _build_watch2vec(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray], i
 
     dim = WATCH2VEC_DIM
 
-    # Load genres for all titles with features
+    # Load genres directly from `titles` (same quality pool as the genre
+    # builder) rather than joining against title_features — the latter may
+    # not yet contain these titles on this very run (e.g. --force clears it
+    # first, or a title is brand new), which would silently make Watch2Vec
+    # a no-op for exactly the titles it's supposed to cover.
     rows = conn.execute("""
-        SELECT tf.tconst, t.genres
-        FROM title_features tf
-        JOIN titles t ON t.tconst = tf.tconst
-        WHERE t.genres IS NOT NULL
+        SELECT t.tconst, t.genres
+        FROM titles t
+        WHERE t.genres IS NOT NULL AND t.genres != ''
+          AND (
+            t.isWatched = 1
+            OR EXISTS (SELECT 1 FROM title_enrichment te WHERE te.tconst = t.tconst)
+            OR (
+              t.titleType IN ('movie', 'tvMovie', 'tvMiniSeries', 'tvSeries')
+              AND EXISTS (
+                SELECT 1 FROM ratings r
+                WHERE r.tconst = t.tconst
+                  AND r.averageRating >= 5.0
+                  AND r.numVotes >= 500
+              )
+            )
+          )
         LIMIT 20000
     """).fetchall()
 
@@ -966,12 +1084,12 @@ def build_all_features(conn: sqlite3.Connection, force: bool = False):
     # ── 1. Genre vectors ──
     log.info("─" * 50)
     log.info("Building genre vectors...")
-    genre_vectors, genre_names = _build_genre_vectors(conn)
+    genre_vectors, genre_names = _build_genre_vectors(conn, force=force)
 
     # ── 2. Keyword TF-IDF ──
     log.info("─" * 50)
     log.info("Building keyword TF-IDF vectors...")
-    keyword_vectors, kw_dim = _build_keyword_vectors(conn)
+    keyword_vectors, kw_dim = _build_keyword_vectors(conn, force=force)
 
     # ── 3. Text embeddings ──
     log.info("─" * 50)
@@ -991,7 +1109,7 @@ def build_all_features(conn: sqlite3.Connection, force: bool = False):
     # ── 6. Mood vectors ──
     log.info("─" * 50)
     log.info("Building mood vectors...")
-    mood_vectors, mood_dim = _build_mood_vectors(conn)
+    mood_vectors, mood_dim = _build_mood_vectors(conn, force=force)
 
     # ── 7. Quality vectors ──
     log.info("─" * 50)
@@ -1156,8 +1274,8 @@ def main():
                         help="Run data quality analysis")
     parser.add_argument("--skip-autoencoder", action="store_true",
                         help="Skip autoencoder training (requires PyTorch)")
-    parser.add_argument("--build-clusters", action="store_true",
-                        help="Build taste clusters after features")
+    parser.add_argument("--skip-clusters", action="store_true",
+                        help="Skip taste cluster rebuild after features")
     args = parser.parse_args()
 
     conn = sqlite3.connect(DB_PATH)
@@ -1192,8 +1310,12 @@ def main():
                 except Exception:
                     log.exception("Autoencoder training failed (non-fatal).")
 
-            # Optional: taste clusters
-            if args.build_clusters:
+            # Taste clusters — rebuilt on every run (unless skipped) so
+            # cluster assignments never go stale relative to the
+            # title_features just written above. K-Means on the watched
+            # set (typically hundreds/thousands of titles, capped at an
+            # 8-way K sweep) is cheap enough to not need a manual flag.
+            if not args.skip_clusters:
                 try:
                     from features.taste_clusters import build_taste_clusters
 

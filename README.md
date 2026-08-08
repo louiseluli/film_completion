@@ -61,7 +61,7 @@ python 03_build_database.py
 python 05_enrich.py
 
 # 8. Build feature vectors
-python 06_build_features.py              # add --build-clusters for taste clusters
+python 06_build_features.py              # taste clusters build automatically; add --skip-clusters to opt out
 
 # 9. Start the server
 uvicorn server:app --reload --port 8000
@@ -77,7 +77,7 @@ make install        # pip install + frontend npm install
 make run            # uvicorn server:app
 make test           # pytest tests/ -v
 make lint           # ruff check + ruff format --check
-make build-features # python 06_build_features.py --build-clusters
+make build-features # python 06_build_features.py --force
 ```
 
 ## Data Pipeline
@@ -225,7 +225,7 @@ python -m pytest tests/test_api.py -v
 2. Replace `data/user_ratings.csv`
 3. Run `python 03_build_database.py`
 4. Run `python 05_enrich.py` (incremental — skips already-enriched titles)
-5. Run `python 06_build_features.py --build-clusters`
+5. Run `python 06_build_features.py`
 6. The API serves the new data immediately
 
 ## License

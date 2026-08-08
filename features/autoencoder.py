@@ -72,6 +72,11 @@ def build_nn_embeddings(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray]
         log.warning("PyTorch not installed — skipping autoencoder embeddings.")
         return {}, 0
 
+    # Fix the seed so the embedding space (weight init + training order) is
+    # reproducible across runs, matching TruncatedSVD's random_state=42
+    # elsewhere in the feature pipeline.
+    torch.manual_seed(42)
+
     dim = AUTOENCODER_DIM
 
     # Load data
