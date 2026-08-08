@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from recommender import _compute_match_reasons, _load_features_for, get_similar
+from recommender import (
+    _compute_match_reasons,
+    _load_features_for,
+    get_personalised_recommendations,
+    get_similar,
+)
 
 
 class TestLoadFeaturesFor:
@@ -57,6 +62,15 @@ class TestGetSimilar:
         assert "tt0000001" not in result_tconsts
         assert "tt0000002" not in result_tconsts
 
+    def test_excludes_query_title_from_own_results(self, in_memory_db):
+        """An unwatched title must never appear in its own similar-titles
+        list. tt0000003 has no genre overlap with the other unwatched
+        titles, so without self-exclusion it would be its own sole
+        "candidate" and score ~1.0 against itself."""
+        results = get_similar(in_memory_db, "tt0000003", n=10)
+        result_tconsts = {r["tconst"] for r in results}
+        assert "tt0000003" not in result_tconsts
+
     def test_results_have_similarity_score(self, in_memory_db):
         results = get_similar(in_memory_db, "tt0000001", n=3)
         for r in results:
@@ -90,6 +104,38 @@ class TestGetSimilar:
     def test_nonexistent_title_returns_empty(self, in_memory_db):
         results = get_similar(in_memory_db, "tt9999999", n=3)
         assert results == []
+
+
+class TestGetPersonalisedRecommendations:
+    """Regression coverage for the `weights` shadowing bug: a local
+    per-title random-pick probability array used to overwrite the outer
+    preset-weights dict before it reached the scorer registry, raising
+    AttributeError (`np.ndarray` has no `.items()`) whenever the user had
+    at least one rated watched title — the common case. The server caught
+    this and silently returned an empty result, so this must exercise the
+    real function directly rather than going through the API layer."""
+
+    def test_does_not_raise_with_rated_watched_titles(self, in_memory_db):
+        # The fixture's watched titles (tt0000001, tt0000002) both have
+        # ratings, which is exactly the branch that used to crash.
+        result = get_personalised_recommendations(in_memory_db, n=8)
+        assert isinstance(result, dict)
+        assert "sections" in result
+        assert "totalRecommendations" in result
+
+    def test_section_types_are_well_formed(self, in_memory_db):
+        result = get_personalised_recommendations(in_memory_db, n=8)
+        valid_types = {
+            "becauseYouWatched", "directorsYouMightLike", "hiddenGems",
+            "expandYourHorizons", "sameVibe", "awardWinners",
+        }
+        for section in result["sections"]:
+            assert section["type"] in valid_types
+            assert isinstance(section["films"], list)
+
+    def test_preset_parameter_accepted(self, in_memory_db):
+        result = get_personalised_recommendations(in_memory_db, n=8, preset="vibe_match")
+        assert isinstance(result, dict)
 
 
 class TestComputeMatchReasons:

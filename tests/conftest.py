@@ -150,7 +150,7 @@ def in_memory_db() -> sqlite3.Connection:
             PRIMARY KEY (tconst, ordering)
         );
 
-        CREATE TABLE names (
+        CREATE TABLE persons (
             nconst TEXT PRIMARY KEY,
             primaryName TEXT,
             birthYear INTEGER,

@@ -117,12 +117,13 @@ def _find_unwatched_candidates(
             JOIN ratings r ON r.tconst = t.tconst
             JOIN title_features tf ON tf.tconst = t.tconst
             WHERE t.isWatched = 0
+              AND t.tconst != ?
               AND t.titleType IN ('movie', 'tvMovie', 'tvMiniSeries', 'tvSeries')
               AND r.averageRating >= 6.0
               AND r.numVotes >= 1000
             ORDER BY r.averageRating DESC
             LIMIT ?
-        """, (limit,)).fetchall()
+        """, (query_tconst, limit)).fetchall()
         return [r[0] for r in rows]
 
     query_genres = [g.strip() for g in row[0].split(",") if g.strip()]
@@ -139,13 +140,14 @@ def _find_unwatched_candidates(
         JOIN ratings r ON r.tconst = t.tconst
         JOIN title_features tf ON tf.tconst = t.tconst
         WHERE t.isWatched = 0
+          AND t.tconst != ?
           AND t.titleType IN ('movie', 'tvMovie', 'tvMiniSeries', 'tvSeries')
           AND ({genre_clauses})
           AND r.averageRating >= 5.0
           AND r.numVotes >= 500
         ORDER BY RANDOM()
         LIMIT ?
-    """, genre_params + [limit]).fetchall()
+    """, [query_tconst] + genre_params + [limit]).fetchall()
 
     candidates = [r[0] for r in rows]
     log.debug("Found %d unwatched candidates for %s (genres: %s)",
@@ -726,9 +728,9 @@ def get_personalised_recommendations(
             # Weighted random: prefer highly rated
             rated_watched.sort(key=lambda x: x[1], reverse=True)
             top_n = rated_watched[:min(20, len(rated_watched))]
-            weights = np.array([r[1] for _, r in enumerate(top_n)], dtype=np.float32)
-            weights = weights / weights.sum()
-            idx = np.random.choice(len(top_n), p=weights)
+            pick_probs = np.array([r for _, r in top_n], dtype=np.float32)
+            pick_probs = pick_probs / pick_probs.sum()
+            idx = np.random.choice(len(top_n), p=pick_probs)
             anchor_tconst = top_n[idx][0]
         else:
             anchor_tconst = np.random.choice(watched_with_features)
