@@ -7,6 +7,7 @@ Features:
     Pass ``--force`` to re-download everything.
   - **Verbose**: logs timestamps, file sizes, and progress for each file.
 """
+import gzip
 import os
 import sys
 import time
@@ -39,6 +40,17 @@ def _elapsed(start: float) -> str:
     return f"{int(mins)}m {secs:.0f}s"
 
 
+def _is_valid_gzip(path: str) -> bool:
+    """Stream-decompress a .gz file to confirm it isn't truncated/corrupt."""
+    try:
+        with gzip.open(path, "rb") as f:
+            while f.read(1024 * 1024):
+                pass
+        return True
+    except (OSError, EOFError, gzip.BadGzipFile):
+        return False
+
+
 def download_datasets(output_dir: str = RAW_DIR, *, force: bool = False) -> None:
     """Download each IMDb TSV dataset if not already present."""
     os.makedirs(output_dir, exist_ok=True)
@@ -63,7 +75,24 @@ def download_datasets(output_dir: str = RAW_DIR, *, force: bool = False) -> None
 
         print(f"[{_ts()}] ▶  ({i}/{len(IMDB_DATASETS)}) Downloading {dataset} …")
         t0 = time.time()
-        urllib.request.urlretrieve(url, output_path)
+        tmp_path = output_path + ".part"
+        try:
+            urllib.request.urlretrieve(url, tmp_path)
+
+            if not _is_valid_gzip(tmp_path):
+                raise OSError(
+                    f"{dataset} failed gzip integrity check "
+                    "(truncated or corrupt download)"
+                )
+
+            # Only replace the cached file once the new download is verified,
+            # so an interrupted/corrupt download never gets treated as "cached".
+            os.replace(tmp_path, output_path)
+        except BaseException:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+            raise
+
         print(f"[{_ts()}] ✔  {dataset}"
               f" — {_filesize(output_path)} in {_elapsed(t0)}")
 

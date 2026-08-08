@@ -18,6 +18,7 @@ Usage:
 """
 import gzip
 import csv
+import shutil
 import sqlite3
 import os
 import sys
@@ -25,9 +26,11 @@ import time
 from datetime import datetime
 from typing import Set
 
-from config import DB_PATH, RAW_DIR, USER_CSV_PATH, INSERT_BATCH_SIZE
+from config import DB_PATH, DB_TABLES, RAW_DIR, USER_CSV_PATH, INSERT_BATCH_SIZE
 
-# Increase csv field-size limit — some IMDb akas entries exceed the default 128 KB.
+# Safety margin only: with quoting=QUOTE_NONE (see read_tsv_gz) fields can no
+# longer balloon from unmatched-quote line-merging, so this should never be
+# hit in practice — kept as a guard rather than the default 128 KB.
 csv.field_size_limit(10 * 1024 * 1024)  # 10 MB
 
 # ---------------------------------------------------------------------------
@@ -70,11 +73,19 @@ def _log(msg: str) -> None:
 # ---------------------------------------------------------------------------
 
 def read_tsv_gz(filename: str):
-    """Yield dicts from a gzipped IMDb TSV file, replacing \\N with None."""
+    """Yield dicts from a gzipped IMDb TSV file, replacing \\N with None.
+
+    IMDb's TSV exports are raw tab-separated values with no CSV-style
+    escaping — a literal `"` in a title/character-name field is just a
+    character, not a quote delimiter. Without quoting=QUOTE_NONE, the csv
+    module treats stray `"` characters as the start of a quoted field and
+    silently merges subsequent physical lines into one corrupted row until
+    it finds a "closing" quote elsewhere in the data, losing rows.
+    """
     filepath = os.path.join(RAW_DIR, filename)
     _log(f"  Opening {filename} ({_filesize(filepath)})")
     with gzip.open(filepath, "rt", encoding="utf-8") as fh:
-        reader = csv.DictReader(fh, delimiter="\t")
+        reader = csv.DictReader(fh, delimiter="\t", quoting=csv.QUOTE_NONE)
         for row in reader:
             for key in row:
                 if row[key] == "\\N":
@@ -359,12 +370,27 @@ def load_akas(conn: sqlite3.Connection) -> int:
 # Main
 # ---------------------------------------------------------------------------
 
+def _remove_sidecar_files(db_path: str) -> None:
+    """Remove -wal/-shm sidecar files next to *db_path*, if any."""
+    for suffix in ("-wal", "-shm"):
+        sidecar = db_path + suffix
+        if os.path.exists(sidecar):
+            os.remove(sidecar)
+
+
 def build_database(csv_path: str = USER_CSV_PATH, *, force: bool = False) -> None:
     """
     Full pipeline: parse CSV → create DB → load all tables.
 
     When *force* is False (default), tables that already contain rows are
     skipped so that a previously interrupted build can be resumed cheaply.
+
+    The build happens in a workspace copy of the database
+    (``DB_PATH + ".building"``) so a concurrently running server keeps
+    reading the last-good database for the entire build. Only once the
+    build finishes successfully is the workspace file atomically swapped
+    in for the real one — a crash or interruption mid-build never leaves
+    the live database half-rebuilt.
     """
     overall_t0 = time.time()
     _log("=" * 60)
@@ -382,12 +408,32 @@ def build_database(csv_path: str = USER_CSV_PATH, *, force: bool = False) -> Non
     _log(f"  Watched tconsts loaded: {len(watched):,}")
     _log("")
 
-    if force and os.path.exists(DB_PATH):
-        os.remove(DB_PATH)
-        _log(f"  Removed existing database (--force): {DB_PATH}")
+    build_path = DB_PATH + ".building"
+    if os.path.exists(build_path):
+        _log("  Removing stale build workspace from a previous interrupted run …")
+        os.remove(build_path)
+    _remove_sidecar_files(build_path)
 
-    conn = sqlite3.connect(DB_PATH)
+    if os.path.exists(DB_PATH):
+        _log("Copying existing database into build workspace …")
+        shutil.copy2(DB_PATH, build_path)
+    else:
+        _log("No existing database — starting a fresh build workspace.")
+
+    conn = sqlite3.connect(build_path)
     try:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA synchronous = NORMAL")
+
+        if force:
+            # Drop only the tables this script owns — never the whole DB file,
+            # which would also destroy title_features/enrichment/user tags &
+            # notes/taste clusters built by the other pipeline stages.
+            for table in DB_TABLES:
+                conn.execute(f"DROP TABLE IF EXISTS {table}")
+            conn.commit()
+            _log(f"  Dropped existing tables (--force): {', '.join(DB_TABLES)}")
+
         _log("Creating schema …")
         create_schema(conn)
         _log("  Schema ready.")
@@ -413,8 +459,22 @@ def build_database(csv_path: str = USER_CSV_PATH, *, force: bool = False) -> Non
             n = loader()
             _log(f"✔  {label} done — {n:,} rows in {_elapsed(step_t0)}")
             _log("")
-    finally:
+
+        # Fold the WAL back into the main file so the workspace file is
+        # self-contained before it gets swapped into place.
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    except BaseException:
         conn.close()
+        _remove_sidecar_files(build_path)
+        if os.path.exists(build_path):
+            os.remove(build_path)
+        raise
+    else:
+        conn.close()
+        _remove_sidecar_files(build_path)
+
+    os.replace(build_path, DB_PATH)
+    _remove_sidecar_files(DB_PATH)  # stale sidecars from the pre-swap database, if any
 
     db_size = _filesize(DB_PATH)
     _log("=" * 60)
