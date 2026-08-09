@@ -13,6 +13,7 @@ export default function PersonCard({
   total,
   onEnrich,
   enriching,
+  citizenship,
 }) {
   const [bioExpanded, setBioExpanded] = useState(false);
   const [showGallery, setShowGallery] = useState(false);
@@ -85,9 +86,19 @@ export default function PersonCard({
             <h2 className="font-display text-2xl text-fc-text truncate">
               {person.name}
             </h2>
+            {e?.nativeName && e.nativeName !== person.name && (
+              <p className="text-sm text-fc-text-sec/70 mt-0.5" lang={e.nativeNameLang || undefined}>
+                {e.nativeName}
+              </p>
+            )}
 
             {/* Metadata row */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-sm text-fc-text-sec">
+              {citizenship?.length > 0 && (
+                <span className="text-fc-text-sec/70">
+                  {citizenship.join(" / ")}
+                </span>
+              )}
               {birthday && (
                 <span>
                   Born {formatDate(birthday)}

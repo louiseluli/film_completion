@@ -36,6 +36,16 @@ function PersonDeathSection({ person, nconst, onRefresh }) {
     }
   };
 
+  const deathDetails = person?.deathDetails;
+  const DeathDetailLine = () =>
+    deathDetails ? (
+      <p className="text-xs text-fc-text-sec/70 -mt-1">
+        {deathDetails.date && `Died ${deathDetails.date}`}
+        {deathDetails.manner && ` · ${deathDetails.manner}`}
+        {deathDetails.cause && ` (${deathDetails.cause})`}
+      </p>
+    ) : null;
+
   if (!hasCinemorgue) {
     return (
       <div className="bg-fc-card border border-fc-border rounded-xl p-6">
@@ -51,6 +61,7 @@ function PersonDeathSection({ person, nconst, onRefresh }) {
             {enriching ? "Searching…" : "Search Cinemorgue"}
           </button>
         </div>
+        <DeathDetailLine />
         <p className="text-fc-text-sec text-sm mt-2">
           No death data yet. Click to search Cinemorgue wiki for this person's on-screen deaths.
         </p>
@@ -75,6 +86,7 @@ function PersonDeathSection({ person, nconst, onRefresh }) {
           {enriching ? "Updating…" : "🔄 Refresh"}
         </button>
       </div>
+      <DeathDetailLine />
 
       {/* Death categories */}
       {categories.length > 0 && (
@@ -146,6 +158,86 @@ function PersonDeathSection({ person, nconst, onRefresh }) {
             {expanded ? "Show less" : `Show all ${deaths.length} deaths`}
           </button>
         )}
+      </div>
+    </div>
+  );
+}
+
+function PersonRelationsSection({ relations }) {
+  if (!relations || relations.length === 0) return null;
+
+  const grouped = relations.reduce((acc, r) => {
+    (acc[r.typeLabel] ??= []).push(r);
+    return acc;
+  }, {});
+
+  return (
+    <div className="bg-fc-card border border-fc-border rounded-xl p-6">
+      <h2 className="font-display text-xl text-fc-text mb-4">Family &amp; Connections</h2>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
+        {Object.entries(grouped).map(([typeLabel, items]) => (
+          <div key={typeLabel}>
+            <h3 className="text-xs uppercase tracking-wider text-fc-text-sec/50 font-semibold mb-1.5">
+              {typeLabel}{items.length > 1 ? "s" : ""}
+            </h3>
+            <div className="flex flex-wrap gap-1.5">
+              {items.map((r, i) =>
+                r.nconst ? (
+                  <Link
+                    key={i}
+                    to={`/person/${r.nconst}`}
+                    className="text-xs bg-fc-bg-sec border border-fc-border rounded-full px-2.5 py-1 text-fc-text hover:text-fc-gold hover:border-fc-gold/30 transition-colors"
+                  >
+                    {r.label}
+                  </Link>
+                ) : (
+                  <span
+                    key={i}
+                    className="text-xs bg-fc-bg-sec border border-fc-border rounded-full px-2.5 py-1 text-fc-text-sec"
+                  >
+                    {r.label}
+                  </span>
+                ),
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PersonAwardsSection({ awards }) {
+  if (!awards || awards.length === 0) return null;
+  const won = awards.filter(a => a.result === "won");
+  const nominated = awards.filter(a => a.result === "nominated");
+
+  return (
+    <div className="bg-fc-card border border-fc-border rounded-xl p-6">
+      <h2 className="font-display text-xl text-fc-text mb-4 flex items-center gap-2">
+        Awards
+        {won.length > 0 && (
+          <span className="text-sm font-normal text-fc-gold">{won.length} won</span>
+        )}
+        {nominated.length > 0 && (
+          <span className="text-sm font-normal text-fc-text-sec">· {nominated.length} nominated</span>
+        )}
+      </h2>
+      <div className="space-y-2 max-h-80 overflow-y-auto">
+        {won.map((a, i) => (
+          <div key={`won-${i}`} className="flex items-center gap-2 text-sm">
+            <span className="text-fc-gold flex-shrink-0">&#9733;</span>
+            <span className="text-fc-text">{a.award}</span>
+            {a.year && <span className="text-fc-text-sec text-xs ml-auto flex-shrink-0">{a.year}</span>}
+          </div>
+        ))}
+        {nominated.map((a, i) => (
+          <div key={`nom-${i}`} className="flex items-center gap-2 text-sm">
+            <span className="text-fc-text-sec/40 flex-shrink-0">&#9734;</span>
+            <span className="text-fc-text-sec">{a.award}</span>
+            {a.year && <span className="text-fc-text-sec/50 text-xs ml-auto flex-shrink-0">{a.year}</span>}
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -322,6 +414,7 @@ export default function PersonPage() {
             total={data?.total ?? 0}
             onEnrich={handleEnrich}
             enriching={enrichLoading}
+            citizenship={person.citizenship}
           />
         </div>
       </div>
@@ -335,6 +428,10 @@ export default function PersonPage() {
           setPerson(fresh);
         }}
       />
+
+      {/* Family & connections, awards (Wikidata) */}
+      <PersonRelationsSection relations={person.relations} />
+      <PersonAwardsSection awards={person.awards} />
 
       {/* Completion bar + batch actions */}
       {data && (

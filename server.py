@@ -456,6 +456,13 @@ def _get_person_enrichment(conn, nconst: str) -> dict | None:
     birthday_val = row["birthday"] if "birthday" in row.keys() else ""
     deathday_val = row["deathday"] if "deathday" in row.keys() else ""
 
+    def _commons_url(filename: str | None) -> str | None:
+        if not filename:
+            return None
+        from urllib.parse import quote
+        return f"https://commons.wikimedia.org/wiki/Special:FilePath/{quote(filename)}"
+
+    cols = row.keys()
     return {
         "tmdbId": row["tmdb_id"],
         "profileUrl": f"{TMDB_IMAGE_BASE}w185{row['profile_path']}" if row["profile_path"] else None,
@@ -468,7 +475,120 @@ def _get_person_enrichment(conn, nconst: str) -> dict | None:
         "placeOfBirth": row["place_of_birth"] or "",
         "homepage": row["homepage"] or "",
         "images": images,
+        "knownForDepartment": row["known_for_department"] if "known_for_department" in cols else None,
+        # Wikidata-derived identity fields (see enrich_person_wikidata).
+        "wdGender": row["wd_gender"] if "wd_gender" in cols else None,
+        "nativeName": row["native_name"] if "native_name" in cols else None,
+        "nativeNameLang": row["native_name_lang"] if "native_name_lang" in cols else None,
+        "birthName": row["birth_name"] if "birth_name" in cols else None,
+        "nickname": row["nickname"] if "nickname" in cols else None,
+        "pseudonym": row["pseudonym"] if "pseudonym" in cols else None,
+        "nameInKana": row["name_in_kana"] if "name_in_kana" in cols else None,
+        "handedness": row["handedness"] if "handedness" in cols else None,
+        "wdImageUrl": _commons_url(row["wd_image_filename"]) if "wd_image_filename" in cols else None,
+        "signatureUrl": _commons_url(row["signature_filename"]) if "signature_filename" in cols else None,
+        "plaqueImageUrl": _commons_url(row["plaque_image_filename"]) if "plaque_image_filename" in cols else None,
+        "graveImageUrl": _commons_url(row["grave_image_filename"]) if "grave_image_filename" in cols else None,
     }
+
+
+def _get_person_citizenship(conn, nconst: str) -> list[str]:
+    """Return country-of-citizenship labels (P27), most people have 1, some 2+."""
+    try:
+        rows = conn.execute(
+            "SELECT country_label FROM person_citizenship WHERE nconst = ? ORDER BY country_label",
+            (nconst,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [r["country_label"] for r in rows if r["country_label"]]
+
+
+def _get_person_death_details(conn, nconst: str) -> dict | None:
+    """Return structured death date/manner/cause (P570/P1196/P509) —
+    complements Cinemorgue's free-text death_description rather than
+    duplicating it."""
+    try:
+        row = conn.execute(
+            """SELECT death_date, manner_of_death_label, cause_of_death_label
+               FROM person_death_details WHERE nconst = ?""",
+            (nconst,),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    if not row or not (row["death_date"] or row["manner_of_death_label"] or row["cause_of_death_label"]):
+        return None
+    return {
+        "date": row["death_date"],
+        "manner": row["manner_of_death_label"],
+        "cause": row["cause_of_death_label"],
+    }
+
+
+_RELATION_LABELS = {
+    "father": "Father", "mother": "Mother", "sibling": "Sibling",
+    "unmarried_partner": "Partner", "spouse": "Spouse",
+    "child": "Child", "significant_person": "Significant person",
+}
+
+
+def _get_person_relations(conn, nconst: str) -> list[dict]:
+    """Return family/personal relations (father/mother/sibling/spouse/
+    partner/child/significant person), cross-linked to our own persons
+    table by name where a match exists."""
+    try:
+        rows = conn.execute(
+            """SELECT relation_type, related_label, related_nconst
+               FROM person_relations WHERE nconst = ?
+               ORDER BY relation_type, related_label""",
+            (nconst,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [
+        {
+            "type": r["relation_type"],
+            "typeLabel": _RELATION_LABELS.get(r["relation_type"], r["relation_type"]),
+            "label": r["related_label"],
+            "nconst": r["related_nconst"],
+        }
+        for r in rows
+    ]
+
+
+def _get_person_occupations(conn, nconst: str) -> list[str]:
+    """Return Wikidata occupation labels (P106), e.g. 'film actor', 'director'."""
+    try:
+        rows = conn.execute(
+            "SELECT occupation_label FROM person_occupations WHERE nconst = ? ORDER BY occupation_label",
+            (nconst,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [r["occupation_label"] for r in rows if r["occupation_label"]]
+
+
+def _get_person_awards(conn, nconst: str) -> list[dict]:
+    """Return the person's own Wikidata awards (P166/P1411) — as opposed
+    to title_awards, which is per-film."""
+    try:
+        rows = conn.execute(
+            """SELECT award_label, result, ceremony_label, year
+               FROM person_awards WHERE nconst = ?
+               ORDER BY year DESC, result""",
+            (nconst,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [
+        {
+            "award": r["award_label"],
+            "result": r["result"],
+            "ceremony": r["ceremony_label"],
+            "year": r["year"],
+        }
+        for r in rows
+    ]
 
 
 # ─────────────────────────────────────────────────────────
@@ -1269,6 +1389,11 @@ def get_person(nconst: str) -> dict:
         enrichment = _get_person_enrichment(conn, nconst)
         person_deaths = _get_person_deaths(conn, nconst)
         death_categories = _get_person_death_categories(conn, nconst)
+        citizenship = _get_person_citizenship(conn, nconst)
+        wd_death_details = _get_person_death_details(conn, nconst)
+        relations = _get_person_relations(conn, nconst)
+        occupations = _get_person_occupations(conn, nconst)
+        person_awards = _get_person_awards(conn, nconst)
 
     result = {
         "nconst": row["nconst"],
@@ -1281,6 +1406,16 @@ def get_person(nconst: str) -> dict:
         result["enrichment"] = enrichment
     if person_deaths:
         result["deaths"] = person_deaths
+    if citizenship:
+        result["citizenship"] = citizenship
+    if wd_death_details:
+        result["deathDetails"] = wd_death_details
+    if relations:
+        result["relations"] = relations
+    if occupations:
+        result["occupations"] = occupations
+    if person_awards:
+        result["awards"] = person_awards
     if death_categories:
         result["deathCategories"] = death_categories
     return result

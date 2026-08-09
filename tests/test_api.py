@@ -488,3 +488,100 @@ class TestSyncCsvRemovePreservesFormatting:
             srv._sync_csv_remove("tt9999999")
 
         assert csv_path.read_bytes() == original
+
+
+class TestPersonWikidataApiExposure:
+    """Regression coverage for: the person-level Wikidata pipeline (P27
+    citizenship, P570/P1196/P509 death details, P22/25/etc relations,
+    P106 occupations, P166/P1411 awards) was built and tested this
+    session, but /api/person/{nconst} never queried any of the tables it
+    writes to — none of it was reachable from the UI. Verified live
+    against Bruno Ganz (nm0004486) before writing these: citizenship,
+    deathDetails, occupations, and 15 awards all came back correctly."""
+
+    def _conn(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def test_get_person_citizenship_returns_labels(self):
+        import server as srv
+        conn = self._conn()
+        conn.execute("CREATE TABLE person_citizenship (nconst TEXT, country_qid TEXT, country_label TEXT)")
+        conn.execute("INSERT INTO person_citizenship VALUES ('nm1', 'Q39', 'Switzerland')")
+        assert srv._get_person_citizenship(conn, "nm1") == ["Switzerland"]
+
+    def test_get_person_citizenship_missing_table_returns_empty(self):
+        import server as srv
+        conn = self._conn()
+        assert srv._get_person_citizenship(conn, "nm1") == []
+
+    def test_get_person_death_details_shape(self):
+        import server as srv
+        conn = self._conn()
+        conn.execute("""
+            CREATE TABLE person_death_details (
+                nconst TEXT PRIMARY KEY, death_date TEXT,
+                manner_of_death_label TEXT, cause_of_death_label TEXT
+            )
+        """)
+        conn.execute(
+            "INSERT INTO person_death_details VALUES ('nm1', '2019-02-16', 'natural causes', 'small intestine cancer')"
+        )
+        result = srv._get_person_death_details(conn, "nm1")
+        assert result == {
+            "date": "2019-02-16", "manner": "natural causes", "cause": "small intestine cancer",
+        }
+
+    def test_get_person_death_details_none_when_all_fields_empty(self):
+        import server as srv
+        conn = self._conn()
+        conn.execute("""
+            CREATE TABLE person_death_details (
+                nconst TEXT PRIMARY KEY, death_date TEXT,
+                manner_of_death_label TEXT, cause_of_death_label TEXT
+            )
+        """)
+        conn.execute("INSERT INTO person_death_details VALUES ('nm1', NULL, NULL, NULL)")
+        assert srv._get_person_death_details(conn, "nm1") is None
+
+    def test_get_person_relations_resolves_type_labels_and_nconst(self):
+        import server as srv
+        conn = self._conn()
+        conn.execute("""
+            CREATE TABLE person_relations (
+                nconst TEXT, relation_type TEXT, related_qid TEXT,
+                related_label TEXT, related_nconst TEXT
+            )
+        """)
+        conn.execute("INSERT INTO person_relations VALUES ('nm1', 'spouse', 'Q1', 'Some Spouse', 'nm2')")
+        conn.execute("INSERT INTO person_relations VALUES ('nm1', 'father', 'Q2', 'Some Father', NULL)")
+        result = srv._get_person_relations(conn, "nm1")
+        by_type = {r["type"]: r for r in result}
+        assert by_type["spouse"] == {
+            "type": "spouse", "typeLabel": "Spouse", "label": "Some Spouse", "nconst": "nm2",
+        }
+        assert by_type["father"]["nconst"] is None
+
+    def test_get_person_awards_shape_matches_title_awards(self):
+        import server as srv
+        conn = self._conn()
+        conn.execute("""
+            CREATE TABLE person_awards (
+                nconst TEXT, award_label TEXT, result TEXT,
+                ceremony_label TEXT, year TEXT
+            )
+        """)
+        conn.execute("INSERT INTO person_awards VALUES ('nm1', 'Best Actor', 'won', 'Some Ceremony', '2015')")
+        result = srv._get_person_awards(conn, "nm1")
+        assert result == [
+            {"award": "Best Actor", "result": "won", "ceremony": "Some Ceremony", "year": "2015"}
+        ]
+
+    def test_get_person_occupations_returns_sorted_labels(self):
+        import server as srv
+        conn = self._conn()
+        conn.execute("CREATE TABLE person_occupations (nconst TEXT, occupation_qid TEXT, occupation_label TEXT)")
+        conn.execute("INSERT INTO person_occupations VALUES ('nm1', 'Q1', 'director')")
+        conn.execute("INSERT INTO person_occupations VALUES ('nm1', 'Q2', 'actor')")
+        assert srv._get_person_occupations(conn, "nm1") == ["actor", "director"]
