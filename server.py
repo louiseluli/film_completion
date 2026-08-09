@@ -2265,22 +2265,57 @@ def _sync_csv_add(tconst: str, title_info: dict) -> None:
 
 
 def _sync_csv_remove(tconst: str) -> None:
-    """Remove a tconst from user_ratings.csv (duplicate-proof)."""
+    """Remove a tconst from user_ratings.csv (duplicate-proof).
+
+    Preserves each kept row's exact original text (quoting style, line
+    endings) rather than round-tripping through csv.DictReader/DictWriter,
+    which imposes Python's own quoting convention on every field and
+    reformats the entire file on every single removal — confirmed live:
+    a one-line change (marking a title unwatched) rewrote all 2,347 lines
+    of the user's real watched-list CSV, changing quoting and \r\n to \n
+    throughout, even though only one row's content actually changed.
+    Only the Position column (always the first, bare field) is rewritten,
+    via plain string surgery on the line's first comma-delimited field —
+    safe because Position is never quoted and never contains a comma.
+    """
     try:
-        with open(USER_CSV_PATH, encoding="utf-8") as fh:
-            reader = csv.DictReader(fh)
-            fieldnames = reader.fieldnames
-            rows = [row for row in reader if row.get("Const", "").strip() != tconst]
+        with open(USER_CSV_PATH, encoding="utf-8", newline="") as fh:
+            raw_lines = fh.readlines()
     except FileNotFoundError:
         return
+    if not raw_lines:
+        return
 
-    # Re-number positions and rewrite
+    header, data_lines = raw_lines[0], raw_lines[1:]
+    parsed_rows = list(csv.DictReader([header, *data_lines]))
+
+    if len(parsed_rows) != len(data_lines):
+        # A quoted field spanning multiple physical lines (or similar edge
+        # case) broke the 1:1 line<->row assumption above — fall back to
+        # the safe, always-correct full rewrite rather than risk
+        # misaligning "which line goes with which row" and corrupting data.
+        fieldnames = parsed_rows[0].keys() if parsed_rows else None
+        kept = [row for row in parsed_rows if row.get("Const", "").strip() != tconst]
+        with open(USER_CSV_PATH, "w", encoding="utf-8", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=fieldnames)
+            writer.writeheader()
+            for i, row in enumerate(kept, 1):
+                row["Position"] = str(i)
+                writer.writerow(row)
+        return
+
+    kept_lines = [
+        line for line, row in zip(data_lines, parsed_rows)
+        if row.get("Const", "").strip() != tconst
+    ]
+
+    renumbered = [header]
+    for i, line in enumerate(kept_lines, 1):
+        _, _, rest = line.partition(",")
+        renumbered.append(f"{i},{rest}")
+
     with open(USER_CSV_PATH, "w", encoding="utf-8", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fieldnames)
-        writer.writeheader()
-        for i, row in enumerate(rows, 1):
-            row["Position"] = str(i)
-            writer.writerow(row)
+        fh.writelines(renumbered)
 
 
 @app.put("/api/title/{tconst}/watched")
