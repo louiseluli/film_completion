@@ -21,6 +21,7 @@ import csv
 import json
 import logging
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import datetime
 
@@ -1786,6 +1787,26 @@ def _browse_titles(conn, tconsts: list[str], *, limit: int = 200) -> list[dict]:
 # Recommendations
 # ─────────────────────────────────────────────────────────
 
+# get_personalised_recommendations recomputes all 6 home-page sections
+# from scratch on every call — measured 2.5-7s even after the ORDER BY
+# RANDOM() fix (see recommender.py), dominated by BLOB feature reads for
+# up to 3000 candidates per section. The anchor titles for several
+# sections are picked with np.random.choice/randint, so every load was
+# already reshuffling — a long cache would flatten that into identical
+# repeat views, which defeats the point. Kept deliberately short: just
+# enough to make rapid back-and-forth navigation (e.g. home -> title ->
+# back) feel instant, while a genuine revisit a bit later still re-rolls
+# and feels fresh. Keyed by (n, preset); invalidated eagerly by the
+# watch-toggle endpoints below rather than relying on the TTL alone, so a
+# freshly-marked-watched title is reflected immediately.
+RECS_CACHE_TTL_SECONDS = 45
+_recs_cache: dict[tuple[int, str], tuple[dict, float]] = {}
+
+
+def _invalidate_recs_cache() -> None:
+    _recs_cache.clear()
+
+
 @app.get("/api/title/{tconst}/similar")
 def title_similar(
     tconst: str,
@@ -1837,7 +1858,17 @@ def recommendations(
     Returns themed sections: "Because you watched…",
     "Directors you might like", "Hidden gems",
     "Expand your horizons", "Same vibe", "Award winners".
+
+    Cached for RECS_CACHE_TTL_SECONDS per (n, preset) — see the comment
+    above _recs_cache for why.
     """
+    cache_key = (n, preset)
+    cached = _recs_cache.get(cache_key)
+    if cached is not None:
+        result, cached_at = cached
+        if time.time() - cached_at < RECS_CACHE_TTL_SECONDS:
+            return result
+
     with get_db() as conn:
         try:
             result = get_personalised_recommendations(conn, n=n, preset=preset)
@@ -1845,6 +1876,7 @@ def recommendations(
             log.exception("Error computing recommendations")
             raise HTTPException(500, "Failed to compute recommendations.") from None
 
+    _recs_cache[cache_key] = (result, time.time())
     return result
 
 
@@ -2268,6 +2300,7 @@ def mark_watched(tconst: str):
 
         conn.execute("UPDATE titles SET isWatched = 1 WHERE tconst = ?", (tconst,))
         conn.commit()
+        _invalidate_recs_cache()
 
         # Get rating info for CSV
         rating_row = conn.execute(
@@ -2304,6 +2337,7 @@ def mark_unwatched(tconst: str):
 
         conn.execute("UPDATE titles SET isWatched = 0 WHERE tconst = ?", (tconst,))
         conn.commit()
+        _invalidate_recs_cache()
 
     _sync_csv_remove(tconst)
 
@@ -2366,6 +2400,8 @@ def batch_toggle_watched(body: BatchWatchedRequest):
             updated.append(tconst)
 
         conn.commit()
+        if updated:
+            _invalidate_recs_cache()
 
     return {
         "updated": len(updated),

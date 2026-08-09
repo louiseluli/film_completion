@@ -361,3 +361,58 @@ def test_title_not_found(client):
     """GET /api/title/tt9999999 should return 404."""
     resp = client.get("/api/title/tt9999999")
     assert resp.status_code == 404
+
+
+class TestRecommendationsCache:
+    """Regression coverage for: get_personalised_recommendations() recomputes
+    all 6 home-page sections from scratch on every call — measured live at
+    2.5-7s even after the ORDER BY RANDOM() fix. Added a short-TTL cache at
+    the endpoint layer, keyed by (n, preset) and eagerly invalidated by the
+    watch-toggle endpoints so a newly-watched title doesn't wait out the TTL."""
+
+    def test_second_call_within_ttl_uses_cache(self, client):
+        import server as srv
+        srv._invalidate_recs_cache()
+        fake_result = {"sections": [], "totalRecommendations": 0}
+
+        with mock.patch.object(
+            srv, "get_personalised_recommendations", return_value=fake_result
+        ) as mocked:
+            r1 = client.get("/api/recommendations", params={"n": 10, "preset": "default"})
+            r2 = client.get("/api/recommendations", params={"n": 10, "preset": "default"})
+
+        assert r1.status_code == 200 and r2.status_code == 200
+        assert mocked.call_count == 1, "second call should have been served from cache"
+
+    def test_different_preset_is_not_cached_together(self, client):
+        import server as srv
+        srv._invalidate_recs_cache()
+        fake_result = {"sections": [], "totalRecommendations": 0}
+
+        with mock.patch.object(
+            srv, "get_personalised_recommendations", return_value=fake_result
+        ) as mocked:
+            client.get("/api/recommendations", params={"n": 10, "preset": "default"})
+            client.get("/api/recommendations", params={"n": 10, "preset": "hidden_gem"})
+
+        assert mocked.call_count == 2
+
+    def test_marking_watched_invalidates_cache(self, client):
+        import server as srv
+        srv._invalidate_recs_cache()
+        fake_result = {"sections": [], "totalRecommendations": 0}
+
+        # _sync_csv_add writes to the real USER_CSV_PATH regardless of the
+        # test DB swap (it isn't parameterized by DB_PATH) — mock it out
+        # so this test can't touch the user's actual watched-list file.
+        with (
+            mock.patch.object(srv, "get_personalised_recommendations", return_value=fake_result) as mocked,
+            mock.patch.object(srv, "_sync_csv_add"),
+            mock.patch.object(srv, "_sync_csv_remove"),
+        ):
+            client.get("/api/recommendations", params={"n": 10, "preset": "default"})
+            client.put("/api/title/tt0000003/watched")  # tt0000003 starts unwatched
+            client.get("/api/recommendations", params={"n": 10, "preset": "default"})
+            client.delete("/api/title/tt0000003/watched")  # restore state
+
+        assert mocked.call_count == 2, "watch-toggle should have invalidated the cache"
