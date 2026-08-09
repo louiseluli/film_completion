@@ -169,12 +169,37 @@ def _migrate_v4(conn: sqlite3.Connection) -> None:
         log.info("Migration v4 applied: titles.watched_at already absent")
 
 
+def _migrate_v5(conn: sqlite3.Connection) -> None:
+    """v5: FTS5 index for person search.
+
+    /api/search/person always fell back to a LIKE-based scan over the
+    full persons table (13M+ rows) because persons_fts was referenced by
+    server.py's search endpoint but never actually created anywhere —
+    confirmed live: the table didn't exist, so the try/except fallback
+    silently carried the whole search feature on every request.
+    """
+    conn.execute("""
+        CREATE VIRTUAL TABLE IF NOT EXISTS persons_fts USING fts5(
+            nconst UNINDEXED, primaryName
+        )
+    """)
+    log.info("Populating persons_fts (one-time)...")
+    conn.execute("""
+        INSERT INTO persons_fts (nconst, primaryName)
+        SELECT nconst, primaryName FROM persons
+        WHERE primaryName IS NOT NULL AND primaryName != ''
+    """)
+    count = conn.execute("SELECT COUNT(*) FROM persons_fts").fetchone()[0]
+    log.info("Migration v5 applied: persons_fts populated with %d rows", count)
+
+
 # ── Migration registry ───────────────────────────────────
 
 _MIGRATIONS = {
     2: _migrate_v2,
     3: _migrate_v3,
     4: _migrate_v4,
+    5: _migrate_v5,
 }
 
 

@@ -27,6 +27,7 @@ class TestMigrateV4DropsWatchedAt:
                 watched_at TEXT
             )
         """)
+        conn.execute("CREATE TABLE persons (nconst TEXT PRIMARY KEY, primaryName TEXT)")
         conn.commit()
 
         apply_migrations(conn)
@@ -45,6 +46,7 @@ class TestMigrateV4DropsWatchedAt:
                 isWatched INTEGER DEFAULT 0
             )
         """)
+        conn.execute("CREATE TABLE persons (nconst TEXT PRIMARY KEY, primaryName TEXT)")
         conn.commit()
 
         apply_migrations(conn)  # must not raise
@@ -52,3 +54,55 @@ class TestMigrateV4DropsWatchedAt:
 
         cols = {row[1] for row in conn.execute("PRAGMA table_info(titles)").fetchall()}
         assert "watched_at" not in cols
+
+
+class TestMigrateV5BuildsPersonsFts:
+    """Regression coverage for: /api/search/person's FTS5 query referenced
+    a persons_fts virtual table that was never created anywhere — the
+    endpoint always hit the OperationalError fallback and searched with
+    LIKE over the full persons table (13M+ rows) on every request."""
+
+    def _make_conn_with_persons(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute("""
+            CREATE TABLE titles (
+                tconst TEXT PRIMARY KEY, primaryTitle TEXT, genres TEXT,
+                isWatched INTEGER DEFAULT 0
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE persons (
+                nconst TEXT PRIMARY KEY, primaryName TEXT,
+                birthYear INTEGER, deathYear INTEGER, primaryProfession TEXT
+            )
+        """)
+        conn.execute(
+            "INSERT INTO persons VALUES (?, ?, ?, ?, ?)",
+            ("nm0000001", "Kate Winslet", 1975, None, "actress"),
+        )
+        conn.execute(
+            "INSERT INTO persons VALUES (?, ?, ?, ?, ?)",
+            ("nm0000002", "Kate Bush", 1958, None, "singer"),
+        )
+        conn.commit()
+        return conn
+
+    def test_creates_and_populates_persons_fts(self):
+        conn = self._make_conn_with_persons()
+        apply_migrations(conn)
+
+        count = conn.execute("SELECT COUNT(*) FROM persons_fts").fetchone()[0]
+        assert count == 2
+
+    def test_fts_match_finds_expected_person(self):
+        conn = self._make_conn_with_persons()
+        apply_migrations(conn)
+
+        rows = conn.execute(
+            """SELECT p.nconst FROM persons_fts fts
+               JOIN persons p ON p.nconst = fts.nconst
+               WHERE persons_fts MATCH ?""",
+            ("Winslet",),
+        ).fetchall()
+        assert [r["nconst"] for r in rows] == ["nm0000001"]
