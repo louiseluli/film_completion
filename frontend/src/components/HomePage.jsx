@@ -1,18 +1,30 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { getStats } from "../api";
+import { getStats, getRecommendations } from "../api";
 import SearchBar from "./SearchBar";
+import RecommendationRow from "./RecommendationRow";
 
 export default function HomePage() {
   const navigate = useNavigate();
   const [stats, setStats] = useState(null);
+  const [sections, setSections] = useState(null); // null = loading, [] = none available
+  const [recsError, setRecsError] = useState(false);
 
   useEffect(() => {
     document.title = "Film Completion";
     getStats()
       .then(setStats)
       .catch(() => setStats(null));
+    getRecommendations(30)
+      .then(data => setSections(data.sections || []))
+      .catch(() => {
+        setSections([]);
+        setRecsError(true);
+      });
   }, []);
+
+  const hasRecommendations = sections && sections.length > 0;
+  const recsLoading = sections === null;
 
   return (
     <div className="space-y-16 animate-fade-in-up">
@@ -37,7 +49,7 @@ export default function HomePage() {
       {/* Stats cards */}
       {stats && (
         <section className="grid grid-cols-1 sm:grid-cols-3 gap-4 stagger">
-          <StatCard label="Films watched" value={stats.totalWatched} />
+          <StatCard label="Titles watched" value={stats.totalWatched} />
           <StatCard label="Movies in DB" value={stats.totalMovies} />
           <StatCard
             label="Movies watched"
@@ -51,17 +63,54 @@ export default function HomePage() {
         </section>
       )}
 
-      {/* How-to section */}
-      <section className="max-w-2xl mx-auto space-y-4">
-        <h2 className="font-display text-2xl text-fc-text text-center">
-          How it works
-        </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-center stagger">
-          <Step num="1" text="Export your IMDb ratings as CSV" />
-          <Step num="2" text="Run the data pipeline to build the database" />
-          <Step num="3" text="Search any filmmaker and track your completion" />
-        </div>
-      </section>
+      {/* Recommendations feed — the main event once there's enough watched
+          history to work from. Falls back to onboarding below if empty. */}
+      {recsLoading && (
+        <section className="space-y-8">
+          {[0, 1].map(i => (
+            <div key={i} className="space-y-3">
+              <div className="h-6 w-56 bg-fc-card rounded animate-pulse" />
+              <div className="flex gap-4">
+                {[0, 1, 2, 3, 4, 5].map(j => (
+                  <div
+                    key={j}
+                    className="flex-shrink-0 w-[140px] aspect-[2/3] rounded-lg bg-fc-card animate-pulse"
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {hasRecommendations && (
+        <section className="space-y-10">
+          {sections.map(section => (
+            <RecommendationRow key={section.type} section={section} />
+          ))}
+        </section>
+      )}
+
+      {/* How-to section — shown when there's not yet enough watched history
+          (or recommendation data) to generate a real feed. */}
+      {!recsLoading && !hasRecommendations && (
+        <section className="max-w-2xl mx-auto space-y-4">
+          <h2 className="font-display text-2xl text-fc-text text-center">
+            How it works
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-center stagger">
+            <Step num="1" text="Export your IMDb ratings as CSV" />
+            <Step num="2" text="Run the data pipeline to build the database" />
+            <Step num="3" text="Search any filmmaker and track your completion" />
+          </div>
+          {recsError && (
+            <p className="text-xs text-fc-text-sec text-center">
+              Recommendations aren't available yet — the feature-building step of
+              the data pipeline may not have run.
+            </p>
+          )}
+        </section>
+      )}
     </div>
   );
 }

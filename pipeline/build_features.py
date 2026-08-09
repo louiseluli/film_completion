@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-06_build_features.py – Offline feature-extraction pipeline for the
-                        Film Completion recommendation engine.
+build_features.py – Offline feature-extraction pipeline for the
+                     Film Completion recommendation engine.
 
 Reads enrichment data from the SQLite database and builds five
 feature vectors per title:
@@ -17,22 +17,27 @@ All vectors are stored as float32 numpy blobs in the `title_features`
 table so the runtime recommender never touches raw enrichment data.
 
 Usage:
-    python 06_build_features.py                # build all
-    python 06_build_features.py --force        # rebuild everything
-    python 06_build_features.py --stats        # report coverage
-    python 06_build_features.py --analyze      # data-quality analysis
+    python pipeline/build_features.py                # build all
+    python pipeline/build_features.py --force        # rebuild everything
+    python pipeline/build_features.py --stats        # report coverage
+    python pipeline/build_features.py --analyze      # data-quality analysis
 """
 from __future__ import annotations
 
 import argparse
 import json
 import logging
+import re
 import sqlite3
+import sys
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from config import (
     AWARD_CEREMONY_NAMES,
@@ -260,15 +265,58 @@ def _build_genre_vectors(
                     vec[canonical_idx[canon]] = 1.0
         binary_vectors[r[0]] = vec
 
-    # Add Wikidata QID features
-    if wd_qids:
+    # TMDB and Wikidata genres also feed the *canonical* dimensions (not
+    # just their own separate QID/TF-IDF layers below) via genre_mapping's
+    # source->canonical crosswalk. A source label can map to more than one
+    # canonical genre (e.g. Wikidata's "war comedy film" -> War and Comedy).
+    tmdb_canonical_map: dict[str, list[str]] = {}
+    wd_canonical_map: dict[str, list[str]] = {}
+    try:
+        for r in conn.execute(
+            "SELECT source, source_id, source_label, canonical_name FROM genre_mapping "
+            "WHERE source IN ('tmdb', 'wikidata')"
+        ).fetchall():
+            if r[0] == "tmdb":
+                tmdb_canonical_map.setdefault(r[2], []).append(r[3])
+            else:
+                wd_canonical_map.setdefault(r[1], []).append(r[3])
+    except sqlite3.OperationalError:
+        pass
+
+    if tmdb_canonical_map:
+        try:
+            tmdb_rows = conn.execute(
+                "SELECT tconst, tmdb_genres FROM title_enrichment WHERE tmdb_genres IS NOT NULL"
+            ).fetchall()
+            for r in tmdb_rows:
+                if r[0] not in binary_vectors or not r[1]:
+                    continue
+                try:
+                    names = json.loads(r[1])
+                except (json.JSONDecodeError, TypeError):
+                    continue
+                for name in names:
+                    for canon in tmdb_canonical_map.get(name, []):
+                        if canon in canonical_idx:
+                            binary_vectors[r[0]][canonical_idx[canon]] = 1.0
+        except sqlite3.OperationalError:
+            pass
+
+    # Add Wikidata QID features (granular layer) and canonical-layer bits
+    # in the same pass, keyed off the same title_wikidata_genres rows.
+    if wd_qids or wd_canonical_map:
         try:
             wd_rows = conn.execute(
                 "SELECT tconst, genre_qid FROM title_wikidata_genres"
             ).fetchall()
             for r in wd_rows:
-                if r[0] in binary_vectors and r[1] in wd_qid_idx:
+                if r[0] not in binary_vectors:
+                    continue
+                if r[1] in wd_qid_idx:
                     binary_vectors[r[0]][wd_qid_idx[r[1]]] = 1.0
+                for canon in wd_canonical_map.get(r[1], []):
+                    if canon in canonical_idx:
+                        binary_vectors[r[0]][canonical_idx[canon]] = 1.0
         except sqlite3.OperationalError:
             pass
 
@@ -703,6 +751,34 @@ def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
 
 # ── Mood Vector ─────────────────────────────────────────
 
+_MOOD_SUFFIX_RE_CACHE: dict[str, re.Pattern] = {}
+
+
+def _mood_keyword_matches(keyword: str, text: str) -> bool:
+    """True if `keyword` appears in `text` as a whole word, optionally
+    followed by a common English inflectional suffix (deaths, murderer,
+    hopeful, demonic, ...).
+
+    Plain substring matching (`keyword in text`) used to accept any
+    coincidental occurrence — confirmed live on real DDD trigger topics:
+    the "funny" keyword "wit" matched inside "without" and "with",
+    misclassifying "Does someone leave without saying goodbye" and "Is
+    someone abused with a belt" as funny. Also confirmed on real TMDB
+    keywords: "love" inside "black gloves", "tension" inside "extension
+    ladder". Requiring a leading word boundary plus only a whitelisted
+    suffix (not arbitrary trailing letters) rejects those while still
+    matching genuine inflected forms.
+    """
+    pattern = _MOOD_SUFFIX_RE_CACHE.get(keyword)
+    if pattern is None:
+        pattern = re.compile(
+            r"\b" + re.escape(keyword)
+            + r"(s|es|ed|er|ers|ing|ic|ist|ism|ful|less|ness|ity|al|ive)?\b"
+        )
+        _MOOD_SUFFIX_RE_CACHE[keyword] = pattern
+    return pattern.search(text) is not None
+
+
 def _build_mood_vectors(
     conn: sqlite3.Connection, force: bool = False,
 ) -> tuple[dict[str, np.ndarray], int]:
@@ -733,7 +809,7 @@ def _build_mood_vectors(
             # Find mood group
             matched_mood = None
             for kw, mood in trigger_mood_map.items():
-                if kw in topic:
+                if _mood_keyword_matches(kw, topic):
                     matched_mood = mood
                     break
             if matched_mood and result == "yes":
@@ -749,7 +825,7 @@ def _build_mood_vectors(
             tconst = r["tconst"]
             kw = (r["keyword"] or "").lower()
             for mood, keywords in MOOD_KEYWORD_GROUPS.items():
-                if any(mk.lower() in kw for mk in keywords):
+                if any(_mood_keyword_matches(mk.lower(), kw) for mk in keywords):
                     if tconst not in mood_kw_data:
                         mood_kw_data[tconst] = []
                     mood_kw_data[tconst].append(kw)
@@ -872,19 +948,41 @@ def _build_quality_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarr
         except Exception:
             pass
 
-    # Load RT and Metacritic
+    # Load RT and Metacritic. Wikidata carries Rotten Tomatoes as TWO
+    # legitimately different rows per title — "Tomatometer" (a percentage,
+    # e.g. "95%") and the separate critic average rating (e.g. "8.8/10").
+    # The old code parsed both the same way (strip "%", take the part
+    # before "/") and let whichever row the query happened to return last
+    # win — silently correct when the percentage row landed last, but
+    # confirmed live to leave 29 real titles with the /10 value treated as
+    # if it were already a /100 percentage (an ~10x-too-low score) when
+    # the average-rating row landed last instead. Preferring the
+    # percentage explicitly, and properly rescaling the /10 fallback,
+    # fixes both the scale bug and the non-determinism.
     rt_scores: dict[str, float] = {}
+    rt_scores_is_percent: dict[str, bool] = {}
     mc_scores: dict[str, float] = {}
     if _table_exists(conn, "title_review_scores"):
         rows = conn.execute("SELECT tconst, source_name, score FROM title_review_scores").fetchall()
         for r in rows:
             src = (r["source_name"] or "").lower()
+            raw = str(r["score"] or "")
+            is_percent = "%" in raw
             try:
-                score_val = float(str(r["score"]).replace("%", "").split("/")[0])
-            except (ValueError, TypeError):
+                if is_percent:
+                    score_val = float(raw.replace("%", ""))
+                elif "/" in raw:
+                    num, denom = raw.split("/")
+                    score_val = float(num) / float(denom) * 100.0
+                else:
+                    score_val = float(raw)
+            except (ValueError, TypeError, ZeroDivisionError):
                 continue
             if "rotten" in src or "tomato" in src:
-                rt_scores[r["tconst"]] = score_val
+                t = r["tconst"]
+                if is_percent or not rt_scores_is_percent.get(t):
+                    rt_scores[t] = score_val
+                    rt_scores_is_percent[t] = is_percent
             elif "metacritic" in src:
                 mc_scores[r["tconst"]] = score_val
 
@@ -898,7 +996,7 @@ def _build_quality_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarr
         for r in rows:
             t = r["tconst"]
             ceremony = r["ceremony_label"] or ""
-            if r["result"] == "win":
+            if r["result"] in ("won", "win"):
                 award_wins.setdefault(t, set()).add(ceremony)
             elif r["result"] in ("nominated", "nomination"):
                 award_noms.setdefault(t, set()).add(ceremony)
@@ -970,7 +1068,7 @@ def _build_watch2vec(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray], i
     Titles sharing genres get +1.0 per shared genre in a sparse affinity matrix.
     TruncatedSVD reduces to 64 dimensions, then L2 normalizes.
     """
-    from scipy.sparse import lil_matrix
+    from scipy.sparse import csr_matrix
     from sklearn.decomposition import TruncatedSVD
 
     from config import WATCH2VEC_DIM
@@ -1012,23 +1110,34 @@ def _build_watch2vec(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray], i
 
     # Parse genres
     title_genres: dict[str, set[str]] = {}
-    genre_titles: dict[str, list[int]] = {}
+    genre_col_idx: dict[str, int] = {}
     for r in rows:
         genres = {g.strip() for g in r["genres"].split(",") if g.strip()}
         title_genres[r["tconst"]] = genres
         for g in genres:
-            genre_titles.setdefault(g, []).append(tconst_idx[r["tconst"]])
+            genre_col_idx.setdefault(g, len(genre_col_idx))
 
-    # Build sparse affinity matrix via genre co-occurrence
+    # Build the co-occurrence (affinity) matrix via a title x genre binary
+    # indicator matrix and a single sparse matrix multiply: (indicator @
+    # indicator.T)[i, j] is exactly the number of genres shared between
+    # titles i and j — the same quantity the old code accumulated with a
+    # nested Python loop over every same-genre title pair (O(k^2) per
+    # genre — tens of millions of scalar lil_matrix writes for common
+    # genres like Drama/Comedy at this pool size, minutes of wall time).
     log.info("Building genre co-occurrence matrix for %d titles...", n)
-    affinity = lil_matrix((n, n), dtype=np.float32)
-    for g, indices in genre_titles.items():
-        for i in range(len(indices)):
-            for j in range(i + 1, len(indices)):
-                affinity[indices[i], indices[j]] += 1.0
-                affinity[indices[j], indices[i]] += 1.0
-
-    affinity_csr = affinity.tocsr()
+    row_idx, col_idx = [], []
+    for tconst, genres in title_genres.items():
+        ti = tconst_idx[tconst]
+        for g in genres:
+            row_idx.append(ti)
+            col_idx.append(genre_col_idx[g])
+    indicator = csr_matrix(
+        (np.ones(len(row_idx), dtype=np.float32), (row_idx, col_idx)),
+        shape=(n, len(genre_col_idx)),
+    )
+    affinity_csr = (indicator @ indicator.T).tocsr()
+    affinity_csr.setdiag(0)
+    affinity_csr.eliminate_zeros()
 
     # TruncatedSVD
     actual_dim = min(dim, n - 1, affinity_csr.shape[1] - 1)
@@ -1245,7 +1354,7 @@ def print_stats(conn: sqlite3.Connection):
     _ensure_schema(conn)
     count = conn.execute("SELECT COUNT(*) FROM title_features").fetchone()[0]
     if count == 0:
-        log.info("No features built yet. Run: python 06_build_features.py")
+        log.info("No features built yet. Run: python pipeline/build_features.py")
         return
 
     log.info("Feature table: %d titles", count)

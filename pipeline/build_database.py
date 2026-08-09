@@ -11,10 +11,10 @@ Features:
     file sizes so you can monitor long-running imports.
 
 Usage:
-    python 03_build_database.py                       # incremental / cached
-    python 03_build_database.py --force               # full rebuild
-    python 03_build_database.py path/to/custom.csv    # custom CSV
-    python 03_build_database.py --force custom.csv    # force + custom CSV
+    python pipeline/build_database.py                       # incremental / cached
+    python pipeline/build_database.py --force               # full rebuild
+    python pipeline/build_database.py path/to/custom.csv    # custom CSV
+    python pipeline/build_database.py --force custom.csv    # force + custom CSV
 """
 import gzip
 import csv
@@ -24,7 +24,10 @@ import os
 import sys
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Set
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from config import DB_PATH, DB_TABLES, RAW_DIR, USER_CSV_PATH, INSERT_BATCH_SIZE
 
@@ -194,6 +197,14 @@ _INDEX_SQL = [
     "CREATE INDEX IF NOT EXISTS idx_crew_tc        ON crew(tconst)",
     "CREATE INDEX IF NOT EXISTS idx_crew_nc        ON crew(nconst)",
     "CREATE INDEX IF NOT EXISTS idx_akas_tid       ON title_akas(titleId)",
+    # Serves the recommender's rating/vote-filtered candidate queries
+    # (_get_hidden_gems, _get_same_vibe, _get_award_winners, etc.), all of
+    # which filter on numVotes/averageRating ranges. Without it, SQLite's
+    # planner has no selective way to enter these queries and falls back
+    # to scanning titles.isWatched=0 (12M+ rows) and probing outward from
+    # there — measured 8-12s per section on the real dataset vs sub-second
+    # once this index lets it start from the actually-selective side.
+    "CREATE INDEX IF NOT EXISTS idx_ratings_votes_rating ON ratings(numVotes, averageRating)",
 ]
 
 

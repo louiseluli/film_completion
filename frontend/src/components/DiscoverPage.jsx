@@ -1,13 +1,11 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Link } from "react-router-dom";
 import {
   discover,
   getGenres,
-  searchPerson,
   searchKeywords,
-  markWatched,
-  markUnwatched,
 } from "../api";
+import PosterCard from "./PosterCard";
+import SearchBar from "./SearchBar";
 
 const SORT_OPTIONS = [
   { value: "rating", label: "Rating" },
@@ -16,137 +14,16 @@ const SORT_OPTIONS = [
   { value: "title", label: "Title" },
 ];
 
-function FilmCard({ film, onWatchedChange }) {
-  const [toggling, setToggling] = useState(false);
-
-  const handleToggle = async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setToggling(true);
-    try {
-      if (film.isWatched) {
-        await markUnwatched(film.tconst);
-        onWatchedChange(film.tconst, false);
-      } else {
-        await markWatched(film.tconst);
-        onWatchedChange(film.tconst, true);
-      }
-    } catch {
-      /* swallow */
-    } finally {
-      setToggling(false);
-    }
-  };
-
-  return (
-    <Link
-      to={`/title/${film.tconst}`}
-      className="group bg-fc-card border border-fc-border rounded-lg overflow-hidden
-                 hover:bg-fc-card-hover hover:border-fc-gold/30
-                 transition-all duration-200 animate-fade-in-up block"
-    >
-      {/* Poster */}
-      <div className="relative">
-        {film.posterUrl ? (
-          <img
-            src={film.posterUrl}
-            alt=""
-            className="w-full h-64 object-cover"
-            loading="lazy"
-          />
-        ) : (
-          <div className="w-full h-64 bg-fc-bg-sec flex items-center justify-center text-fc-text-sec/30">
-            <span className="text-4xl">🎬</span>
-          </div>
-        )}
-        {/* Watched badge */}
-        <button
-          onClick={handleToggle}
-          disabled={toggling}
-          className={`absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center text-xs transition-all cursor-pointer ${
-            film.isWatched
-              ? "bg-fc-green/90 text-white"
-              : "bg-black/50 text-white/60 hover:bg-black/70 hover:text-white"
-          }`}
-          title={film.isWatched ? "Mark unwatched" : "Mark watched"}
-        >
-          {toggling ? "…" : film.isWatched ? "✓" : "○"}
-        </button>
-      </div>
-
-      <div className="p-3">
-        <h3 className="font-display text-sm text-fc-text group-hover:text-fc-gold transition-colors line-clamp-2">
-          {film.primaryTitle}
-        </h3>
-        <p className="text-xs text-fc-text-sec mt-1">
-          {film.startYear || "—"}
-          {film.averageRating != null && (
-            <span className="ml-2">
-              <span className="text-fc-amber">★</span> {film.averageRating}
-            </span>
-          )}
-          {film.numVotes != null && (
-            <span className="ml-1 text-fc-text-sec/50">
-              ({film.numVotes.toLocaleString()})
-            </span>
-          )}
-        </p>
-        {film.genres && film.genres.length > 0 && (
-          <div className="flex flex-wrap gap-1 mt-1.5">
-            {film.genres.slice(0, 3).map(g => (
-              <span
-                key={g}
-                className="text-[10px] bg-fc-bg-sec border border-fc-border rounded px-1.5 py-0.5 text-fc-text-sec"
-              >
-                {g}
-              </span>
-            ))}
-          </div>
-        )}
-      </div>
-    </Link>
-  );
-}
-
 function PersonChipInput({ selected, onAdd, onRemove }) {
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState([]);
-  const [open, setOpen] = useState(false);
-  const ref = useRef(null);
-  const abortRef = useRef(null);
-
-  useEffect(() => {
-    function handleClick(e) {
-      if (ref.current && !ref.current.contains(e.target)) setOpen(false);
-    }
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, []);
-
-  useEffect(() => {
-    if (query.length < 2) {
-      setResults([]);
-      setOpen(false);
-      return;
-    }
-    if (abortRef.current) abortRef.current.abort();
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-
-    const timer = setTimeout(() => {
-      searchPerson(query, ctrl.signal)
-        .then(d => {
-          setResults(d.results || []);
-          setOpen(true);
-        })
-        .catch(() => {});
-    }, 250);
-
-    return () => clearTimeout(timer);
-  }, [query]);
-
+  // Delegates the actual search/autocomplete to SearchBar rather than
+  // re-implementing it — the previous hand-rolled version here rendered
+  // the API's knownFor field (an array of {tconst, title, year} objects,
+  // not a string) directly as a React child, which throws "Objects are
+  // not valid as a React child" whenever a matched person has any known-for
+  // titles. SearchBar already handles this field correctly and adds
+  // keyboard navigation this version never had.
   return (
-    <div ref={ref} className="relative">
+    <div>
       <label className="text-xs text-fc-text-sec block mb-1.5">People</label>
       <div className="flex flex-wrap gap-1 mb-1.5">
         {selected.map(p => (
@@ -164,35 +41,10 @@ function PersonChipInput({ selected, onAdd, onRemove }) {
           </span>
         ))}
       </div>
-      <input
-        type="text"
-        value={query}
-        onChange={e => setQuery(e.target.value)}
+      <SearchBar
         placeholder="Search for actor/director…"
-        className="w-full bg-fc-bg-sec border border-fc-border rounded px-2 py-1.5
-                   text-sm text-fc-text placeholder:text-fc-text-sec/40
-                   focus:outline-none focus:border-fc-gold/50"
+        onSelect={person => onAdd({ nconst: person.nconst, name: person.name })}
       />
-      {open && results.length > 0 && (
-        <div className="absolute z-50 left-0 right-0 mt-1 bg-fc-card border border-fc-border rounded-lg shadow-xl max-h-48 overflow-auto">
-          {results.map(r => (
-            <button
-              key={r.nconst}
-              onClick={() => {
-                onAdd({ nconst: r.nconst, name: r.primaryName || r.name });
-                setQuery("");
-                setOpen(false);
-              }}
-              className="w-full text-left px-3 py-1.5 text-xs text-fc-text-sec hover:bg-fc-card-hover transition-colors cursor-pointer"
-            >
-              {r.primaryName || r.name}
-              {r.knownFor && (
-                <span className="text-fc-text-sec/50 ml-2">{r.knownFor}</span>
-              )}
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
@@ -613,7 +465,7 @@ export default function DiscoverPage() {
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
                   {results.films.map(film => (
-                    <FilmCard
+                    <PosterCard
                       key={film.tconst}
                       film={film}
                       onWatchedChange={handleWatchedChange}

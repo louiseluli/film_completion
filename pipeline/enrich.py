@@ -7,9 +7,9 @@ for given titles/persons.  Can be run as a CLI for batch enrichment or
 imported as a library by the server for on-demand (lazy) enrichment.
 
 Usage:
-    python 05_enrich.py --titles tt0120338 tt0093773
-    python 05_enrich.py --persons nm0000138
-    python 05_enrich.py --all-watched          # enrich every watched title
+    python pipeline/enrich.py --titles tt0120338 tt0093773
+    python pipeline/enrich.py --persons nm0000138
+    python pipeline/enrich.py --all-watched          # enrich every watched title
 """
 
 import argparse
@@ -20,8 +20,11 @@ import sqlite3
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import requests
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from config import (
     DB_PATH,
@@ -43,53 +46,36 @@ log = logging.getLogger(__name__)
 
 # ── Rate-limit helpers ──────────────────────────────────────
 
-_TMDB_DELAY = 0.26          # ~4 req/s (TMDB allows 40/10s)
-_DDD_DELAY  = 0.50          # conservative
-_last_tmdb  = 0.0
-_last_ddd   = 0.0
-_tmdb_backoff = 0.0         # extra delay after 429
-_ddd_backoff  = 0.0
-_JITTER_FRACTION = 0.35     # +0-35% random jitter on top of the base delay,
-                            # so request timing isn't a perfectly periodic signal
+_BASE_DELAY = {
+    "tmdb": 0.26,       # ~4 req/s (TMDB allows 40/10s)
+    "ddd": 0.50,        # conservative
+    "wikidata": 1.0,    # conservative
+}
+_last_request: dict[str, float] = dict.fromkeys(_BASE_DELAY, 0.0)
+_backoff: dict[str, float] = dict.fromkeys(_BASE_DELAY, 0.0)   # extra delay after 429
+_JITTER_FRACTION = 0.35    # +0-35% random jitter on top of the base delay,
+                           # so request timing isn't a perfectly periodic signal
 
 
-def _throttle_tmdb():
-    global _last_tmdb, _tmdb_backoff
-    delay = max(_TMDB_DELAY, _tmdb_backoff) * (1 + random.random() * _JITTER_FRACTION)
-    elapsed = time.time() - _last_tmdb
+def _throttle(service: str) -> None:
+    delay = max(_BASE_DELAY[service], _backoff[service]) * (1 + random.random() * _JITTER_FRACTION)
+    elapsed = time.time() - _last_request[service]
     if elapsed < delay:
         time.sleep(delay - elapsed)
-    _last_tmdb = time.time()
-
-
-def _throttle_ddd():
-    global _last_ddd
-    delay = max(_DDD_DELAY, _ddd_backoff) * (1 + random.random() * _JITTER_FRACTION)
-    elapsed = time.time() - _last_ddd
-    if elapsed < delay:
-        time.sleep(delay - elapsed)
-    _last_ddd = time.time()
+    _last_request[service] = time.time()
 
 
 def _handle_rate_limit(response, *, service: str = "tmdb") -> bool:
     """If we got HTTP 429, back off and return True (caller should retry)."""
-    global _tmdb_backoff, _ddd_backoff
     if response.status_code == 429:
         retry_after = int(response.headers.get("Retry-After", 5))
-        if service == "tmdb":
-            _tmdb_backoff = max(_tmdb_backoff, retry_after + 1)
-            wait = _tmdb_backoff
-        else:
-            _ddd_backoff = max(_ddd_backoff, retry_after + 1)
-            wait = _ddd_backoff
-        log.warning("⚠  %s rate-limited (429). Backing off %ds…", service.upper(), wait)
-        time.sleep(wait)
+        _backoff[service] = max(_backoff[service], retry_after + 1)
+        log.warning("⚠  %s rate-limited (429). Backing off %ds…", service.upper(), _backoff[service])
+        time.sleep(_backoff[service])
         return True
     # Successful request → decay backoff
-    if service == "tmdb" and _tmdb_backoff > 0:
-        _tmdb_backoff = max(0, _tmdb_backoff - 0.05)
-    elif service == "ddd" and _ddd_backoff > 0:
-        _ddd_backoff = max(0, _ddd_backoff - 0.05)
+    if _backoff[service] > 0:
+        _backoff[service] = max(0, _backoff[service] - 0.05)
     return False
 
 
@@ -104,7 +90,7 @@ TMDB_HEADERS = {
 def _tmdb_get(url: str, label: str = "") -> dict | None:
     """GET a TMDB URL with throttle, retry on 429, and error handling."""
     for attempt in range(3):
-        _throttle_tmdb()
+        _throttle("tmdb")
         try:
             r = requests.get(url, headers=TMDB_HEADERS, timeout=15)
         except requests.RequestException as exc:
@@ -166,7 +152,7 @@ def _ddd_get(url: str, label: str = "") -> dict | None:
     lost and needing a full re-attempt later).
     """
     for attempt in range(3):
-        _throttle_ddd()
+        _throttle("ddd")
         try:
             r = requests.get(url, headers=DDD_HEADERS, timeout=15)
         except requests.RequestException as exc:
@@ -229,9 +215,8 @@ def ddd_find_by_imdb(imdb_id: str, title_name: str, release_year: int | None = N
 
 # ── Wikidata helpers ────────────────────────────────────────
 
-_WD_DELAY = 1.0  # Wikidata rate limit: be conservative
-_last_wd = 0.0
 _WD_API = "https://www.wikidata.org/w/api.php"
+_WD_HEADERS = {"User-Agent": "FilmCompletionBot/1.0"}
 
 # Known reviewer QIDs for score normalization
 _REVIEWER_QIDS = {
@@ -242,33 +227,40 @@ _REVIEWER_QIDS = {
 }
 
 
-def _throttle_wikidata():
-    global _last_wd
-    elapsed = time.time() - _last_wd
-    if elapsed < _WD_DELAY:
-        time.sleep(_WD_DELAY - elapsed)
-    _last_wd = time.time()
+def _wikidata_get(params: dict, label: str = "") -> dict | None:
+    """GET the Wikidata API with throttle, retry on network errors/429.
+
+    Mirrors _tmdb_get/_ddd_get. Previously wikidata_get_entity had no
+    retry at all — a single 429 (which showed up within the first ~7
+    requests when Wikidata enrichment was first run against a real batch
+    of titles) permanently gave up on that title for the run, silently
+    leaving award/genre/review-score data missing with no error surfaced
+    beyond a log line.
+    """
+    for attempt in range(3):
+        _throttle("wikidata")
+        try:
+            r = requests.get(_WD_API, params=params, headers=_WD_HEADERS, timeout=15)
+        except requests.RequestException as exc:
+            log.warning("Wikidata %s network error: %s", label, exc)
+            time.sleep(2 ** attempt)
+            continue
+        if _handle_rate_limit(r, service="wikidata"):
+            continue  # retry after backoff
+        if r.status_code != 200:
+            log.warning("Wikidata %s → %s", label, r.status_code)
+            return None
+        return r.json()
+    log.warning("Wikidata %s failed after 3 attempts.", label)
+    return None
 
 
 def wikidata_get_entity(qid: str) -> dict | None:
     """Fetch a single Wikidata entity by QID."""
-    _throttle_wikidata()
-    try:
-        r = requests.get(
-            _WD_API,
-            params={"action": "wbgetentities", "ids": qid, "format": "json"},
-            headers={"User-Agent": "FilmCompletionBot/1.0"},
-            timeout=15,
-        )
-    except requests.RequestException as exc:
-        log.warning("Wikidata %s network error: %s", qid, exc)
+    data = _wikidata_get({"action": "wbgetentities", "ids": qid, "format": "json"}, qid)
+    if data is None:
         return None
-    if r.status_code != 200:
-        log.warning("Wikidata %s → %s", qid, r.status_code)
-        return None
-    data = r.json()
-    entities = data.get("entities", {})
-    return entities.get(qid)
+    return data.get("entities", {}).get(qid)
 
 
 def wikidata_get_labels(qids: list[str]) -> dict[str, str]:
@@ -280,27 +272,16 @@ def wikidata_get_labels(qids: list[str]) -> dict[str, str]:
     labels = {}
     for i in range(0, len(qids), 50):
         batch = qids[i : i + 50]
-        _throttle_wikidata()
-        try:
-            r = requests.get(
-                _WD_API,
-                params={
-                    "action": "wbgetentities",
-                    "ids": "|".join(batch),
-                    "props": "labels",
-                    "languages": "en",
-                    "format": "json",
-                },
-                headers={"User-Agent": "FilmCompletionBot/1.0"},
-                timeout=15,
-            )
-        except requests.RequestException as exc:
-            log.warning("Wikidata batch labels error: %s", exc)
+        data = _wikidata_get({
+            "action": "wbgetentities",
+            "ids": "|".join(batch),
+            "props": "labels",
+            "languages": "en",
+            "format": "json",
+        }, f"batch labels ({len(batch)} qids)")
+        if data is None:
             continue
-        if r.status_code != 200:
-            log.warning("Wikidata batch labels → %s", r.status_code)
-            continue
-        for qid_key, ent in r.json().get("entities", {}).items():
+        for qid_key, ent in data.get("entities", {}).items():
             lbl = ent.get("labels", {}).get("en", {}).get("value")
             if lbl:
                 labels[qid_key] = lbl
@@ -522,13 +503,49 @@ CREATE TABLE IF NOT EXISTS title_review_scores (
 );
 CREATE INDEX IF NOT EXISTS idx_title_scores_tconst ON title_review_scores(tconst);
 
--- Unified genre mapping across IMDb, TMDB, and Wikidata
+-- Representation/assessment tests (from Wikidata P5021), e.g. Bechdel test,
+-- Vito Russo test, Mako Mori test. mainsnak = which test; qualifiers give
+-- the pass/fail result (P9259) and an optional methodology note (P1013).
+CREATE TABLE IF NOT EXISTS title_wikidata_assessments (
+    tconst          TEXT NOT NULL,
+    test_qid        TEXT NOT NULL,       -- e.g. Q4165246 (Bechdel test)
+    test_label      TEXT,                -- e.g. "Bechdel test"
+    result_qid      TEXT,                -- e.g. Q105773168 (passes) / fails
+    result_label    TEXT,                -- e.g. "passes" / "fails"
+    criterion_qid   TEXT,                -- P1013 qualifier, optional
+    criterion_label TEXT,
+    PRIMARY KEY (tconst, test_qid)
+);
+CREATE INDEX IF NOT EXISTS idx_wd_assessments_tconst ON title_wikidata_assessments(tconst);
+
+-- Thematic tags (from Wikidata P921 main subject + P180 depicts). Both
+-- properties are flat QID lists describing what a film is about/shows;
+-- merged into one table with a source column since they overlap heavily.
+CREATE TABLE IF NOT EXISTS title_wikidata_themes (
+    tconst      TEXT NOT NULL,
+    theme_qid   TEXT NOT NULL,
+    theme_label TEXT,
+    source      TEXT NOT NULL,          -- 'main_subject' (P921) or 'depicts' (P180)
+    PRIMARY KEY (tconst, theme_qid, source)
+);
+CREATE INDEX IF NOT EXISTS idx_wd_themes_tconst ON title_wikidata_themes(tconst);
+
+-- Unified genre mapping across IMDb, TMDB, and Wikidata. One source label
+-- can map to more than one canonical genre (e.g. Wikidata's "biographical
+-- drama film" -> Biography AND Drama), so canonical_name is part of the
+-- key rather than a single-valued column. Keyed on source_id (not
+-- source_label) because source_label is frequently just set equal to the
+-- canonical name itself and is NOT reliably distinct per source entry —
+-- many different Wikidata QIDs share the literal label "Horror", so a
+-- source_label-based key would silently collapse them into one row and
+-- drop the rest. source_id (QID / TMDB numeric id / the IMDb genre string
+-- itself) is what's actually unique per source.
 CREATE TABLE IF NOT EXISTS genre_mapping (
     canonical_name TEXT NOT NULL,       -- e.g. "Action"
     source         TEXT NOT NULL,       -- 'imdb' | 'tmdb' | 'wikidata'
-    source_id      TEXT,                -- TMDB genre id, Wikidata QID, or NULL for IMDb
-    source_label   TEXT NOT NULL,       -- original label from source
-    PRIMARY KEY (source, source_label)
+    source_id      TEXT NOT NULL,       -- TMDB genre id, Wikidata QID, or the IMDb genre string
+    source_label   TEXT NOT NULL,       -- human-readable label from source
+    PRIMARY KEY (source, source_id, canonical_name)
 );
 
 -- Pre-computed ML feature vectors for recommendation engine
@@ -640,22 +657,26 @@ def _merge_genres(imdb_csv: str | None, tmdb_list: list[dict]) -> list[str]:
     return merged
 
 
-def _merge_languages(imdb_akas_langs: list[str], tmdb_languages: list[dict]) -> str:
-    """Merge spoken languages from IMDb AKAs and TMDB into a JSON array."""
+def _merge_languages(tmdb_languages: list[dict]) -> str:
+    """Format TMDB's spoken_languages into a JSON array.
+
+    This used to also merge in title_akas.language codes, but that column
+    records what language an *alternate title variant* is registered
+    under (e.g. a Hindi-market title listing for an English-dialogue
+    film) — not what language is actually spoken in the film. Confirmed
+    on real data: this made The Godfather (English/Italian/Latin dialogue)
+    show ~29 "spoken languages" including Hindi, Croatian, Uzbek, and
+    Kazakh, sourced entirely from its international title-variant AKAs.
+    TMDB's spoken_languages field is already correctly curated for this.
+    """
     seen = set()
     result = []
-    # From TMDB (has both iso and english_name)
     for lang in tmdb_languages:
         iso = lang.get("iso_639_1", "")
         name = lang.get("english_name", lang.get("name", iso))
         if iso and iso.lower() not in seen:
             seen.add(iso.lower())
             result.append({"iso": iso, "name": name})
-    # From IMDb AKAs — just ISO codes, no friendly name available
-    for iso in imdb_akas_langs:
-        if iso and iso.lower() not in seen and iso != "\\N":
-            seen.add(iso.lower())
-            result.append({"iso": iso, "name": iso.upper()})
     return json.dumps(result, ensure_ascii=False)
 
 
@@ -711,14 +732,6 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
             tmdb_id = movies[0]["id"]
             detail = tmdb_movie_detail(tmdb_id)
 
-    # ── Get IMDb AKA languages ──
-    aka_langs = [
-        r["language"] for r in conn.execute(
-            "SELECT DISTINCT language FROM title_akas WHERE titleId = ? AND language IS NOT NULL",
-            (tconst,),
-        ).fetchall()
-    ]
-
     # ── Build enrichment record ──
     now = datetime.now(timezone.utc).isoformat()
 
@@ -726,7 +739,7 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
         collection = detail.get("belongs_to_collection") or {}
         tmdb_genres_list = detail.get("genres", [])
         merged_genres = _merge_genres(imdb_genres, tmdb_genres_list)
-        spoken_langs = _merge_languages(aka_langs, detail.get("spoken_languages", []))
+        spoken_langs = _merge_languages(detail.get("spoken_languages", []))
         wikidata_id = (detail.get("external_ids") or {}).get("wikidata_id")
 
         enrichment = {
@@ -805,7 +818,7 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
             "collection_name": None,
             "budget": None,
             "revenue": None,
-            "spoken_languages": _merge_languages(aka_langs, []),
+            "spoken_languages": _merge_languages([]),
             "tmdb_genres": "[]",
             "origin_country": "[]",
             "original_language": None,
@@ -822,7 +835,14 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
         if recs:
             conn.execute("DELETE FROM title_recommendations WHERE tconst = ?", (tconst,))
             for rec in recs:
-                rec_imdb = None  # We don't have IMDb IDs for recs without extra API calls
+                # Resolve the recommended film's own IMDb ID for free by
+                # checking whether it's already in our own enriched catalog
+                # (no extra TMDB call needed). Stays NULL if it isn't.
+                match = conn.execute(
+                    "SELECT tconst FROM title_enrichment WHERE tmdb_id = ?",
+                    (rec["id"],),
+                ).fetchone()
+                rec_imdb = match[0] if match else None
                 conn.execute(
                     """INSERT OR IGNORE INTO title_recommendations
                        (tconst, recommended_tconst, recommended_tmdb_id, title,
@@ -956,7 +976,7 @@ def enrich_title_wikidata(conn: sqlite3.Connection, tconst: str, *, force: bool 
         ceremony_qid = _wd_parse_qualifier(claim, "P805")
         year = _wd_parse_qualifier(claim, "P585")
         conn.execute(
-            """INSERT INTO title_awards
+            """INSERT OR IGNORE INTO title_awards
                (tconst, award_qid, award_label, result, ceremony_qid, ceremony_label, year)
                VALUES (?, ?, ?, 'won', ?, ?, ?)""",
             (tconst, award_qid, "", ceremony_qid, "", year),
@@ -972,7 +992,7 @@ def enrich_title_wikidata(conn: sqlite3.Connection, tconst: str, *, force: bool 
         ceremony_qid = _wd_parse_qualifier(claim, "P805")
         year = _wd_parse_qualifier(claim, "P585")
         conn.execute(
-            """INSERT INTO title_awards
+            """INSERT OR IGNORE INTO title_awards
                (tconst, award_qid, award_label, result, ceremony_qid, ceremony_label, year)
                VALUES (?, ?, ?, 'nominated', ?, ?, ?)""",
             (tconst, award_qid, "", ceremony_qid, "", year),
@@ -1034,6 +1054,62 @@ def enrich_title_wikidata(conn: sqlite3.Connection, tconst: str, *, force: bool 
 
     if scores_stored:
         log.info("  Wikidata: %d review scores stored.", scores_stored)
+
+    # ── P5021: Assessment tests (Bechdel test, Vito Russo test, etc.) ──
+    assessment_qids: set[str] = set()
+    assessment_claims = []
+    for claim in entity.get("claims", {}).get("P5021", []):
+        snak = claim.get("mainsnak", {})
+        test_qid = snak.get("datavalue", {}).get("value", {}).get("id")
+        if not test_qid:
+            continue
+        result_qid = _wd_parse_qualifier(claim, "P9259")
+        criterion_qid = _wd_parse_qualifier(claim, "P1013")
+        assessment_qids.add(test_qid)
+        if result_qid:
+            assessment_qids.add(result_qid)
+        if criterion_qid:
+            assessment_qids.add(criterion_qid)
+        assessment_claims.append((test_qid, result_qid, criterion_qid))
+
+    if assessment_claims:
+        labels = wikidata_get_labels(list(assessment_qids))
+        conn.execute("DELETE FROM title_wikidata_assessments WHERE tconst = ?", (tconst,))
+        for test_qid, result_qid, criterion_qid in assessment_claims:
+            conn.execute(
+                """INSERT OR IGNORE INTO title_wikidata_assessments
+                   (tconst, test_qid, test_label, result_qid, result_label,
+                    criterion_qid, criterion_label)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (tconst, test_qid, labels.get(test_qid, test_qid),
+                 result_qid, labels.get(result_qid, result_qid) if result_qid else None,
+                 criterion_qid, labels.get(criterion_qid, criterion_qid) if criterion_qid else None),
+            )
+        log.info("  Wikidata: %d assessment tests stored.", len(assessment_claims))
+
+    # ── P921 + P180: Thematic tags (main subject / depicts) ──
+    theme_qids: set[str] = set()
+    theme_claims = []
+    for prop, source in (("P921", "main_subject"), ("P180", "depicts")):
+        for claim in entity.get("claims", {}).get(prop, []):
+            snak = claim.get("mainsnak", {})
+            theme_qid = snak.get("datavalue", {}).get("value", {}).get("id")
+            if not theme_qid:
+                continue
+            theme_qids.add(theme_qid)
+            theme_claims.append((theme_qid, source))
+
+    if theme_claims:
+        labels = wikidata_get_labels(list(theme_qids))
+        conn.execute("DELETE FROM title_wikidata_themes WHERE tconst = ?", (tconst,))
+        for theme_qid, source in theme_claims:
+            conn.execute(
+                """INSERT OR IGNORE INTO title_wikidata_themes
+                   (tconst, theme_qid, theme_label, source)
+                   VALUES (?, ?, ?, ?)""",
+                (tconst, theme_qid, labels.get(theme_qid, theme_qid), source),
+            )
+        log.info("  Wikidata: %d thematic tags stored.", len(theme_claims))
 
     conn.commit()
     return True
@@ -1301,15 +1377,17 @@ _TMDB_GENRE_MAP = {
     53: "Thriller",
     10752: "War",
     37: "Western",
-    # TV-only genres
-    10759: "Action & Adventure",
+    # TV-only genres. Truly compound labels map to a tuple of canonical
+    # names instead of inventing a combined bucket (e.g. "Action & Adventure"
+    # sets both the Action and Adventure dimensions).
+    10759: ("Action", "Adventure"),
     10762: "Kids",
     10763: "News",
     10764: "Reality",
-    10765: "Sci-Fi & Fantasy",
+    10765: ("Science Fiction", "Fantasy"),
     10766: "Soap",
     10767: "Talk",
-    10768: "War & Politics",
+    10768: ("War", "Political"),
 }
 
 # Wikidata genre QID → canonical name
@@ -1348,7 +1426,7 @@ _WD_GENRE_MAP = {
     "Q17517379": "Animation",           # animated short film
     "Q28968258": "Animation",           # computer-animated film
     "Q17175676": "Animation",           # animated cartoon
-    "Q4765076":  "Documentary",         # animated documentary
+    "Q4765076":  ("Documentary", "Animation"),         # animated documentary
     "Q24925":    "Science Fiction",     # science fiction (general)
     "Q132311":   "Fantasy",             # fantasy (general)
     "Q25372":    "Drama",               # drama (general)
@@ -1363,12 +1441,12 @@ _WD_GENRE_MAP = {
     "Q36279":    "Biography",           # biography (general)
     # ── Sub-genres → nearest canonical parent ───────────────
     # Action sub-genres
-    "Q78461348": "Action",              # action-adventure film
-    "Q2678111":  "Action Comedy",       # action comedy film
-    "Q3990883":  "Action Thriller",     # action thriller
+    "Q78461348": ("Action", "Adventure"),              # action-adventure film
+    "Q2678111":  ("Action", "Comedy"),  # action comedy film
+    "Q3990883":  ("Action", "Thriller"), # action thriller
     "Q622310":   "Action",              # heroic bloodshed
     "Q845641":   "Action",              # Hong Kong action cinema
-    "Q20656232": "Action",              # science fiction action film
+    "Q20656232": ("Action", "Science Fiction"),              # science fiction action film
     # Adventure sub-genres
     "Q222639":   "Adventure",           # swashbuckler film
     "Q2096633":  "Adventure",           # pirate film
@@ -1381,7 +1459,7 @@ _WD_GENRE_MAP = {
     "Q1401416":  "Animation",           # computer animation
     # Comedy sub-genres
     "Q5778924":  "Dark Comedy",         # black comedy film
-    "Q860626":   "Romantic Comedy",     # romantic comedy
+    "Q860626":   ("Romance", "Comedy"), # romantic comedy
     "Q248583":   "Comedy",              # screwball comedy film
     "Q624771":   "Comedy",              # slapstick
     "Q17112331": "Comedy",              # slapstick film
@@ -1396,17 +1474,17 @@ _WD_GENRE_MAP = {
     "Q459435":   "Comedy",              # mockumentary
     "Q2991560":  "Comedy",              # sex comedy
     "Q95952108": "Comedy",              # social comedy film
-    "Q761469":   "Comedy",              # science fiction comedy
-    "Q1637212":  "Comedy",              # fantasy comedy
-    "Q1548170":  "Comedy",              # musical comedy
-    "Q95440291": "Comedy",              # fantasy comedy film
-    "Q118612349":"Romantic Comedy",     # romantic comedy film
-    "Q1033640":  "Romantic Comedy",     # love comedy
+    "Q761469":   ("Comedy", "Science Fiction"),              # science fiction comedy
+    "Q1637212":  ("Comedy", "Fantasy"),              # fantasy comedy
+    "Q1548170":  ("Comedy", "Musical"),              # musical comedy
+    "Q95440291": ("Comedy", "Fantasy"),              # fantasy comedy film
+    "Q118612349":("Romance", "Comedy"), # romantic comedy film
+    "Q1033640":  ("Romance", "Comedy"), # love comedy
     # Crime sub-genres
-    "Q1788980":  "Crime",               # crime comedy film
-    "Q113485322":"Crime",               # crime drama film
-    "Q19367312": "Crime",               # crime thriller film
-    "Q65966627": "Crime",               # crime thriller
+    "Q1788980":  ("Crime", "Comedy"),               # crime comedy film
+    "Q113485322":("Crime", "Drama"),               # crime drama film
+    "Q19367312": ("Crime", "Thriller"),               # crime thriller film
+    "Q65966627": ("Crime", "Thriller"),               # crime thriller
     "Q7444356":  "Crime",               # gangster film
     "Q33130924": "Crime",               # mafia film
     "Q496523":   "Heist",               # heist film
@@ -1415,7 +1493,7 @@ _WD_GENRE_MAP = {
     "Q2321734":  "Crime",               # police procedural
     "Q2101714":  "Crime",               # police film
     "Q109733630":"Crime",               # police procedural film
-    "Q9259710":  "Crime",               # crime documentary
+    "Q9259710":  ("Crime", "Documentary"),               # crime documentary
     "Q3907193":  "Crime",               # polar
     "Q1740789":  "Crime",               # poliziotteschi
     "Q5035283":  "Heist",               # caper story
@@ -1427,17 +1505,17 @@ _WD_GENRE_MAP = {
     "Q735478":   "Documentary",         # newsreel
     "Q1760864":  "Documentary",         # nature documentary
     "Q110593123":"Documentary",         # music documentary film
-    "Q116512806":"Documentary",         # historical documentary film
+    "Q116512806":("Documentary", "History"),         # historical documentary film
     "Q338632":   "Documentary",         # docu-soap
     "Q124425556":"Documentary",         # sports documentary
     "Q121742706":"Documentary",         # short documentary film
     "Q2670855":  "Documentary",         # travel documentary
     "Q430525":   "Documentary",         # concert film
     # Drama sub-genres
-    "Q104559206":"Drama",               # biographical drama film
+    "Q104559206":("Drama", "Biography"),               # biographical drama film
     "Q113930130":"Drama",               # biographical sports film
-    "Q65224847": "Drama",               # family drama film
-    "Q116514801":"Drama",               # historical drama film
+    "Q65224847": ("Drama", "Family"),               # family drama film
+    "Q116514801":("Drama", "History"),               # historical drama film
     "Q542475":   "Drama",               # period drama film
     "Q116513497":"Drama",               # period film
     "Q643873":   "Drama",               # legal drama
@@ -1449,29 +1527,29 @@ _WD_GENRE_MAP = {
     "Q7551110":  "Drama",               # social film
     "Q108102008":"Drama",               # psychological drama
     "Q63214877": "Drama",               # psychological drama film
-    "Q3038946":  "Drama",               # romantic drama
-    "Q117536422":"Drama",               # romantic drama film
+    "Q3038946":  ("Drama", "Romance"),               # romantic drama
+    "Q117536422":("Drama", "Romance"),               # romantic drama film
     "Q5814190":  "Drama",               # rural drama
     "Q5290180":  "Drama",               # domestic drama
     "Q102430127":"Drama",               # coming-of-age drama
-    "Q859369":   "Drama",               # comedy drama
-    "Q7168625":  "Drama",               # historical drama
-    "Q116456802":"Drama",               # war drama
+    "Q859369":   ("Drama", "Comedy"),               # comedy drama
+    "Q7168625":  ("Drama", "History"),               # historical drama
+    "Q116456802":("Drama", "War"),               # war drama
     "Q117830868":"Drama",               # sports drama
     "Q7210294":  "Drama",               # political drama
-    "Q29621749": "Drama",               # family drama
-    "Q110024700":"Drama",               # fantasy drama
+    "Q29621749": ("Drama", "Family"),               # family drama
+    "Q110024700":("Drama", "Fantasy"),               # fantasy drama
     "Q108528969":"Drama",               # space drama
-    "Q123777276":"Drama",               # musical drama
+    "Q123777276":("Drama", "Musical"),               # musical drama
     # Fantasy sub-genres
     "Q129558045":"Fantasy",             # fantasy epic film
-    "Q5855976":  "Fantasy",             # horror fantasy film
+    "Q5855976":  ("Fantasy", "Horror"),             # horror fantasy film
     "Q1128592":  "Fantasy",             # contemporary fantasy
     "Q326439":   "Fantasy",             # high fantasy
     "Q794912":   "Fantasy",             # dark fantasy
     "Q3332709":  "Fantasy",             # medieval fantasy
-    "Q603291":   "Fantasy",             # historical fantasy
-    "Q930383":   "Fantasy",             # romantic fantasy
+    "Q603291":   ("Fantasy", "History"),             # historical fantasy
+    "Q930383":   ("Fantasy", "Romance"),             # romantic fantasy
     "Q1080374":  "Fantasy",             # science fantasy
     "Q1188977":  "Fantasy",             # urban fantasy
     "Q1999690":  "Fantasy",             # sword and sorcery
@@ -1483,8 +1561,8 @@ _WD_GENRE_MAP = {
     "Q28192631": "History",             # Romanian historical film
     "Q1196408":  "History",             # historical fiction
     # Horror sub-genres
-    "Q108466999":"Horror",              # comedy horror film
-    "Q224700":   "Horror",              # comedy horror
+    "Q108466999":("Horror", "Comedy"),              # comedy horror film
+    "Q224700":   ("Horror", "Comedy"),              # comedy horror
     "Q853630":   "Slasher",             # slasher film
     "Q1538137":  "Horror",              # gore
     "Q909586":   "Horror",              # splatter film
@@ -1507,10 +1585,10 @@ _WD_GENRE_MAP = {
     "Q2137852":  "Horror",              # vampire film
     "Q5258881":  "Horror",              # werewolf film
     "Q3072049":  "Horror",              # zombie film
-    "Q1747837":  "Horror",              # zombie comedy
-    "Q10663882": "Horror",              # science fiction horror film
+    "Q1747837":  ("Horror", "Comedy"),              # zombie comedy
+    "Q10663882": ("Horror", "Science Fiction"),              # science fiction horror film
     "Q2448865":  "Horror",              # Lovecraftian horror
-    "Q12049743": "Horror",              # romantic horror film
+    "Q12049743": ("Horror", "Romance"),              # romantic horror film
     "Q109653432":"Horror",              # haunted house film (not in SPARQL but common)
     "Q112078206":"Horror",              # analog horror
     "Q116495775":"Horror",              # digital horror film
@@ -1528,10 +1606,10 @@ _WD_GENRE_MAP = {
     # Mystery sub-genres
     "Q6585139":  "Mystery",             # mystery fiction
     "Q1141200":  "Mystery",             # locked room mystery
-    "Q1093312":  "Mystery",             # historical mystery
+    "Q1093312":  ("Mystery", "History"),             # historical mystery
     "Q127339487":"Mystery",             # murder mystery
     # Romance sub-genres
-    "Q25230421": "Romance",             # Gothic romance film
+    "Q25230421": ("Romance", "Horror"),             # Gothic romance film
     "Q738473":   "Romance",             # romance (general)
     # Science Fiction sub-genres
     "Q468478":   "Science Fiction",     # space opera
@@ -1541,7 +1619,7 @@ _WD_GENRE_MAP = {
     "Q725757":   "Science Fiction",     # hard science fiction
     "Q904447":   "Science Fiction",     # military science fiction
     "Q944250":   "Science Fiction",     # social science fiction
-    "Q4686573":  "Science Fiction",     # adventure science fiction
+    "Q4686573":  ("Science Fiction", "Adventure"),     # adventure science fiction
     "Q2630193":  "Science Fiction",     # planetary romance
     "Q20443008": "Science Fiction",     # dystopian film
     "Q15062348": "Science Fiction",     # dystopian fiction
@@ -1569,9 +1647,9 @@ _WD_GENRE_MAP = {
     "Q109733294":"Thriller",            # erotic thriller film
     "Q123517983":"Thriller",            # domestic thriller
     "Q38608778": "Thriller",            # social thriller film
-    "Q16950433": "Thriller",            # comedy thriller
+    "Q16950433": ("Thriller", "Comedy"),            # comedy thriller
     "Q11304653": "Thriller",            # suspense film
-    "Q7362831":  "Thriller",            # romantic thriller
+    "Q7362831":  ("Thriller", "Romance"),            # romantic thriller
     "Q107397740":"Thriller",            # supernatural thriller
     # War sub-genres
     "Q4774498":  "War",                 # anti-war film
@@ -1587,11 +1665,11 @@ _WD_GENRE_MAP = {
     "Q4674071":  "Western",             # acid Western
     "Q78528852": "Western",             # contemporary Western film
     "Q4836991":  "Western",             # B western
-    "Q7433678":  "Western",             # science fiction Western
+    "Q7433678":  ("Western", "Science Fiction"),             # science fiction Western
     "Q4235011":  "Western",             # space Western
     "Q135246202":"Western",             # space Western film
     "Q775169":   "Western",             # Weird West
-    "Q108280930":"Western",             # horror western
+    "Q108280930":("Western", "Horror"),             # horror western
     "Q1278107":  "Western",             # Eastern
     "Q1504407":  "Western",             # Late Western
     # ── Distinct sub-genres (kept as own canonical name) ────
@@ -1697,7 +1775,254 @@ _WD_GENRE_MAP = {
     "Q6804274":  "Western",             # Australian Western
     "Q116771830":"Western",             # Goulash Western
     "Q116771781":"Western",             # Eurowestern
+    # ── Full Wikidata film-genre taxonomy sweep ─────────────
+    # Cross-referenced against the authoritative SPARQL query for every
+    # Wikidata item that is (a subclass of) "film genre" (Q201658) —
+    # 687 QIDs total. These 193 are the ones with an honest single- or
+    # multi-genre canonical match. The remaining ~250 (national film
+    # industries like Bollywood/Kannywood, production-format descriptors
+    # like "student film"/"home movie", art movements without a clear
+    # genre signal) are deliberately left unmapped rather than forced
+    # into a misleading bucket — origin_country already covers the
+    # national-industry case, and format isn't genre.
+    "Q129505087":   'Action',  # B-action
+    "Q129505165":   'Action',  # action epic film
+    "Q4797626":     'Action',  # arthouse action film
+    "Q20970492":    'Action',  # car-chase film
+    "Q16538713":    'Action',  # chase film
+    "Q129557109":   'Action',  # one-person army action film
+    "Q3461143":     'Adult',  # BDSM-themed film
+    "Q84041":       'Adult',  # Bavarian porn
+    "Q128151033":   'Adult',  # LGBT erotic film
+    "Q123851043":   'Adult',  # LGBTQ pornographic film
+    "Q123011518":   'Adult',  # Malayalam softcore pornography
+    "Q114051112":   'Adult',  # POV pornographic film
+    "Q4047254":     'Adult',  # Pornochanchada
+    "Q140380310":   'Adult',  # bisexual pornographic film
+    "Q4930081":     'Adult',  # blue film
+    "Q128145862":   'Adult',  # gay erotic film
+    "Q128145358":   'Adult',  # gay pornographic film
+    "Q125719481":   'Adult',  # lesbian pornographic film
+    "Q81746082":    'Adult',  # nudie-cutie
+    "Q125454281":   'Adult',  # porn misery
+    "Q16254232":    'Adult',  # pornographic parody film
+    "Q128155184":   'Adult',  # queer erotic film
+    "Q128150456":   'Adult',  # queer porn film
+    "Q2275499":     'Adult',  # sex film
+    "Q2145099":     'Adult',  # sex report film
+    "Q20649407":    'Adult',  # stag film
+    "Q129505324":   'Adventure',  # desert adventure film
+    "Q129505563":   'Adventure',  # dinosaur adventure film
+    "Q135437558":   'Adventure',  # jungle adventure film
+    "Q129505825":   'Adventure',  # mountain adventure film
+    "Q22981906":    'Adventure',  # treasure hunt film
+    "Q136465905":   'Animation',  # Chinese animated film
+    "Q136466138":   'Animation',  # South Korean animated film
+    "Q13377551":    'Animation',  # Soviet animated film
+    "Q332564":      'Animation',  # abstract animation film
+    "Q138831212":   'Animation',  # adult animated film
+    "Q85632254":    'Animation',  # animated film with LGBT character(s)
+    "Q108179271":   'Animation',  # arthouse animation
+    "Q849666":      'Animation',  # brickfilm
+    "Q4373044":     ('Animation', 'Adult'),  # cartoon pornography
+    "Q18089617":    'Animation',  # clay animation film
+    "Q124242658":   'Animation',  # drawn-on-film animated film
+    "Q124745294":   'Animation',  # isekai anime film
+    "Q25110269":    'Animation',  # live-action/animated film
+    "Q863402":      'Animation',  # machinima
+    "Q116771444":   'Animation',  # paint-on-glass animation film
+    "Q25405194":    'Animation',  # puppetoon animated film
+    "Q20089346":    ('Animation', 'Science Fiction'),  # science fiction animation
+    "Q103925569":   ('Animation', 'Science Fiction'),  # science fiction anime
+    "Q28968511":    'Animation',  # traditionally animated film
+    "Q83646243":    'Animation',  # western animation
+    "Q19952560":    'Comedy',  # American comedy film
+    "Q4971312":     'Comedy',  # British comedy film
+    "Q120205248":   'Comedy',  # Comedia picaresca
+    "Q18331260":    'Comedy',  # French comedy film
+    "Q5769572":     ('Comedy', 'Adult'),  # Mexican sex comedy
+    "Q105813043":   'Comedy',  # Portuguese comedy film
+    "Q116680333":   'Comedy',  # absurdist comedy film
+    "Q3072035":     'Comedy',  # barracks comedy film
+    "Q129505924":   'Comedy',  # body swap comedy
+    "Q18398246":    'Comedy',  # bromantic comedy
+    "Q21572790":    'Comedy',  # comedia ranchera
+    "Q56296585":    'Comedy',  # comedy of error
+    "Q10505214":    ('Comedy', 'Adult'),  # comedy porn film
+    "Q6729489":     ('Comedy', 'Crime'),  # mafia comedy film
+    "Q135301237":   'Comedy',  # raunchy comedy film
+    "Q138603203":   'Comedy',  # satirical film
+    "Q3745430":     'Comedy',  # satirical film or television program
+    "Q7514732":     'Comedy',  # silent comedy
+    "Q131208975":   'Comedy',  # street comedy
+    "Q127738803":   'Comedy',  # teen comedy film
+    "Q5578091":     'Crime',  # Gokudō
+    "Q2273331":     'Crime',  # serial killer film
+    "Q124391280":   'Documentary',  # Danish sex documentary film
+    "Q137682494":   'Documentary',  # LGBTQ+ documentary film
+    "Q116763393":   'Documentary',  # animals documentary
+    "Q21028464":    'Documentary',  # ecological documentary
+    "Q116777134":   'Documentary',  # environmental documentary
+    "Q11356864":    'Documentary',  # essay film
+    "Q1371394":     'Documentary',  # ethnographic film
+    "Q140045034":   'Documentary',  # food documentary film
+    "Q140045038":   'Documentary',  # political documentary film
+    "Q8812380":     'Documentary',  # pseudo-documentary
+    "Q116777250":   'Documentary',  # science documentary
+    "Q4461646":     'Documentary',  # travelogue
+    "Q138036418":   'Documentary',  # youth documentary
+    "Q2665147":     'Experimental',  # French avant-garde cinema
+    "Q3677211":     'Experimental',  # German avant-garde cinema
+    "Q107324856":   'Experimental',  # Modernist film
+    "Q3677207":     'Experimental',  # Russian avant-garde cinema
+    "Q3677205":     'Experimental',  # avant-garde silent film
+    "Q17093751":    'Experimental',  # non-narrative film
+    "Q2973217":     'Experimental',  # structural film
+    "Q1190502":     'Experimental',  # surrealist film
+    "Q2007999":     'Experimental',  # underground film
+    "Q682010":      'Experimental',  # video art
+    "Q580013":      'Exploitation',  # Bruceploitation
+    "Q5872891":     'Exploitation',  # Hixploitation
+    "Q112483357":   'Exploitation',  # Kongsploitation
+    "Q4044177":     'Exploitation',  # Mexploitation
+    "Q7116678":     'Exploitation',  # Ozploitation film
+    "Q1412580":     'Exploitation',  # Pinky Violence
+    "Q66425231":    'Exploitation',  # Redsploitation
+    "Q1092361":     'Exploitation',  # Turksploitation
+    "Q5768328":     'Exploitation',  # hippie exploitation film
+    "Q1550219":     'Exploitation',  # mo lei tau
+    "Q96405489":    'Exploitation',  # sharksploitation
+    "Q24905792":    'Exploitation',  # vansploitation
+    "Q18450913":    'Family',  # high school film
+    "Q11857634":    'Fantasy',  # animal fantasy
+    "Q1957385":     'Fantasy',  # cinematic fairy tale
+    "Q133454450":   'Fantasy',  # fantastique film
+    "Q30897106":    'Fantasy',  # phantasmagoria
+    "Q3492614":     'Fantasy',  # space fantasy
+    "Q137392233":   'Fantasy',  # teen fantasy film
+    "Q116497340":   'Film Noir',  # Nordic noir film
+    "Q114729802":   'Film Noir',  # Welsh noir film
+    "Q122942591":   ('Film Noir', 'Horror'),  # horror noir
+    "Q2421031":     'Film Noir',  # neo-noir
+    "Q34848596":    'Film Noir',  # neon noir
+    "Q20656352":    'History',  # alternate history film
+    "Q1433443":     'History',  # sword-and-sandal film
+    "Q16247268":    'Horror',  # Bollywood horror film
+    "Q60791959":    'Horror',  # British horror cinema
+    "Q5005883":     'Horror',  # Chinese horror film
+    "Q23044991":    'Horror',  # Finnish horror film
+    "Q5551875":     'Horror',  # German underground horror
+    "Q16249176":    'Horror',  # Indian ghost movie
+    "Q110269801":   'Horror',  # Indonesian horror film
+    "Q116778904":   'Horror',  # J-Splatter
+    "Q5620056":     'Horror',  # Korean horror film
+    "Q21001900":    'Horror',  # Mexican horror film
+    "Q116394292":   'Horror',  # Southern Gothic film
+    "Q10674355":    'Horror',  # Spanish horror film
+    "Q110269805":   'Horror',  # Thai horror film
+    "Q139074902":   'Horror',  # analog horror film
+    "Q97191621":    'Horror',  # art horror film
+    "Q4925568":     ('Horror', 'Exploitation'),  # blaxploitation horror film
+    "Q109653422":   'Horror',  # costume horror film
+    "Q109653474":   'Horror',  # false snuff
+    "Q116255614":   'Horror',  # horror anthology film
+    "Q5905225":     'Horror',  # horror films of Cambodia
+    "Q116375520":   'Horror',  # horror of Armageddon
+    "Q5905132":     'Horror',  # horror of demonic
+    "Q5905136":     'Horror',  # horror of personality
+    "Q116784146":   'Horror',  # kaidan eiga
+    "Q109626272":   'Horror',  # natural horror film
+    "Q1377546":     ('Horror', 'Exploitation'),  # nunsploitation
+    "Q112913148":   'Horror',  # postmodern horror film
+    "Q131353969":   'Horror',  # psychological horror film or television program
+    "Q123291714":   'Horror',  # religious horror
+    "Q109653402":   'Horror',  # sex horror film
+    "Q644437":      'Horror',  # snuff film
+    "Q116495722":   'Horror',  # techno-horror film
+    "Q2445146":     'Horror',  # torture horror film
+    "Q5769586":     'Horror',  # vampire film in France
+    "Q5769580":     'Horror',  # vampire film in Germany
+    "Q5769589":     'Horror',  # vampire film in Italy
+    "Q5769592":     'Horror',  # vampire film in Mexico
+    "Q5769583":     'Horror',  # vampire film in Spain
+    "Q116784175":   'Horror',  # yokai eiga
+    "Q1523808":     'Musical',  # Schlagerfilm
+    "Q4484381":     'Musical',  # ballet film
+    "Q6942568":     'Musical',  # musical short
+    "Q16909344":    'Musical',  # opera film
+    "Q7097859":     'Musical',  # operetta film
+    "Q4453959":     'Musical',  # television ballet
+    "Q116680132":   'Mystery',  # whodunit film
+    "Q7379160":     'Romance',  # Rumberas film
+    "Q127738976":   'Romance',  # teen romance film
+    "Q116680334":   'Science Fiction',  # alien invasion film
+    "Q108084492":   'Science Fiction',  # arthouse science fiction film
+    "Q109733685":   'Science Fiction',  # space exploration film
+    "Q64705787":    'Science Fiction',  # spacesuit film
+    "Q2973181":     'Science Fiction',  # speculative fiction film
+    "Q108202399":   'Sports',  # cheerleading film
+    "Q7645884":     'Sports',  # surf film
+    "Q111280422":   'Sports',  # triathlon films
+    "Q108202384":   'Sports',  # women's association football film
+    "Q122360343":   'Thriller',  # psychological film
+    "Q3990885":     'Thriller',  # religious thriller
+    "Q6722594":     'War',  # Euro War
+    "Q131393611":   ('War', 'Comedy'),  # war comedy film
+    "Q129557010":   'War',  # war epic film
+    "Q5461696":     'Western',  # Florida Western
+    "Q12594828":    'Western',  # Manchurian Western
+    "Q116771790":   'Western',  # Paella Western
+    "Q116771780":   'Western',  # Sauerkraut Western
+    "Q3964134":     'Western',  # Soy Western
+    "Q56345535":    'Western',  # Trio Western
+    "Q8066387":     'Western',  # Zapata Western
+    "Q5905668":     'Western',  # horse opera
+    "Q26268098":    'Western',  # ostern
+    # ── Discovered live once the Wikidata batch grew past the original
+    # 687-QID reference taxonomy — genre tagged via P136 isn't limited to
+    # items formally classified as a "film genre" subclass, so new QIDs
+    # keep surfacing as more titles get scraped. Confirmed against real
+    # scraped data, not the static reference list.
+    "Q128758":    "Comedy",              # satire
+    "Q7225114":   "Comedy",              # political satire
+    "Q7311396":   "Comedy",              # religious satire
+    "Q7696995":   "Comedy",              # comedy television program
+    "Q53094":     "Comedy",              # black comedy
+    "Q53911753":  "Fantasy",             # isekai
+    "Q15637301":  ("Animation", "Fantasy"),      # fantasy anime and manga
+    "Q104623124": ("Animation", "Supernatural"), # supernatural anime
+    "Q186424":    "Mystery",             # detective fiction
+    "Q5937792":   "Crime",               # crime fiction
+    "Q21010853":  "Drama",               # drama fiction
+    "Q2975633":   "Coming-of-Age",       # coming-of-age fiction
+    "Q224989":    "History",             # alternate history
+    "Q2447078":   "Science Fiction",     # alien invasion
+    "Q1077883":   "Science Fiction",     # biopunk
+    "Q2561438":   "Drama",               # slice of life
+    "Q192881":    "Drama",               # tragicomedy
+    "Q80930":     "Drama",               # tragedy
+    "Q3072043":   "Musical",             # dance film
+    "Q3072039":   "Drama",               # trial film
+    "Q3745429":   "Action",              # ninja film
+    "Q1776156":   "Action",              # girls with guns
+    "Q5442753":   "Buddy Film",          # female buddy film
+    "Q5897543":   "Crime",               # hood film
+    "Q279060":    "Adventure",           # robinsonade
+    "Q102706436": "Fantasy",             # magic realist film
+    "Q20649626":  "Horror",              # "list of holiday horror films" —
+                                          # a Wikidata list-article QID used
+                                          # as a genre tag, not a genre item
+                                          # itself; the one film carrying it
+                                          # (Silent Night, Deadly Night) is
+                                          # genuinely a holiday horror film.
+    # Deliberately left unmapped — not genre concepts, same reasoning as
+    # the original ~250: Q11298267 gambling film, Q121432339 huis-clos
+    # film, Q12912091 fiction film, Q132803402 white savior film,
+    # Q16861950 mysticism, Q2116008 psychological experiment, Q21192427
+    # crossover fiction, Q21401869 flashback film, Q52162262 film based on
+    # a literary work, Q52207310 film based on book, Q60753838 screenlife.
 }
+
 
 
 def populate_genre_mapping(conn: sqlite3.Connection):
@@ -1722,21 +2047,27 @@ def populate_genre_mapping(conn: sqlite3.Connection):
             (canonical, genre, genre),
         )
 
-    # TMDB genres (movie + TV)
+    # TMDB genres (movie + TV). A value may be a single name or a tuple of
+    # names for genuinely compound labels (e.g. "Action & Adventure" ->
+    # both Action and Adventure) — one row per canonical name either way.
     for tmdb_id, name in _TMDB_GENRE_MAP.items():
-        canonical = GENRE_ALIAS.get(name, name)
-        conn.execute(
-            "INSERT OR IGNORE INTO genre_mapping (canonical_name, source, source_id, source_label) VALUES (?, 'tmdb', ?, ?)",
-            (canonical, str(tmdb_id), name),
-        )
+        label = name if isinstance(name, str) else " & ".join(name)
+        for raw in (name,) if isinstance(name, str) else name:
+            canonical = GENRE_ALIAS.get(raw, raw)
+            conn.execute(
+                "INSERT OR IGNORE INTO genre_mapping (canonical_name, source, source_id, source_label) VALUES (?, 'tmdb', ?, ?)",
+                (canonical, str(tmdb_id), label),
+            )
 
-    # Wikidata genres
+    # Wikidata genres — same one-or-many handling.
     for qid, name in _WD_GENRE_MAP.items():
-        canonical = GENRE_ALIAS.get(name, name)
-        conn.execute(
-            "INSERT OR IGNORE INTO genre_mapping (canonical_name, source, source_id, source_label) VALUES (?, 'wikidata', ?, ?)",
-            (canonical, qid, name),
-        )
+        label = name if isinstance(name, str) else " / ".join(name)
+        for raw in (name,) if isinstance(name, str) else name:
+            canonical = GENRE_ALIAS.get(raw, raw)
+            conn.execute(
+                "INSERT OR IGNORE INTO genre_mapping (canonical_name, source, source_id, source_label) VALUES (?, 'wikidata', ?, ?)",
+                (canonical, qid, label),
+            )
 
     count = conn.execute("SELECT COUNT(*) FROM genre_mapping").fetchone()[0]
     conn.commit()
@@ -2289,38 +2620,38 @@ def main():
         epilog="""
 Examples:
   # See what's enriched and what remains
-  python 05_enrich.py --status
+  python pipeline/enrich.py --status
 
   # Enrich specific titles/persons
-  python 05_enrich.py --titles tt0120338 tt0093773
-  python 05_enrich.py --persons nm0000138 nm0000093
+  python pipeline/enrich.py --titles tt0120338 tt0093773
+  python pipeline/enrich.py --persons nm0000138 nm0000093
 
   # Enrich all watched titles / persons from watched titles
-  python 05_enrich.py --batch-titles
-  python 05_enrich.py --batch-persons
+  python pipeline/enrich.py --batch-titles
+  python pipeline/enrich.py --batch-persons
 
   # Expand: enrich filmographies of known persons, then their cast, repeat
-  python 05_enrich.py --expand
-  python 05_enrich.py --expand --batch-size 1000
+  python pipeline/enrich.py --expand
+  python pipeline/enrich.py --expand --batch-size 1000
 
   # All remaining movies in the DB (by popularity)
-  python 05_enrich.py --all-movies --batch-size 1000
+  python pipeline/enrich.py --all-movies --batch-size 1000
 
   # Full autopilot: watched → persons → expand → all movies
-  python 05_enrich.py --auto
+  python pipeline/enrich.py --auto
 
   # Wikidata enrichment (genres, awards, review scores)
-  python 05_enrich.py --batch-wikidata
-  python 05_enrich.py --batch-wikidata --batch-size 100
+  python pipeline/enrich.py --batch-wikidata
+  python pipeline/enrich.py --batch-wikidata --batch-size 100
 
   # Populate genre mapping across IMDb/TMDB/Wikidata
-  python 05_enrich.py --genres
+  python pipeline/enrich.py --genres
 
   # Compute composite IMDb+TMDB ratings
-  python 05_enrich.py --composite
+  python pipeline/enrich.py --composite
 
   # Preview without API calls
-  python 05_enrich.py --expand --dry-run
+  python pipeline/enrich.py --expand --dry-run
 
 Rate limits:
   TMDB: ~4 req/s (40 per 10s). Each person = 2 calls, each title = 2-4 calls.

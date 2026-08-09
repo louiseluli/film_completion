@@ -2,6 +2,10 @@
 Verify database integrity and print summary statistics.
 """
 import sqlite3
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from config import DB_PATH, DB_TABLES
 

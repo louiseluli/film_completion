@@ -13,6 +13,9 @@ import sys
 import time
 import urllib.request
 from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from config import IMDB_BASE_URL, IMDB_DATASETS, RAW_DIR
 
