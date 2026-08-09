@@ -21,7 +21,7 @@ class TestTasteClusters:
         for i in range(10, 25):
             tconst = f"tt{i:07d}"
             in_memory_db.execute(
-                "INSERT INTO titles VALUES (?,?,?,?,?,?,?,?,?,?,NULL)",
+                "INSERT INTO titles VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (tconst, f"Title {i}", f"Title {i}", "movie", 0, 2000 + i, None, 100, "Drama", 1),
             )
             in_memory_db.execute(
@@ -82,7 +82,7 @@ class TestTasteClusters:
         for i in range(10, 25):
             tconst = f"tt{i:07d}"
             in_memory_db.execute(
-                "INSERT OR IGNORE INTO titles VALUES (?,?,?,?,?,?,?,?,?,?,NULL)",
+                "INSERT OR IGNORE INTO titles VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (tconst, f"Title {i}", f"Title {i}", "movie", 0, 2000 + i, None, 100, "Drama", 1),
             )
             in_memory_db.execute(

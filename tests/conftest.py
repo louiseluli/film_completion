@@ -57,8 +57,7 @@ def in_memory_db() -> sqlite3.Connection:
             endYear INTEGER,
             runtimeMinutes INTEGER,
             genres TEXT,
-            isWatched INTEGER DEFAULT 0,
-            watched_at TEXT
+            isWatched INTEGER DEFAULT 0
         );
 
         CREATE TABLE ratings (
@@ -188,7 +187,7 @@ def in_memory_db() -> sqlite3.Connection:
 
     # ── Sample data ──
     conn.executemany(
-        "INSERT INTO titles VALUES (?,?,?,?,?,?,?,?,?,?,NULL)",
+        "INSERT INTO titles VALUES (?,?,?,?,?,?,?,?,?,?)",
         SAMPLE_TITLES,
     )
     conn.executemany(

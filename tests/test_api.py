@@ -29,8 +29,7 @@ def _seed_test_db(db_path: str) -> None:
             endYear INTEGER,
             runtimeMinutes INTEGER,
             genres TEXT,
-            isWatched INTEGER DEFAULT 0,
-            watched_at TEXT
+            isWatched INTEGER DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS ratings (
@@ -178,7 +177,7 @@ def _seed_test_db(db_path: str) -> None:
         ("tt0000004", "Delta Movie", "Delta Movie", "movie", 0, 2015, None, 100, "Musical,Drama", 0),
     ]
     conn.executemany(
-        "INSERT OR IGNORE INTO titles VALUES (?,?,?,?,?,?,?,?,?,?,NULL)",
+        "INSERT OR IGNORE INTO titles VALUES (?,?,?,?,?,?,?,?,?,?)",
         titles,
     )
     conn.executemany(

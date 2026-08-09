@@ -115,9 +115,6 @@ def _migrate_v2(conn: sqlite3.Connection) -> None:
     _safe_add_column(conn, "title_features", "nn_embedding", "BLOB")
     _safe_add_column(conn, "title_features", "watch2vec", "BLOB")
 
-    # watched_at on titles
-    _safe_add_column(conn, "titles", "watched_at", "TEXT")
-
     log.info("Migration v2 applied: user tables, feature columns, search index")
 
 
@@ -152,11 +149,32 @@ def _migrate_v3(conn: sqlite3.Connection) -> None:
     log.info("Migration v3 applied: title_genres backfilled with %d rows", count)
 
 
+def _migrate_v4(conn: sqlite3.Connection) -> None:
+    """v4: Drop titles.watched_at — dead column, never populated.
+
+    It was meant to hold a per-title "date watched", fed from IMDb's "Date
+    Rated" CSV export column via parse_user_csv.import_watch_dates(), but
+    that function was never actually called anywhere. Confirmed by the
+    user it should be removed rather than fixed: their watch history spans
+    a lifetime, while IMDb's "Date Rated" only reflects recent rating
+    activity — so even a working import would only be accurate for a
+    fraction of titles. isWatched remains the real, correctly-populated
+    watched flag used throughout the app.
+    """
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(titles)").fetchall()}
+    if "watched_at" in cols:
+        conn.execute("ALTER TABLE titles DROP COLUMN watched_at")
+        log.info("Migration v4 applied: dropped titles.watched_at")
+    else:
+        log.info("Migration v4 applied: titles.watched_at already absent")
+
+
 # ── Migration registry ───────────────────────────────────
 
 _MIGRATIONS = {
     2: _migrate_v2,
     3: _migrate_v3,
+    4: _migrate_v4,
 }
 
 

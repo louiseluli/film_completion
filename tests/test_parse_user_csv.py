@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from parse_user_csv import load_watched_tconsts, load_watched_with_dates
+from parse_user_csv import load_watched_tconsts
 
 
 def _write_csv(path, header: str, rows: list[str]) -> str:
@@ -48,23 +48,3 @@ class TestLoadWatchedTconsts:
             watched = load_watched_tconsts(csv_path)
         assert watched == set()
         assert any("zero watched tconsts" in r.message for r in caplog.records)
-
-
-class TestLoadWatchedWithDates:
-    def test_loads_valid_csv(self, tmp_path):
-        csv_path = _write_csv(
-            tmp_path / "ratings.csv",
-            "Const,Your Rating,Date Rated,Title",
-            ["tt0000001,8,2024-01-01,Alpha Movie"],
-        )
-        result = load_watched_with_dates(csv_path)
-        assert result == {"tt0000001": "2024-01-01"}
-
-    def test_missing_const_column_raises(self, tmp_path):
-        csv_path = _write_csv(
-            tmp_path / "ratings.csv",
-            "Title ID,Your Rating,Date Rated,Title",
-            ["tt0000001,8,2024-01-01,Alpha Movie"],
-        )
-        with pytest.raises(ValueError, match="Const"):
-            load_watched_with_dates(csv_path)
