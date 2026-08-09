@@ -1287,7 +1287,7 @@ def _get_award_winners(
             FROM title_awards ta
             JOIN titles t ON t.tconst = ta.tconst
             JOIN ratings r ON r.tconst = t.tconst
-            WHERE ta.result = 'win'
+            WHERE ta.result = 'won'
               AND t.isWatched = 0
               AND t.titleType IN ('movie', 'tvMovie')
               AND r.numVotes >= 1000

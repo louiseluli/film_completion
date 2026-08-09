@@ -7,6 +7,7 @@ import pytest
 from recommender import (
     _compute_match_reasons,
     _find_unwatched_candidates,
+    _get_award_winners,
     _load_features_for,
     get_personalised_recommendations,
     get_similar,
@@ -177,6 +178,38 @@ class TestFindUnwatchedCandidatesPerformance:
             for _ in range(5)
         ]
         assert len(set(samples)) > 1, "all 5 calls returned an identical candidate set"
+
+
+class TestGetAwardWinners:
+    """Regression coverage for: _get_award_winners filtered on
+    ta.result = 'win', but title_awards.result actually stores 'won' or
+    'nominated' (confirmed elsewhere this session — the same bug was
+    already fixed once in build_features.py's _build_quality_vectors).
+    Since no row ever has result='win', the "Award winners" home-page
+    section has always returned zero results in production, silently."""
+
+    def test_finds_unwatched_award_winner(self, in_memory_db):
+        # tt0000003 is unwatched with numVotes=25000 (see conftest.SAMPLE_TITLES).
+        in_memory_db.execute(
+            "INSERT INTO title_awards (tconst, award_label, result) VALUES (?, ?, ?)",
+            ("tt0000003", "Best Picture", "won"),
+        )
+        in_memory_db.commit()
+
+        results = _get_award_winners(in_memory_db, watched={"tt0000001", "tt0000002"}, n=5)
+
+        assert any(r["tconst"] == "tt0000003" for r in results)
+
+    def test_nominated_result_is_excluded(self, in_memory_db):
+        in_memory_db.execute(
+            "INSERT INTO title_awards (tconst, award_label, result) VALUES (?, ?, ?)",
+            ("tt0000004", "Best Picture", "nominated"),
+        )
+        in_memory_db.commit()
+
+        results = _get_award_winners(in_memory_db, watched=set(), n=5)
+
+        assert not any(r["tconst"] == "tt0000004" for r in results)
 
 
 class TestGetPersonalisedRecommendations:
