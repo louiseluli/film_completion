@@ -24,7 +24,10 @@ function PersonDeathSection({ person, nconst, onRefresh }) {
   const handleEnrich = async () => {
     setEnriching(true);
     try {
-      await enrichCinemorguePerson(nconst);
+      // force=true once data already exists — otherwise "Refresh" was a
+      // silent no-op, since the scraper always skipped already-scraped
+      // pages regardless of what the button was labeled.
+      await enrichCinemorguePerson(nconst, hasCinemorgue);
       if (onRefresh) onRefresh();
     } catch (e) {
       console.error("Cinemorgue person enrichment failed:", e);

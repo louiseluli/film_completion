@@ -184,7 +184,9 @@ function DeathSection({ deaths, tconst, onEnrich }) {
   const handleEnrich = async () => {
     setEnriching(true);
     try {
-      await enrichCinemorgueTitle(tconst);
+      // force=true once data already exists, otherwise the scraper always
+      // skips an already-scraped page and this button would do nothing.
+      await enrichCinemorgueTitle(tconst, hasCinemorgue);
       if (onEnrich) onEnrich();
     } catch (e) {
       console.error("Cinemorgue enrichment failed:", e);
@@ -268,12 +270,21 @@ function DeathSection({ deaths, tconst, onEnrich }) {
 
   return (
     <div className="bg-fc-card border border-fc-border rounded-xl p-6">
-      <h2 className="font-display text-xl text-fc-text mb-4 flex items-center gap-2">
-        💀 Character Deaths
-        <span className="text-sm font-normal text-fc-text-sec">
-          ({deaths.length})
-        </span>
-      </h2>
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="font-display text-xl text-fc-text flex items-center gap-2">
+          💀 Character Deaths
+          <span className="text-sm font-normal text-fc-text-sec">
+            ({deaths.length})
+          </span>
+        </h2>
+        <button
+          onClick={handleEnrich}
+          disabled={enriching}
+          className="text-xs bg-fc-bg-sec border border-fc-border rounded-lg px-3 py-1.5 text-fc-text-sec hover:text-fc-gold hover:border-fc-gold/30 transition-colors cursor-pointer disabled:opacity-50"
+        >
+          {enriching ? "Updating…" : "🔄 Refresh"}
+        </button>
+      </div>
 
       <div className="space-y-4">
         {maleDeaths.length > 0 && <DeathGroup label="Male Deaths" items={maleDeaths} />}
@@ -878,6 +889,54 @@ export default function TitleDetail() {
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* TMDB Recommendations — a separate, independent source from our
+          own "Similar Films" algorithmic engine above. */}
+      {title.recommendations && title.recommendations.length > 0 && (
+        <div className="bg-fc-card border border-fc-border rounded-xl p-6">
+          <h2 className="font-display text-xl text-fc-text mb-4">
+            You Might Also Like
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {title.recommendations.map((rec, i) => {
+              const card = (
+                <div className="flex gap-3 p-3 rounded-lg border border-fc-border hover:border-fc-gold/30 hover:bg-fc-card-hover transition-all group">
+                  {rec.posterUrl && (
+                    <img
+                      src={rec.posterUrl}
+                      alt=""
+                      className="w-12 h-[72px] object-cover rounded flex-shrink-0"
+                      loading="lazy"
+                    />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-sm font-display text-fc-text group-hover:text-fc-gold transition-colors line-clamp-1">
+                      {rec.title}
+                    </h3>
+                    {rec.voteAverage != null && (
+                      <p className="text-xs text-fc-text-sec mt-0.5">
+                        ★ {rec.voteAverage.toFixed(1)}
+                      </p>
+                    )}
+                    {rec.isWatched && (
+                      <span className="inline-block mt-1 text-[10px] bg-fc-gold/10 text-fc-gold px-1.5 py-0.5 rounded">
+                        Watched
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+              return rec.tconst ? (
+                <Link key={`${rec.title}-${i}`} to={`/title/${rec.tconst}`}>
+                  {card}
+                </Link>
+              ) : (
+                <div key={`${rec.title}-${i}`}>{card}</div>
+              );
+            })}
+          </div>
         </div>
       )}
 

@@ -119,12 +119,12 @@ export function enrichPerson(nconst) {
   return request(`${BASE}/enrich/person/${nconst}`, { method: "POST" });
 }
 
-export function enrichCinemorgueTitle(tconst) {
-  return request(`${BASE}/enrich/cinemorgue/title/${tconst}`, { method: "POST" });
+export function enrichCinemorgueTitle(tconst, force = false) {
+  return request(`${BASE}/enrich/cinemorgue/title/${tconst}?force=${force}`, { method: "POST" });
 }
 
-export function enrichCinemorguePerson(nconst) {
-  return request(`${BASE}/enrich/cinemorgue/person/${nconst}`, { method: "POST" });
+export function enrichCinemorguePerson(nconst, force = false) {
+  return request(`${BASE}/enrich/cinemorgue/person/${nconst}?force=${force}`, { method: "POST" });
 }
 
 // ─── Browse by Keyword / Trigger ───

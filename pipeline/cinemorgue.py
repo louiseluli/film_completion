@@ -678,7 +678,7 @@ def _match_nconst(conn: sqlite3.Connection, actor_name: str) -> str | None:
 
 # ── Enrichment Functions ─────────────────────────────────
 
-def enrich_title_deaths(conn: sqlite3.Connection, tconst: str) -> int:
+def enrich_title_deaths(conn: sqlite3.Connection, tconst: str, *, force: bool = False) -> int:
     """Scrape Cinemorgue for a given title and store character deaths.
 
     Returns the number of death entries stored.
@@ -688,8 +688,12 @@ def enrich_title_deaths(conn: sqlite3.Connection, tconst: str) -> int:
         log.debug("No Cinemorgue page found for %s", tconst)
         return 0
 
-    # Check if already scraped
-    if conn.execute(
+    # Check if already scraped. Skipped under force=True, e.g. for a
+    # user-triggered "Refresh" button — the wiki page may have been edited
+    # since our last scrape (new cast deaths added, etc). Without this,
+    # the button was a silent no-op for any already-scraped page: it
+    # always hit this early return regardless of what the caller wanted.
+    if not force and conn.execute(
         "SELECT 1 FROM cinemorgue_scraped WHERE page_name = ?", (page_name,)
     ).fetchone():
         log.debug("Already scraped: %s", page_name)
@@ -756,7 +760,7 @@ def enrich_title_deaths(conn: sqlite3.Connection, tconst: str) -> int:
     return count
 
 
-def enrich_person_deaths(conn: sqlite3.Connection, nconst: str) -> int:
+def enrich_person_deaths(conn: sqlite3.Connection, nconst: str, *, force: bool = False) -> int:
     """Scrape Cinemorgue for a person's death filmography.
 
     Returns the number of death entries stored.
@@ -766,7 +770,10 @@ def enrich_person_deaths(conn: sqlite3.Connection, nconst: str) -> int:
         log.debug("No Cinemorgue page found for %s", nconst)
         return 0
 
-    if conn.execute(
+    # See the matching comment in enrich_title_deaths: force=True bypasses
+    # this skip so a "Refresh" button actually does something on an
+    # already-scraped page, instead of being a permanent no-op.
+    if not force and conn.execute(
         "SELECT 1 FROM cinemorgue_scraped WHERE page_name = ?", (page_name,)
     ).fetchone():
         log.debug("Already scraped: %s", page_name)

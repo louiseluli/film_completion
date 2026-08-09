@@ -336,6 +336,45 @@ def _get_title_wikidata_genres(conn, tconst: str) -> list[dict]:
     return [{"qid": r["genre_qid"], "label": r["genre_label"]} for r in rows]
 
 
+def _get_title_recommendations(conn, tconst: str) -> list[dict]:
+    """Return TMDB's per-film recommendations, with posters and watched
+    status resolved locally where the recommended film is in our own
+    catalog (recommended_tconst is only set when it already was)."""
+    try:
+        rows = conn.execute(
+            """SELECT recommended_tconst, title, vote_average, vote_count, poster_path
+               FROM title_recommendations WHERE tconst = ?
+               ORDER BY vote_average DESC NULLS LAST""",
+            (tconst,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+
+    local_tconsts = [r["recommended_tconst"] for r in rows if r["recommended_tconst"]]
+    watched_map: dict[str, bool] = {}
+    if local_tconsts:
+        placeholders = ",".join("?" * len(local_tconsts))
+        watched_map = {
+            r["tconst"]: bool(r["isWatched"])
+            for r in conn.execute(
+                f"SELECT tconst, isWatched FROM titles WHERE tconst IN ({placeholders})",
+                local_tconsts,
+            ).fetchall()
+        }
+
+    return [
+        {
+            "tconst": r["recommended_tconst"],
+            "title": r["title"],
+            "voteAverage": r["vote_average"],
+            "voteCount": r["vote_count"],
+            "posterUrl": f"{TMDB_IMAGE_BASE}w342{r['poster_path']}" if r["poster_path"] else None,
+            "isWatched": watched_map.get(r["recommended_tconst"]),
+        }
+        for r in rows
+    ]
+
+
 def _get_person_deaths(conn, nconst: str) -> list[dict]:
     """Return Cinemorgue death filmography for a person."""
     try:
@@ -1562,6 +1601,7 @@ def get_title(tconst: str) -> dict:
         review_scores = _get_title_review_scores(conn, tconst)
         awards = _get_title_awards(conn, tconst)
         wikidata_genres = _get_title_wikidata_genres(conn, tconst)
+        recommendations = _get_title_recommendations(conn, tconst)
 
         # Load profile photos for cast members (if enriched)
         cast_nconsts = [c["nconst"] for c in cast]
@@ -1607,6 +1647,8 @@ def get_title(tconst: str) -> dict:
         result["awards"] = awards
     if wikidata_genres:
         result["wikidataGenres"] = wikidata_genres
+    if recommendations:
+        result["recommendations"] = recommendations
 
     return result
 
@@ -1659,8 +1701,13 @@ def enrich_person_endpoint(nconst: str) -> dict:
 
 
 @app.post("/api/enrich/cinemorgue/title/{tconst}")
-def enrich_cinemorgue_title_endpoint(tconst: str) -> dict:
-    """On-demand Cinemorgue enrichment for a title (scrapes character deaths)."""
+def enrich_cinemorgue_title_endpoint(tconst: str, force: bool = False) -> dict:
+    """On-demand Cinemorgue enrichment for a title (scrapes character deaths).
+
+    force=True re-scrapes even if this page was already scraped before —
+    used by the title page's "Refresh" button, since the wiki page may
+    have been edited since our last visit.
+    """
     from pipeline.cinemorgue import enrich_title_deaths
     from pipeline.cinemorgue import ensure_schema as cm_schema
 
@@ -1670,14 +1717,18 @@ def enrich_cinemorgue_title_endpoint(tconst: str) -> dict:
             raise HTTPException(status_code=404, detail="Title not found")
 
         cm_schema(conn)
-        count = enrich_title_deaths(conn, tconst)
+        count = enrich_title_deaths(conn, tconst, force=force)
 
     return {"message": f"Found {count} character deaths", "tconst": tconst, "deathCount": count}
 
 
 @app.post("/api/enrich/cinemorgue/person/{nconst}")
-def enrich_cinemorgue_person_endpoint(nconst: str) -> dict:
-    """On-demand Cinemorgue enrichment for a person (scrapes death filmography)."""
+def enrich_cinemorgue_person_endpoint(nconst: str, force: bool = False) -> dict:
+    """On-demand Cinemorgue enrichment for a person (scrapes death filmography).
+
+    force=True re-scrapes even if this page was already scraped before —
+    used by the person page's "Refresh" button.
+    """
     from pipeline.cinemorgue import enrich_person_deaths
     from pipeline.cinemorgue import ensure_schema as cm_schema
 
@@ -1687,7 +1738,7 @@ def enrich_cinemorgue_person_endpoint(nconst: str) -> dict:
             raise HTTPException(status_code=404, detail="Person not found")
 
         cm_schema(conn)
-        count = enrich_person_deaths(conn, nconst)
+        count = enrich_person_deaths(conn, nconst, force=force)
 
     return {"message": f"Found {count} death entries", "nconst": nconst, "deathCount": count}
 

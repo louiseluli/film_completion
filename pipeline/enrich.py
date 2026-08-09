@@ -569,6 +569,7 @@ CREATE TABLE IF NOT EXISTS title_recommendations (
     title               TEXT,
     vote_average        REAL,
     vote_count          INTEGER,
+    poster_path         TEXT,
     PRIMARY KEY (tconst, recommended_tmdb_id)
 );
 CREATE INDEX IF NOT EXISTS idx_title_recs_tconst ON title_recommendations(tconst);
@@ -706,12 +707,25 @@ CREATE TABLE IF NOT EXISTS cinemorgue_scraped (
 """
 
 
+def _migrate_add_columns(conn: sqlite3.Connection, table: str, columns: list[tuple[str, str]]) -> None:
+    """Add columns to `table` if missing. CREATE TABLE IF NOT EXISTS is a
+    no-op on a table that already exists in a deployed database, so any
+    column added to ENRICHMENT_SCHEMA after that table first shipped needs
+    an explicit ALTER TABLE here too — confirmed live: person_enrichment
+    already existed, so its new Wikidata columns silently never appeared
+    until this migration path was added."""
+    existing_cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    for col_name, col_type in columns:
+        if col_name not in existing_cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_type}")
+            log.info("Migrated: added column %s.%s", table, col_name)
+
+
 def ensure_schema(conn: sqlite3.Connection):
     """Create enrichment tables if they don't exist, and migrate existing schema."""
     conn.executescript(ENRICHMENT_SCHEMA)
 
-    # Migrate existing title_enrichment tables: add new columns if missing
-    _MIGRATION_COLS = [
+    _migrate_add_columns(conn, "title_enrichment", [
         ("origin_country", "TEXT"),
         ("original_language", "TEXT"),
         ("tmdb_vote_average", "REAL"),
@@ -719,19 +733,9 @@ def ensure_schema(conn: sqlite3.Connection):
         ("tmdb_popularity", "REAL"),
         ("wikidata_id", "TEXT"),
         ("composite_rating", "REAL"),
-    ]
-    existing_cols = {
-        row[1] for row in conn.execute("PRAGMA table_info(title_enrichment)").fetchall()
-    }
-    for col_name, col_type in _MIGRATION_COLS:
-        if col_name not in existing_cols:
-            conn.execute(f"ALTER TABLE title_enrichment ADD COLUMN {col_name} {col_type}")
-            log.info("Migrated: added column title_enrichment.%s", col_name)
+    ])
 
-    # Migrate person_enrichment: add columns introduced after the table
-    # already existed in deployed databases (CREATE TABLE IF NOT EXISTS is a
-    # no-op on an existing table, so new columns need an explicit ALTER).
-    _PERSON_MIGRATION_COLS = [
+    _migrate_add_columns(conn, "person_enrichment", [
         ("filmography_completed", "INTEGER DEFAULT 0"),
         ("wikidata_id", "TEXT"),
         ("known_for_department", "TEXT"),
@@ -748,14 +752,11 @@ def ensure_schema(conn: sqlite3.Connection):
         ("plaque_image_filename", "TEXT"),
         ("grave_image_filename", "TEXT"),
         ("handedness", "TEXT"),
-    ]
-    person_cols = {
-        row[1] for row in conn.execute("PRAGMA table_info(person_enrichment)").fetchall()
-    }
-    for col_name, col_type in _PERSON_MIGRATION_COLS:
-        if col_name not in person_cols:
-            conn.execute(f"ALTER TABLE person_enrichment ADD COLUMN {col_name} {col_type}")
-            log.info("Migrated: added column person_enrichment.%s", col_name)
+    ])
+
+    _migrate_add_columns(conn, "title_recommendations", [
+        ("poster_path", "TEXT"),
+    ])
 
     conn.commit()
     log.info("Enrichment schema ready.")
@@ -1013,10 +1014,10 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
                 conn.execute(
                     """INSERT OR IGNORE INTO title_recommendations
                        (tconst, recommended_tconst, recommended_tmdb_id, title,
-                        vote_average, vote_count)
-                       VALUES (?, ?, ?, ?, ?, ?)""",
+                        vote_average, vote_count, poster_path)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
                     (tconst, rec_imdb, rec["id"], rec.get("title", ""),
-                     rec.get("vote_average"), rec.get("vote_count")),
+                     rec.get("vote_average"), rec.get("vote_count"), rec.get("poster_path")),
                 )
             log.info("  TMDB: %d recommendations stored.", len(recs))
 

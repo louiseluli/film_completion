@@ -252,6 +252,81 @@ class TestDeathDescriptionUpsert:
         assert rows[0]["death_sex"] == "male", "Film pass's death_sex must still fill in"
 
 
+class TestForceRefreshBypassesAlreadyScrapedSkip:
+    """Regression coverage for: enrich_title_deaths/enrich_person_deaths
+    had no force parameter at all — the "already scraped" check always
+    short-circuited on a second call, regardless of caller intent. This
+    made the person page's "🔄 Refresh" button a silent no-op once any
+    data existed (confirmed by reading the code: PersonPage.jsx's refresh
+    button called enrichCinemorguePerson with no way to bypass the skip),
+    and was the reason a matching refresh button was never added to the
+    title-detail page — there was nothing for it to meaningfully do."""
+
+    FILM_WIKITEXT_V1 = (
+        "[http://www.imdb.com/title/tt0068646/ The Godfather]\n"
+        "==Male Deaths==\n"
+        "*[[Marlon Brando]] [''Don Vito Corleone'']\n"
+    )
+    FILM_WIKITEXT_V2 = (
+        "[http://www.imdb.com/title/tt0068646/ The Godfather]\n"
+        "==Male Deaths==\n"
+        "*[[Marlon Brando]] [''Don Vito Corleone'']\n"
+        "*[[James Caan]] [''Sonny Corleone'']\n"
+    )
+
+    def _make_conn(self):
+        import sqlite3
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute(
+            "CREATE TABLE titles (tconst TEXT PRIMARY KEY, primaryTitle TEXT, "
+            "originalTitle TEXT, startYear INTEGER, titleType TEXT)"
+        )
+        conn.execute("CREATE TABLE persons (nconst TEXT PRIMARY KEY, primaryName TEXT)")
+        conn.execute(
+            "INSERT INTO titles VALUES ('tt0068646', 'The Godfather', "
+            "'The Godfather', 1972, 'movie')"
+        )
+        cm.ensure_schema(conn)
+        conn.commit()
+        return conn
+
+    def test_without_force_second_call_is_a_no_op(self):
+        conn = self._make_conn()
+        with (
+            mock.patch.object(cm, "_find_cinemorgue_film_page", return_value="The Godfather (1972)"),
+            mock.patch.object(cm, "get_wikitext", return_value=self.FILM_WIKITEXT_V1),
+        ):
+            cm.enrich_title_deaths(conn, "tt0068646")
+            # Simulates the wiki page having been edited since our last
+            # scrape (a new death added) — without force, this must not
+            # pick it up, matching the pre-fix "always skip" behavior.
+            count = cm.enrich_title_deaths(conn, "tt0068646")
+
+        assert count == 0
+        rows = conn.execute("SELECT * FROM cinemorgue_deaths").fetchall()
+        assert len(rows) == 1
+
+    def test_with_force_re_scrapes_and_picks_up_new_content(self):
+        conn = self._make_conn()
+        with (
+            mock.patch.object(cm, "_find_cinemorgue_film_page", return_value="The Godfather (1972)"),
+            mock.patch.object(cm, "get_wikitext", return_value=self.FILM_WIKITEXT_V1),
+        ):
+            cm.enrich_title_deaths(conn, "tt0068646")
+
+        with (
+            mock.patch.object(cm, "_find_cinemorgue_film_page", return_value="The Godfather (1972)"),
+            mock.patch.object(cm, "get_wikitext", return_value=self.FILM_WIKITEXT_V2),
+        ):
+            count = cm.enrich_title_deaths(conn, "tt0068646", force=True)
+
+        assert count == 2
+        rows = conn.execute("SELECT actor_name FROM cinemorgue_deaths").fetchall()
+        assert {r["actor_name"] for r in rows} == {"Marlon Brando", "James Caan"}
+
+
 class TestLockRetry:
     """Regression coverage for: enrich_all_titles/enrich_all_persons caught
     every exception (including sqlite3.OperationalError: database is
