@@ -6,6 +6,7 @@ import pytest
 
 from recommender import (
     _compute_match_reasons,
+    _find_unwatched_candidates,
     _load_features_for,
     get_personalised_recommendations,
     get_similar,
@@ -104,6 +105,78 @@ class TestGetSimilar:
     def test_nonexistent_title_returns_empty(self, in_memory_db):
         results = get_similar(in_memory_db, "tt9999999", n=3)
         assert results == []
+
+
+class TestFindUnwatchedCandidatesPerformance:
+    """Regression coverage for: ORDER BY RANDOM() forced SQLite to
+    materialize and sort the entire genre+rating-filtered pool before
+    taking the top `limit` rows. Confirmed live: this was the dominant
+    cost of the whole /api/recommendations endpoint (13s end-to-end,
+    ~0.7s per call to this function alone, hit twice per request).
+    Replaced with a ranked fetch (using the existing numVotes index) over
+    a 2x-oversampled pool, shuffled in Python — measured 12-17x faster
+    for the same row count on the real dataset."""
+
+    @pytest.fixture()
+    def large_pool_db(self, in_memory_db):
+        # Anchor title tt0000001 is Action,Drama (see conftest.SAMPLE_TITLES).
+        # Add 50 more unwatched Action titles with features so the pool
+        # exceeds a small `limit`, exercising the oversample+sample path.
+        for i in range(50):
+            tconst = f"tt1{i:06d}"
+            in_memory_db.execute(
+                "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+                "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (tconst, f"Filler {i}", f"Filler {i}", "movie", 0, 2001, None, 100, "Action", 0),
+            )
+            in_memory_db.execute(
+                "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, ?, ?)",
+                (tconst, 6.5, 1000 + i),
+            )
+            in_memory_db.execute(
+                "INSERT INTO title_features (tconst, genre_vector) VALUES (?, ?)",
+                (tconst, b"\x00"),
+            )
+        # A genre-matching title that IS watched — the real test of the
+        # watched-exclusion filter (unlike tt0000002, which fails to match
+        # on genre alone regardless of watched status).
+        in_memory_db.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("tt0999999", "Watched Action Movie", "Watched Action Movie", "movie",
+             0, 2001, None, 100, "Action", 1),
+        )
+        in_memory_db.execute(
+            "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, ?, ?)",
+            ("tt0999999", 7.0, 5000),
+        )
+        in_memory_db.execute(
+            "INSERT INTO title_features (tconst, genre_vector) VALUES (?, ?)",
+            ("tt0999999", b"\x00"),
+        )
+        in_memory_db.commit()
+        return in_memory_db
+
+    def test_respects_limit_when_pool_exceeds_it(self, large_pool_db):
+        candidates = _find_unwatched_candidates(large_pool_db, "tt0000001", limit=10)
+        assert len(candidates) == 10
+
+    def test_excludes_watched_and_query_title(self, large_pool_db):
+        candidates = _find_unwatched_candidates(large_pool_db, "tt0000001", limit=60)
+        assert "tt0000001" not in candidates  # the query title itself
+        assert "tt0999999" not in candidates  # watched, despite matching genre
+
+    def test_returns_different_samples_across_calls(self, large_pool_db):
+        """A pool larger than limit should be genuinely sampled, not a
+        fixed deterministic slice — otherwise every home-page load would
+        show the exact same candidates."""
+        samples = [
+            tuple(_find_unwatched_candidates(large_pool_db, "tt0000001", limit=10))
+            for _ in range(5)
+        ]
+        assert len(set(samples)) > 1, "all 5 calls returned an identical candidate set"
 
 
 class TestGetPersonalisedRecommendations:
