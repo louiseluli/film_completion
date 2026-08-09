@@ -624,7 +624,7 @@ def _wd_qid_claim(value_qid: str, qualifiers: dict[str, str] | None = None) -> d
     """Build a synthetic Wikidata claim with a QID mainsnak value and
     optional QID-valued qualifiers, matching the real shape returned by
     wikidata_get_entity (verified against the live Q44578/Titanic entity)."""
-    claim = {"mainsnak": {"datavalue": {"value": {"id": value_qid}}}}
+    claim = {"mainsnak": {"datatype": "wikibase-item", "datavalue": {"value": {"id": value_qid}}}}
     if qualifiers:
         claim["qualifiers"] = {
             prop: [{"datavalue": {"type": "wikibase-entityid", "value": {"id": qid}}}]
@@ -818,3 +818,258 @@ class TestTmdbVideosAndCertifications:
             )
         }
         assert certs == {"US": "PG-13", "GB": "12A"}
+
+
+def _wd_mono_claim(text: str, lang: str) -> dict:
+    return {"mainsnak": {"datavalue": {"type": "monolingualtext", "value": {"text": text, "language": lang}}}}
+
+
+def _wd_string_claim(value: str) -> dict:
+    return {"mainsnak": {"datavalue": {"type": "string", "value": value}}}
+
+
+def _wd_time_claim(iso_time: str) -> dict:
+    return {"mainsnak": {"datavalue": {"type": "time", "value": {"time": iso_time}}}}
+
+
+class TestEnrichPersonWikidata:
+    """Regression coverage for: person-level Wikidata enrichment (P21
+    gender, P27 citizenship, P1559 native name, P1477 birth name, P1449
+    nickname, P106 occupation, P22/P25/P3373/P451/P26/P40/P3342 relations,
+    P166/P1411 awards, P570/P1196/P509 death details, P800/P1050/P1303
+    niche facts) was entirely absent — only movies got Wikidata enrichment.
+    Verified against real entities (Kate Winslet Q202765, Toshiro Mifune
+    Q37001, Diane Keaton Q102642) across 12 people spanning 5 continents."""
+
+    def _entity(self):
+        return {
+            "claims": {
+                "P21": [_wd_qid_claim("Q6581072")],
+                "P27": [_wd_qid_claim("Q145"), _wd_qid_claim("Q30")],  # dual citizenship
+                "P1559": [_wd_mono_claim("三船 敏郎", "ja")],
+                "P1477": [_wd_mono_claim("Birth Name Example", "en")],
+                "P1449": [_wd_mono_claim("世界のミフネ", "ja"), _wd_mono_claim("The Wolf", "en")],
+                "P552": [_wd_qid_claim("Q789447")],
+                "P18": [_wd_string_claim("Example.jpg")],
+                "P109": [_wd_string_claim("Signature.png")],
+                "P742": [_wd_string_claim("Pseudonym Example")],
+                "P1814": [_wd_string_claim("みふね としろう")],
+                "P1801": [_wd_string_claim("Plaque.jpg")],
+                "P1442": [_wd_string_claim("Grave.jpg")],
+                "P570": [_wd_time_claim("+2015-07-10T00:00:00Z")],
+                "P1196": [_wd_qid_claim("Q3739104")],
+                "P509": [_wd_qid_claim("Q12192")],
+                "P22": [_wd_qid_claim("Q1000001")],
+                "P26": [_wd_qid_claim("Q1000002")],
+                "P106": [_wd_qid_claim("Q10800557"), _wd_qid_claim("Q2526255")],
+                "P166": [_wd_qid_claim("Q103360")],
+                "P1411": [_wd_qid_claim("Q103618")],
+                "P800": [_wd_qid_claim("Q179673")],
+                "P1050": [_wd_qid_claim("Q12206")],
+                "P1303": [_wd_qid_claim("Q6607")],
+            }
+        }
+
+    def _labels(self):
+        return {
+            "Q6581072": "male", "Q145": "United Kingdom", "Q30": "United States",
+            "Q789447": "left-handedness", "Q3739104": "natural causes", "Q12192": "pneumonia",
+            "Q1000001": "Some Father", "Q1000002": "Some Spouse",
+            "Q10800557": "film actor", "Q2526255": "film director",
+            "Q103360": "Academy Award", "Q103618": "Golden Globe Award",
+            "Q179673": "Some Notable Film", "Q12206": "influenza", "Q6607": "guitar",
+        }
+
+    def test_stores_identity_and_citizenship(self, enrich_db):
+        enrich_db.execute(
+            "INSERT INTO person_enrichment (nconst, wikidata_id) VALUES (?, ?)",
+            ("nm0000001", "Q37001"),
+        )
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=self._entity()),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value=self._labels()),
+        ):
+            result = enrich.enrich_person_wikidata(enrich_db, "nm0000001", force=True)
+
+        assert result is True
+        row = enrich_db.execute(
+            "SELECT * FROM person_enrichment WHERE nconst = ?", ("nm0000001",)
+        ).fetchone()
+        assert row["wd_gender"] == "male"
+        assert row["native_name"] == "三船 敏郎"
+        assert row["native_name_lang"] == "ja"
+        assert row["birth_name"] == "Birth Name Example"
+        assert row["nickname"] == "The Wolf"  # prefers English over Japanese variant
+        assert row["handedness"] == "left-handedness"
+        assert row["name_in_kana"] == "みふね としろう"
+        assert row["wd_image_filename"] == "Example.jpg"
+
+        citizenships = {
+            r["country_label"]
+            for r in enrich_db.execute(
+                "SELECT country_label FROM person_citizenship WHERE nconst = ?", ("nm0000001",)
+            )
+        }
+        assert citizenships == {"United Kingdom", "United States"}
+
+    def test_stores_death_details(self, enrich_db):
+        enrich_db.execute(
+            "INSERT INTO person_enrichment (nconst, wikidata_id) VALUES (?, ?)",
+            ("nm0000001", "Q37001"),
+        )
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=self._entity()),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value=self._labels()),
+        ):
+            enrich.enrich_person_wikidata(enrich_db, "nm0000001", force=True)
+
+        row = enrich_db.execute(
+            "SELECT * FROM person_death_details WHERE nconst = ?", ("nm0000001",)
+        ).fetchone()
+        assert row["death_date"] == "2015-07-10"
+        assert row["manner_of_death_label"] == "natural causes"
+        assert row["cause_of_death_label"] == "pneumonia"
+
+    def test_relations_resolve_related_nconst_when_match_exists(self, enrich_db):
+        enrich_db.execute(
+            "INSERT INTO persons (nconst, primaryName) VALUES (?, ?)",
+            ("nm0000099", "Some Spouse"),
+        )
+        enrich_db.execute(
+            "INSERT INTO person_enrichment (nconst, wikidata_id) VALUES (?, ?)",
+            ("nm0000001", "Q37001"),
+        )
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=self._entity()),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value=self._labels()),
+        ):
+            enrich.enrich_person_wikidata(enrich_db, "nm0000001", force=True)
+
+        rows = {
+            r["relation_type"]: (r["related_label"], r["related_nconst"])
+            for r in enrich_db.execute(
+                "SELECT relation_type, related_label, related_nconst FROM person_relations WHERE nconst = ?",
+                ("nm0000001",),
+            )
+        }
+        assert rows["father"] == ("Some Father", None)  # no matching person in our DB
+        assert rows["spouse"] == ("Some Spouse", "nm0000099")  # resolved by name match
+
+    def test_stores_occupations_awards_and_niche_facts(self, enrich_db):
+        enrich_db.execute(
+            "INSERT INTO person_enrichment (nconst, wikidata_id) VALUES (?, ?)",
+            ("nm0000001", "Q37001"),
+        )
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=self._entity()),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value=self._labels()),
+        ):
+            enrich.enrich_person_wikidata(enrich_db, "nm0000001", force=True)
+
+        occupations = {
+            r["occupation_label"]
+            for r in enrich_db.execute(
+                "SELECT occupation_label FROM person_occupations WHERE nconst = ?", ("nm0000001",)
+            )
+        }
+        assert occupations == {"film actor", "film director"}
+
+        awards = {
+            r["result"]: r["award_label"]
+            for r in enrich_db.execute(
+                "SELECT result, award_label FROM person_awards WHERE nconst = ?", ("nm0000001",)
+            )
+        }
+        assert awards == {"won": "Academy Award", "nominated": "Golden Globe Award"}
+
+        facts = {
+            r["fact_type"]: r["value_label"]
+            for r in enrich_db.execute(
+                "SELECT fact_type, value_label FROM person_wikidata_facts WHERE nconst = ?", ("nm0000001",)
+            )
+        }
+        assert facts == {
+            "notable_work": "Some Notable Film",
+            "medical_condition": "influenza",
+            "instrument": "guitar",
+        }
+
+
+class TestEnrichPersonPreservesWikidataColumnsOnRefresh:
+    """Regression coverage for: enrich_person used a blanket INSERT OR
+    REPLACE on person_enrichment, which also carries Wikidata-derived
+    columns (wd_gender, native_name, death details' sibling columns, ...)
+    written separately by enrich_person_wikidata. Because those columns
+    weren't in enrich_person's own INSERT column list, a later TMDB-only
+    re-enrichment would silently null them all out via SQLite's REPLACE
+    semantics (delete-then-insert). Fixed with an explicit upsert that only
+    touches enrich_person's own columns."""
+
+    def test_tmdb_reenrichment_does_not_wipe_wikidata_columns(self, enrich_db):
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value={"person_results": [{"id": 42}]}),
+            mock.patch.object(enrich, "tmdb_person_detail", return_value=_tmdb_person_detail(42)),
+        ):
+            enrich.enrich_person(enrich_db, "nm0000001")
+
+        # Simulate enrich_person_wikidata having already run and set WD columns.
+        enrich_db.execute(
+            "UPDATE person_enrichment SET wd_gender = ?, native_name = ? WHERE nconst = ?",
+            ("male", "三船 敏郎", "nm0000001"),
+        )
+        enrich_db.commit()
+
+        # A later force TMDB-only re-enrichment must not wipe those columns.
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value={"person_results": [{"id": 42}]}),
+            mock.patch.object(enrich, "tmdb_person_detail", return_value=_tmdb_person_detail(42)),
+        ):
+            enrich.enrich_person(enrich_db, "nm0000001", force=True)
+
+        row = enrich_db.execute(
+            "SELECT wd_gender, native_name FROM person_enrichment WHERE nconst = ?", ("nm0000001",)
+        ).fetchone()
+        assert row["wd_gender"] == "male"
+        assert row["native_name"] == "三船 敏郎"
+
+
+class TestEnsureSchemaMigratesExistingPersonEnrichmentTable:
+    """Regression coverage for: CREATE TABLE IF NOT EXISTS is a no-op on a
+    table that already exists — it does NOT add new columns. Every deployed
+    database already had a person_enrichment table before this session's
+    Wikidata columns were added to its CREATE TABLE definition, so those
+    columns would never actually appear without an explicit ALTER TABLE.
+    Confirmed live: ensure_schema() ran clean on the real database, then
+    enrich_person() immediately crashed with "table person_enrichment has
+    no column named wikidata_id". title_enrichment already had a
+    corresponding migration list for exactly this reason; person_enrichment
+    only had one hardcoded column (filmography_completed) before this fix."""
+
+    def test_new_wikidata_columns_are_added_to_pre_existing_table(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        # Simulate a deployed DB: person_enrichment exists but predates the
+        # Wikidata columns (mirrors the table's shape before this session).
+        conn.execute("""
+            CREATE TABLE person_enrichment (
+                nconst TEXT PRIMARY KEY,
+                tmdb_id INTEGER,
+                profile_path TEXT,
+                biography TEXT,
+                birthday TEXT,
+                deathday TEXT,
+                gender INTEGER,
+                also_known_as TEXT,
+                place_of_birth TEXT,
+                homepage TEXT,
+                enriched_at TEXT
+            )
+        """)
+        conn.commit()
+
+        enrich.ensure_schema(conn)
+
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(person_enrichment)").fetchall()}
+        for expected in ("wikidata_id", "wd_gender", "native_name", "native_name_lang",
+                         "birth_name", "nickname", "handedness", "known_for_department"):
+            assert expected in cols, f"{expected} missing after migration"

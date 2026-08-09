@@ -125,10 +125,10 @@ def tmdb_movie_detail(tmdb_id: int) -> dict | None:
 
 
 def tmdb_person_detail(tmdb_id: int) -> dict | None:
-    """Person biography, photo, place of birth, images, and movie credits."""
+    """Person biography, photo, place of birth, images, movie credits, and external IDs."""
     url = (
         f"https://api.themoviedb.org/3/person/{tmdb_id}"
-        "?append_to_response=images,movie_credits"
+        "?append_to_response=images,movie_credits,external_ids"
     )
     return _tmdb_get(url, f"/person/{tmdb_id}")
 
@@ -463,8 +463,91 @@ CREATE TABLE IF NOT EXISTS person_enrichment (
     also_known_as   TEXT,             -- JSON array of alternate names
     place_of_birth  TEXT,
     homepage        TEXT,
+    wikidata_id     TEXT,             -- Wikidata QID (e.g. Q2263), from external_ids
+    known_for_department TEXT,        -- e.g. "Acting", "Directing"
+    popularity      REAL,             -- TMDB popularity score
+    wd_gender       TEXT,             -- P21 label, e.g. "female" (richer than TMDB's 0-3 int)
+    native_name     TEXT,             -- P1559
+    native_name_lang TEXT,
+    birth_name      TEXT,             -- P1477
+    nickname        TEXT,             -- P1449
+    pseudonym       TEXT,             -- P742
+    name_in_kana    TEXT,             -- P1814
+    wd_image_filename TEXT,           -- P18, Wikimedia Commons filename
+    signature_filename TEXT,          -- P109, Wikimedia Commons filename
+    plaque_image_filename TEXT,       -- P1801
+    grave_image_filename TEXT,        -- P1442
+    handedness      TEXT,             -- P552 label
     enriched_at     TEXT
 );
+
+-- Country of citizenship (P27) — many-to-many, dual citizenship is common
+CREATE TABLE IF NOT EXISTS person_citizenship (
+    nconst        TEXT NOT NULL,
+    country_qid   TEXT NOT NULL,
+    country_label TEXT,
+    PRIMARY KEY (nconst, country_qid)
+);
+
+-- Death details (P570/P1196/P509) — supplements Cinemorgue's death_description
+-- with structured, typed data rather than free text.
+CREATE TABLE IF NOT EXISTS person_death_details (
+    nconst              TEXT PRIMARY KEY,
+    death_date          TEXT,          -- P570, ISO date
+    manner_of_death_qid TEXT,          -- P1196, e.g. Q3739104 (natural causes)
+    manner_of_death_label TEXT,
+    cause_of_death_qid  TEXT,          -- P509, e.g. Q12192 (pneumonia)
+    cause_of_death_label TEXT
+);
+
+-- Family/personal relations (P22 father, P25 mother, P3373 sibling,
+-- P451 unmarried partner, P26 spouse, P40 child, P3342 significant person).
+-- related_nconst is best-effort: resolved via name matching against our own
+-- persons table (many relatives never have their own IMDb entry).
+CREATE TABLE IF NOT EXISTS person_relations (
+    nconst        TEXT NOT NULL,
+    relation_type TEXT NOT NULL,      -- 'father'|'mother'|'sibling'|'unmarried_partner'|'spouse'|'child'|'significant_person'
+    related_qid   TEXT NOT NULL,
+    related_label TEXT,
+    related_nconst TEXT,
+    PRIMARY KEY (nconst, relation_type, related_qid)
+);
+CREATE INDEX IF NOT EXISTS idx_person_relations_nconst ON person_relations(nconst);
+
+-- Occupations (P106) — many-to-many, e.g. "film actor", "singer", "director"
+CREATE TABLE IF NOT EXISTS person_occupations (
+    nconst           TEXT NOT NULL,
+    occupation_qid   TEXT NOT NULL,
+    occupation_label TEXT,
+    PRIMARY KEY (nconst, occupation_qid)
+);
+
+-- Awards received / nominated for the PERSON (as opposed to title_awards,
+-- which is per-film). Same P166/P1411 pattern, same shape.
+CREATE TABLE IF NOT EXISTS person_awards (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    nconst         TEXT NOT NULL,
+    award_qid      TEXT NOT NULL,
+    award_label    TEXT,
+    result         TEXT NOT NULL,     -- 'won' or 'nominated'
+    ceremony_qid   TEXT,
+    ceremony_label TEXT,
+    year           TEXT,
+    UNIQUE(nconst, award_qid, result, year)
+);
+CREATE INDEX IF NOT EXISTS idx_person_awards_nconst ON person_awards(nconst);
+
+-- Niche multi-valued QID facts (P800 notable work, P1050 medical condition,
+-- P1303 instrument) merged into one table with a type discriminator, same
+-- pattern as title_wikidata_themes.
+CREATE TABLE IF NOT EXISTS person_wikidata_facts (
+    nconst      TEXT NOT NULL,
+    fact_type   TEXT NOT NULL,        -- 'notable_work'|'medical_condition'|'instrument'
+    value_qid   TEXT NOT NULL,
+    value_label TEXT,
+    PRIMARY KEY (nconst, fact_type, value_qid)
+);
+CREATE INDEX IF NOT EXISTS idx_person_wd_facts_nconst ON person_wikidata_facts(nconst);
 
 -- TMDB profile images for a person
 CREATE TABLE IF NOT EXISTS person_images (
@@ -645,13 +728,34 @@ def ensure_schema(conn: sqlite3.Connection):
             conn.execute(f"ALTER TABLE title_enrichment ADD COLUMN {col_name} {col_type}")
             log.info("Migrated: added column title_enrichment.%s", col_name)
 
-    # Migrate person_enrichment: add filmography_completed flag
+    # Migrate person_enrichment: add columns introduced after the table
+    # already existed in deployed databases (CREATE TABLE IF NOT EXISTS is a
+    # no-op on an existing table, so new columns need an explicit ALTER).
+    _PERSON_MIGRATION_COLS = [
+        ("filmography_completed", "INTEGER DEFAULT 0"),
+        ("wikidata_id", "TEXT"),
+        ("known_for_department", "TEXT"),
+        ("popularity", "REAL"),
+        ("wd_gender", "TEXT"),
+        ("native_name", "TEXT"),
+        ("native_name_lang", "TEXT"),
+        ("birth_name", "TEXT"),
+        ("nickname", "TEXT"),
+        ("pseudonym", "TEXT"),
+        ("name_in_kana", "TEXT"),
+        ("wd_image_filename", "TEXT"),
+        ("signature_filename", "TEXT"),
+        ("plaque_image_filename", "TEXT"),
+        ("grave_image_filename", "TEXT"),
+        ("handedness", "TEXT"),
+    ]
     person_cols = {
         row[1] for row in conn.execute("PRAGMA table_info(person_enrichment)").fetchall()
     }
-    if "filmography_completed" not in person_cols:
-        conn.execute("ALTER TABLE person_enrichment ADD COLUMN filmography_completed INTEGER DEFAULT 0")
-        log.info("Migrated: added column person_enrichment.filmography_completed")
+    for col_name, col_type in _PERSON_MIGRATION_COLS:
+        if col_name not in person_cols:
+            conn.execute(f"ALTER TABLE person_enrichment ADD COLUMN {col_name} {col_type}")
+            log.info("Migrated: added column person_enrichment.%s", col_name)
 
     conn.commit()
     log.info("Enrichment schema ready.")
@@ -1225,6 +1329,9 @@ def enrich_person(conn: sqlite3.Connection, nconst: str, *, force: bool = False)
             "also_known_as": json.dumps(aka, ensure_ascii=False) if aka else "[]",
             "place_of_birth": detail.get("place_of_birth") or "",
             "homepage": detail.get("homepage") or "",
+            "wikidata_id": (detail.get("external_ids") or {}).get("wikidata_id"),
+            "known_for_department": detail.get("known_for_department") or "",
+            "popularity": detail.get("popularity"),
             "enriched_at": now,
         }
 
@@ -1272,25 +1379,292 @@ def enrich_person(conn: sqlite3.Connection, nconst: str, *, force: bool = False)
             "also_known_as": "[]",
             "place_of_birth": "",
             "homepage": "",
+            "wikidata_id": None,
+            "known_for_department": "",
+            "popularity": None,
             "enriched_at": now,
         }
 
+    # Upsert rather than INSERT OR REPLACE: person_enrichment also carries
+    # Wikidata-derived columns (wd_gender, native_name, death details, ...)
+    # written separately by enrich_person_wikidata. A blanket REPLACE would
+    # silently null those out on every subsequent TMDB-only re-enrichment
+    # since they aren't in this statement's column list.
     conn.execute(
-        """INSERT OR REPLACE INTO person_enrichment
+        """INSERT INTO person_enrichment
            (nconst, tmdb_id, profile_path, biography, birthday, deathday,
-            gender, also_known_as, place_of_birth, homepage, enriched_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            gender, also_known_as, place_of_birth, homepage,
+            wikidata_id, known_for_department, popularity, enriched_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(nconst) DO UPDATE SET
+               tmdb_id = excluded.tmdb_id,
+               profile_path = excluded.profile_path,
+               biography = excluded.biography,
+               birthday = excluded.birthday,
+               deathday = excluded.deathday,
+               gender = excluded.gender,
+               also_known_as = excluded.also_known_as,
+               place_of_birth = excluded.place_of_birth,
+               homepage = excluded.homepage,
+               wikidata_id = excluded.wikidata_id,
+               known_for_department = excluded.known_for_department,
+               popularity = excluded.popularity,
+               enriched_at = excluded.enriched_at""",
         (
             enrichment["nconst"], enrichment["tmdb_id"],
             enrichment["profile_path"], enrichment["biography"],
             enrichment["birthday"], enrichment["deathday"],
             enrichment["gender"], enrichment["also_known_as"],
             enrichment["place_of_birth"], enrichment["homepage"],
-            enrichment["enriched_at"],
+            enrichment["wikidata_id"], enrichment["known_for_department"],
+            enrichment["popularity"], enrichment["enriched_at"],
         ),
     )
     conn.commit()
     return enrichment
+
+
+def _wd_first_monolingual(entity: dict, prop: str, *, prefer_lang: str = "en") -> tuple[str | None, str | None]:
+    """Return (text, lang) for the first monolingualtext claim, preferring
+    `prefer_lang` if present among multiple (e.g. P1449 nicknames can carry
+    several language variants — confirmed live on Toshiro Mifune: Japanese,
+    plus two separate English nicknames)."""
+    claims = entity.get("claims", {}).get(prop, [])
+    values = []
+    for c in claims:
+        dv = c.get("mainsnak", {}).get("datavalue", {})
+        if dv.get("type") == "monolingualtext":
+            v = dv.get("value", {})
+            values.append((v.get("text"), v.get("language")))
+    if not values:
+        return None, None
+    for text, lang in values:
+        if lang == prefer_lang:
+            return text, lang
+    return values[0]
+
+
+def _wd_first_string(entity: dict, prop: str) -> str | None:
+    """Return the first plain-string claim value (Commons filenames,
+    kana/pseudonym text, etc. can be multi-valued — we only keep one)."""
+    for c in entity.get("claims", {}).get(prop, []):
+        dv = c.get("mainsnak", {}).get("datavalue", {})
+        if dv.get("type") == "string":
+            return dv.get("value")
+    return None
+
+
+def _wd_full_date(entity: dict, prop: str) -> str | None:
+    """Extract a full YYYY-MM-DD date from a Wikidata time claim."""
+    for c in entity.get("claims", {}).get(prop, []):
+        dv = c.get("mainsnak", {}).get("datavalue", {})
+        if dv.get("type") == "time":
+            time_val = dv.get("value", {}).get("time", "")
+            if time_val:
+                try:
+                    return time_val[1:11]  # "+2025-10-11T00:00:00Z" -> "2025-10-11"
+                except (IndexError, ValueError):
+                    pass
+    return None
+
+
+_PERSON_RELATION_PROPS = {
+    "P22": "father",
+    "P25": "mother",
+    "P3373": "sibling",
+    "P451": "unmarried_partner",
+    "P26": "spouse",
+    "P40": "child",
+    "P3342": "significant_person",
+}
+
+_PERSON_FACT_PROPS = {
+    "P800": "notable_work",
+    "P1050": "medical_condition",
+    "P1303": "instrument",
+}
+
+
+def enrich_person_wikidata(conn: sqlite3.Connection, nconst: str, *, force: bool = False) -> bool:
+    """Enrich a person with Wikidata data: citizenship, death details,
+    family/personal relations, occupations, awards, and identity facts
+    (native name, birth name, nickname, pseudonym, signature/photo/plaque/
+    grave images, handedness).
+
+    Requires the person to already have been enriched with TMDB (needs
+    wikidata_id). Returns True if data was stored, False otherwise.
+    """
+    if not force:
+        existing = conn.execute(
+            "SELECT 1 FROM person_occupations WHERE nconst = ? LIMIT 1", (nconst,)
+        ).fetchone()
+        if existing:
+            log.debug("Person %s already has Wikidata data, skipping.", nconst)
+            return True
+
+    row = conn.execute(
+        "SELECT wikidata_id FROM person_enrichment WHERE nconst = ?", (nconst,)
+    ).fetchone()
+    if not row or not row["wikidata_id"]:
+        log.debug("No wikidata_id for %s, skipping Wikidata enrichment.", nconst)
+        return False
+
+    wikidata_id = row["wikidata_id"]
+    log.info("Wikidata enrichment for person %s (%s)", nconst, wikidata_id)
+
+    entity = wikidata_get_entity(wikidata_id)
+    if not entity:
+        log.warning("  Could not fetch Wikidata entity %s", wikidata_id)
+        return False
+
+    # ── Batch-resolve every QID we'll need a label for, across all properties ──
+    all_qids: set[str] = set()
+    all_qids.update(_wd_get_claim_qids(entity, "P21"))
+    all_qids.update(_wd_get_claim_qids(entity, "P27"))
+    all_qids.update(_wd_get_claim_qids(entity, "P552"))
+    all_qids.update(_wd_get_claim_qids(entity, "P1196"))
+    all_qids.update(_wd_get_claim_qids(entity, "P509"))
+    all_qids.update(_wd_get_claim_qids(entity, "P106"))
+    for prop in _PERSON_RELATION_PROPS:
+        all_qids.update(_wd_get_claim_qids(entity, prop))
+    for prop in _PERSON_FACT_PROPS:
+        all_qids.update(_wd_get_claim_qids(entity, prop))
+
+    award_qids = set()
+    ceremony_qids = set()
+    for prop in ("P166", "P1411"):
+        for claim in entity.get("claims", {}).get(prop, []):
+            award_qid = claim.get("mainsnak", {}).get("datavalue", {}).get("value", {}).get("id")
+            if award_qid:
+                award_qids.add(award_qid)
+            ceremony_qid = _wd_parse_qualifier(claim, "P805")
+            if ceremony_qid:
+                ceremony_qids.add(ceremony_qid)
+    all_qids.update(award_qids)
+    all_qids.update(ceremony_qids)
+
+    labels = wikidata_get_labels(list(all_qids)) if all_qids else {}
+
+    # ── Flat identity columns on person_enrichment ──
+    gender_qids = _wd_get_claim_qids(entity, "P21")
+    wd_gender = labels.get(gender_qids[0]) if gender_qids else None
+    native_name, native_name_lang = _wd_first_monolingual(entity, "P1559")
+    birth_name, _ = _wd_first_monolingual(entity, "P1477")
+    nickname, _ = _wd_first_monolingual(entity, "P1449", prefer_lang="en")
+    handedness_qids = _wd_get_claim_qids(entity, "P552")
+    handedness = labels.get(handedness_qids[0]) if handedness_qids else None
+
+    conn.execute(
+        """UPDATE person_enrichment SET
+               wd_gender = ?, native_name = ?, native_name_lang = ?, birth_name = ?,
+               nickname = ?, pseudonym = ?, name_in_kana = ?, wd_image_filename = ?,
+               signature_filename = ?, plaque_image_filename = ?, grave_image_filename = ?,
+               handedness = ?
+           WHERE nconst = ?""",
+        (
+            wd_gender, native_name, native_name_lang, birth_name,
+            nickname, _wd_first_string(entity, "P742"), _wd_first_string(entity, "P1814"),
+            _wd_first_string(entity, "P18"), _wd_first_string(entity, "P109"),
+            _wd_first_string(entity, "P1801"), _wd_first_string(entity, "P1442"),
+            handedness, nconst,
+        ),
+    )
+
+    # ── Citizenship (P27, many-to-many) ──
+    conn.execute("DELETE FROM person_citizenship WHERE nconst = ?", (nconst,))
+    for qid in _wd_get_claim_qids(entity, "P27"):
+        conn.execute(
+            "INSERT OR IGNORE INTO person_citizenship (nconst, country_qid, country_label) VALUES (?, ?, ?)",
+            (nconst, qid, labels.get(qid, qid)),
+        )
+
+    # ── Death details (P570/P1196/P509) ──
+    death_date = _wd_full_date(entity, "P570")
+    manner_qids = _wd_get_claim_qids(entity, "P1196")
+    cause_qids = _wd_get_claim_qids(entity, "P509")
+    if death_date or manner_qids or cause_qids:
+        manner_qid = manner_qids[0] if manner_qids else None
+        cause_qid = cause_qids[0] if cause_qids else None
+        conn.execute(
+            """INSERT INTO person_death_details
+               (nconst, death_date, manner_of_death_qid, manner_of_death_label,
+                cause_of_death_qid, cause_of_death_label)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(nconst) DO UPDATE SET
+                   death_date = excluded.death_date,
+                   manner_of_death_qid = excluded.manner_of_death_qid,
+                   manner_of_death_label = excluded.manner_of_death_label,
+                   cause_of_death_qid = excluded.cause_of_death_qid,
+                   cause_of_death_label = excluded.cause_of_death_label""",
+            (nconst, death_date, manner_qid, labels.get(manner_qid) if manner_qid else None,
+             cause_qid, labels.get(cause_qid) if cause_qid else None),
+        )
+
+    # ── Family/personal relations ──
+    conn.execute("DELETE FROM person_relations WHERE nconst = ?", (nconst,))
+    for prop, relation_type in _PERSON_RELATION_PROPS.items():
+        for qid in _wd_get_claim_qids(entity, prop):
+            related_label = labels.get(qid, qid)
+            related_nconst = _match_nconst(conn, related_label)
+            conn.execute(
+                """INSERT OR IGNORE INTO person_relations
+                   (nconst, relation_type, related_qid, related_label, related_nconst)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (nconst, relation_type, qid, related_label, related_nconst),
+            )
+
+    # ── Occupations (P106) ──
+    conn.execute("DELETE FROM person_occupations WHERE nconst = ?", (nconst,))
+    for qid in _wd_get_claim_qids(entity, "P106"):
+        conn.execute(
+            "INSERT OR IGNORE INTO person_occupations (nconst, occupation_qid, occupation_label) VALUES (?, ?, ?)",
+            (nconst, qid, labels.get(qid, qid)),
+        )
+
+    # ── Awards received / nominated (P166/P1411) ──
+    awards_stored = 0
+    for prop, result in (("P166", "won"), ("P1411", "nominated")):
+        for claim in entity.get("claims", {}).get(prop, []):
+            award_qid = claim.get("mainsnak", {}).get("datavalue", {}).get("value", {}).get("id")
+            if not award_qid:
+                continue
+            ceremony_qid = _wd_parse_qualifier(claim, "P805")
+            year = _wd_parse_qualifier(claim, "P585")
+            conn.execute(
+                """INSERT OR IGNORE INTO person_awards
+                   (nconst, award_qid, award_label, result, ceremony_qid, ceremony_label, year)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (nconst, award_qid, labels.get(award_qid, award_qid), result,
+                 ceremony_qid, labels.get(ceremony_qid) if ceremony_qid else None, year),
+            )
+            awards_stored += 1
+
+    # ── Niche facts: notable work, medical condition, instrument ──
+    conn.execute("DELETE FROM person_wikidata_facts WHERE nconst = ?", (nconst,))
+    for prop, fact_type in _PERSON_FACT_PROPS.items():
+        for qid in _wd_get_claim_qids(entity, prop):
+            conn.execute(
+                """INSERT OR IGNORE INTO person_wikidata_facts
+                   (nconst, fact_type, value_qid, value_label) VALUES (?, ?, ?, ?)""",
+                (nconst, fact_type, qid, labels.get(qid, qid)),
+            )
+
+    conn.commit()
+    log.info("  Wikidata: %d relations, %d occupations, %d awards stored.",
+              sum(len(_wd_get_claim_qids(entity, p)) for p in _PERSON_RELATION_PROPS),
+              len(_wd_get_claim_qids(entity, "P106")), awards_stored)
+    return True
+
+
+def _match_nconst(conn: sqlite3.Connection, name: str | None) -> str | None:
+    """Best-effort exact-name match against our own persons table (many
+    Wikidata relatives never have their own IMDb/nconst entry)."""
+    if not name:
+        return None
+    row = conn.execute(
+        "SELECT nconst FROM persons WHERE primaryName = ? LIMIT 1", (name,)
+    ).fetchone()
+    return row["nconst"] if row else None
 
 
 def complete_person_filmography(conn: sqlite3.Connection, nconst: str) -> int:
@@ -2747,6 +3121,8 @@ Rate limits:
                         help="Full autopilot: watched→persons→expand→all movies")
     parser.add_argument("--batch-wikidata", action="store_true",
                         help="Enrich titles with Wikidata data (genres, awards, review scores)")
+    parser.add_argument("--batch-wikidata-persons", action="store_true",
+                        help="Enrich persons with Wikidata data (citizenship, death details, relations, occupations, awards)")
     parser.add_argument("--genres", action="store_true",
                         help="Populate genre mapping table across IMDb/TMDB/Wikidata")
     parser.add_argument("--composite", action="store_true",
@@ -2838,6 +3214,31 @@ Rate limits:
             _batch_enrich(conn, ids, enrich_title_wikidata, force=args.force, label="wikidata")
         else:
             log.info("No titles remaining for Wikidata enrichment.")
+        conn.close()
+        return
+
+    # ── Wikidata enrichment for persons ──
+    if args.batch_wikidata_persons:
+        rows = conn.execute("""
+            SELECT pe.nconst FROM person_enrichment pe
+            WHERE pe.wikidata_id IS NOT NULL
+              AND pe.nconst NOT IN (SELECT DISTINCT nconst FROM person_occupations)
+            ORDER BY pe.nconst
+        """).fetchall()
+        ids = [r["nconst"] for r in rows]
+        total = len(ids)
+        if args.batch_size > 0:
+            ids = ids[:args.batch_size]
+        if args.dry_run:
+            log.info("[DRY RUN] Would enrich %d / %d persons with Wikidata data.", len(ids), total)
+            log.info("  Estimated time: %s", _format_duration(len(ids) * 1.5))
+            conn.close()
+            return
+        if ids:
+            log.info("Wikidata enrichment: %d persons (of %d remaining)…", len(ids), total)
+            _batch_enrich(conn, ids, enrich_person_wikidata, force=args.force, label="wikidata-persons")
+        else:
+            log.info("No persons remaining for Wikidata enrichment.")
         conn.close()
         return
 
