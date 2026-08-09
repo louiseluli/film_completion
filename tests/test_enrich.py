@@ -763,3 +763,58 @@ class TestWikidataDuplicateAwardQidNoLongerCrashes:
             ("tt0000001", "Q1320315"),
         ))
         assert len(rows) == 1
+
+
+class TestTmdbVideosAndCertifications:
+    """Regression coverage for: append_to_response already fetched `videos`
+    on every single title enrichment call (zero extra API cost), but
+    nothing ever read it — trailer/clip data was silently discarded on
+    every run. release_dates (content certifications) wasn't fetched at
+    all, despite being addable to the same append_to_response call for
+    free and being data IMDb doesn't have at all."""
+
+    def test_stores_official_trailer(self, enrich_db):
+        detail = _tmdb_detail(999)
+        detail["videos"] = {"results": [
+            {"key": "abc123", "site": "YouTube", "type": "Trailer",
+             "name": "Official Trailer", "official": True, "size": 1080},
+            {"key": "", "site": "YouTube", "type": "Clip", "name": "no key, skip"},
+        ]}
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail", return_value=detail),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+        ):
+            enrich.enrich_title(enrich_db, "tt0000001")
+
+        rows = list(enrich_db.execute(
+            "SELECT * FROM title_videos WHERE tconst = ?", ("tt0000001",)
+        ))
+        assert len(rows) == 1
+        assert rows[0]["video_key"] == "abc123"
+        assert rows[0]["official"] == 1
+
+    def test_stores_one_certification_per_country(self, enrich_db):
+        detail = _tmdb_detail(999)
+        detail["release_dates"] = {"results": [
+            {"iso_3166_1": "US", "release_dates": [
+                {"certification": "", "type": 1},
+                {"certification": "PG-13", "type": 3},
+            ]},
+            {"iso_3166_1": "GB", "release_dates": [{"certification": "12A", "type": 3}]},
+        ]}
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail", return_value=detail),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+        ):
+            enrich.enrich_title(enrich_db, "tt0000001")
+
+        certs = {
+            r["country"]: r["certification"]
+            for r in enrich_db.execute(
+                "SELECT country, certification FROM title_certifications WHERE tconst = ?",
+                ("tt0000001",),
+            )
+        }
+        assert certs == {"US": "PG-13", "GB": "12A"}

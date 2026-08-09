@@ -114,10 +114,11 @@ def tmdb_find_by_imdb(imdb_id: str) -> dict | None:
 
 
 def tmdb_movie_detail(tmdb_id: int) -> dict | None:
-    """Full movie details with credits, keywords, images, videos, external IDs, and recommendations."""
+    """Full movie details with credits, keywords, images, videos, external IDs,
+    recommendations, and release-date certifications."""
     url = (
         f"https://api.themoviedb.org/3/movie/{tmdb_id}"
-        "?append_to_response=credits,keywords,images,videos,external_ids,recommendations"
+        "?append_to_response=credits,keywords,images,videos,external_ids,recommendations,release_dates"
         "&include_image_language=en,null"
     )
     return _tmdb_get(url, f"/movie/{tmdb_id}")
@@ -407,6 +408,32 @@ CREATE TABLE IF NOT EXISTS title_images (
     iso_639_1   TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_title_images_tconst ON title_images(tconst);
+
+-- TMDB videos (trailers, teasers, clips). Fetched via the same
+-- append_to_response call as everything else above but previously
+-- discarded entirely — this is free data, no extra API cost.
+CREATE TABLE IF NOT EXISTS title_videos (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    tconst      TEXT NOT NULL,
+    video_key   TEXT NOT NULL,       -- e.g. YouTube video id
+    site        TEXT,                -- 'YouTube', 'Vimeo'
+    video_type  TEXT,                -- 'Trailer', 'Teaser', 'Clip', ...
+    name        TEXT,
+    official    INTEGER,             -- 0/1
+    size        INTEGER              -- resolution, e.g. 1080
+);
+CREATE INDEX IF NOT EXISTS idx_title_videos_tconst ON title_videos(tconst);
+
+-- TMDB release-date certifications (MPAA/BBFC/etc content ratings per
+-- country). Not present anywhere in the IMDb dataset we treat as
+-- canonical, so this is genuinely new data, not a duplicate of anything.
+CREATE TABLE IF NOT EXISTS title_certifications (
+    tconst        TEXT NOT NULL,
+    country       TEXT NOT NULL,      -- ISO 3166-1, e.g. 'US'
+    certification TEXT NOT NULL,      -- e.g. 'PG-13', '15'
+    PRIMARY KEY (tconst, country, certification)
+);
+CREATE INDEX IF NOT EXISTS idx_title_certs_tconst ON title_certifications(tconst);
 
 -- DDD content triggers (many-to-many)
 CREATE TABLE IF NOT EXISTS title_triggers (
@@ -794,9 +821,45 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
                         img.get("iso_639_1"),
                     ),
                 )
-        log.info("  TMDB: %d keywords, %d images stored.",
+        # Videos (trailers, teasers, clips)
+        videos = detail.get("videos", {}).get("results", [])
+        conn.execute("DELETE FROM title_videos WHERE tconst = ?", (tconst,))
+        for vid in videos:
+            key = vid.get("key")
+            if not key:
+                continue
+            conn.execute(
+                """INSERT INTO title_videos
+                   (tconst, video_key, site, video_type, name, official, size)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (tconst, key, vid.get("site"), vid.get("type"), vid.get("name"),
+                 1 if vid.get("official") else 0, vid.get("size")),
+            )
+
+        # Certifications (release_dates: per-country content ratings)
+        cert_countries = detail.get("release_dates", {}).get("results", [])
+        certs_stored = 0
+        conn.execute("DELETE FROM title_certifications WHERE tconst = ?", (tconst,))
+        for entry in cert_countries:
+            country = entry.get("iso_3166_1")
+            if not country:
+                continue
+            for rd in entry.get("release_dates", []):
+                cert = (rd.get("certification") or "").strip()
+                if not cert:
+                    continue
+                conn.execute(
+                    """INSERT OR IGNORE INTO title_certifications (tconst, country, certification)
+                       VALUES (?, ?, ?)""",
+                    (tconst, country, cert),
+                )
+                certs_stored += 1
+                break  # one certification per country is enough
+
+        log.info("  TMDB: %d keywords, %d images, %d videos, %d certifications stored.",
                  len(detail.get("keywords", {}).get("keywords", [])),
-                 sum(len(detail.get("images", {}).get(t, [])) for t in ("backdrops", "posters", "logos")))
+                 sum(len(detail.get("images", {}).get(t, [])) for t in ("backdrops", "posters", "logos")),
+                 len(videos), certs_stored)
     elif refetch and existing and existing["tmdb_id"] is not None:
         # Re-fetch found nothing (transient failure, rate limit, delisted title, ...).
         # Keep the previously-fetched good data instead of overwriting it with blanks.
