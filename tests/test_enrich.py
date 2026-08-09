@@ -1,4 +1,4 @@
-"""Tests for the 05_enrich.py force-refresh data-loss fix.
+"""Tests for the pipeline/enrich.py force-refresh data-loss fix.
 
 Regression coverage for: a --force re-enrichment used to unconditionally
 overwrite an existing title_enrichment/person_enrichment row with an
@@ -9,16 +9,15 @@ now keep the existing row instead.
 
 from __future__ import annotations
 
-import importlib
+import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 import pytest
 
+import pipeline.enrich as enrich
 from config import ENRICHMENT_STALE_DAYS
-
-enrich = importlib.import_module("05_enrich")
 
 
 def _tmdb_find_result(tmdb_id: int) -> dict:
@@ -69,7 +68,7 @@ def enrich_db() -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
 
-    # Tables owned by 03_build_database.py that enrich.py reads from.
+    # Tables owned by pipeline/build_database.py that enrich.py reads from.
     conn.executescript("""
         CREATE TABLE titles (
             tconst TEXT PRIMARY KEY,
@@ -440,7 +439,7 @@ class TestDddNetworkResilience:
                 side_effect=[enrich.requests.exceptions.ConnectionError("boom"), ok_response],
             ),
             mock.patch.object(enrich.time, "sleep"),
-            mock.patch.object(enrich, "_throttle_ddd"),
+            mock.patch.object(enrich, "_throttle"),
         ):
             result = enrich.ddd_search("Some Title")
 
@@ -453,7 +452,7 @@ class TestDddNetworkResilience:
                 side_effect=enrich.requests.exceptions.ConnectionError("boom"),
             ),
             mock.patch.object(enrich.time, "sleep"),
-            mock.patch.object(enrich, "_throttle_ddd"),
+            mock.patch.object(enrich, "_throttle"),
         ):
             result = enrich.ddd_search("Some Title")  # must not raise
 
@@ -466,8 +465,301 @@ class TestDddNetworkResilience:
         with (
             mock.patch.object(enrich.requests, "get", side_effect=[rate_limited, ok_response]),
             mock.patch.object(enrich.time, "sleep"),
-            mock.patch.object(enrich, "_throttle_ddd"),
+            mock.patch.object(enrich, "_throttle"),
         ):
             result = enrich.ddd_media(123)
 
         assert result == {"id": 1}
+
+
+class TestWikidataNetworkResilience:
+    """Regression coverage for: wikidata_get_entity/wikidata_get_labels had
+    no retry at all (unlike TMDB/DDD) — a single 429 permanently gave up
+    on that title for the run. Confirmed live: this happened within the
+    first ~7 requests of a real Wikidata enrichment batch, silently
+    leaving award/genre/review-score data missing."""
+
+    def test_network_error_retries_then_succeeds(self):
+        ok_response = mock.Mock(status_code=200)
+        ok_response.json.return_value = {"entities": {"Q1": {"labels": {}}}}
+        with (
+            mock.patch.object(
+                enrich.requests, "get",
+                side_effect=[enrich.requests.exceptions.ConnectionError("boom"), ok_response],
+            ),
+            mock.patch.object(enrich.time, "sleep"),
+            mock.patch.object(enrich, "_throttle"),
+        ):
+            result = enrich.wikidata_get_entity("Q1")
+
+        assert result == {"labels": {}}
+
+    def test_network_error_exhausts_retries_without_raising(self):
+        with (
+            mock.patch.object(
+                enrich.requests, "get",
+                side_effect=enrich.requests.exceptions.ConnectionError("boom"),
+            ),
+            mock.patch.object(enrich.time, "sleep"),
+            mock.patch.object(enrich, "_throttle"),
+        ):
+            result = enrich.wikidata_get_entity("Q1")  # must not raise
+
+        assert result is None
+
+    def test_429_backs_off_and_retries(self):
+        rate_limited = mock.Mock(status_code=429, headers={"Retry-After": "1"})
+        ok_response = mock.Mock(status_code=200)
+        ok_response.json.return_value = {"entities": {"Q1": {"labels": {}}}}
+        with (
+            mock.patch.object(enrich.requests, "get", side_effect=[rate_limited, ok_response]),
+            mock.patch.object(enrich.time, "sleep"),
+            mock.patch.object(enrich, "_throttle"),
+        ):
+            result = enrich.wikidata_get_entity("Q1")
+
+        assert result == {"labels": {}}
+
+
+class TestMergeLanguages:
+    """Regression coverage for: _merge_languages used to also merge in
+    title_akas.language codes as if they were "spoken in the film"
+    languages. That column actually records what language an *alternate
+    title variant* is registered under (e.g. a Hindi-market title listing
+    for an English-dialogue film) — a completely different concept.
+    Confirmed on real data: this made The Godfather (English/Italian/Latin
+    dialogue) show ~29 "spoken languages" including Hindi, Croatian,
+    Uzbek, and Kazakh, sourced entirely from its international title-
+    variant AKAs. Fixed by dropping the AKA-language merge entirely."""
+
+    def test_only_reflects_tmdb_spoken_languages(self):
+        tmdb_languages = [
+            {"iso_639_1": "en", "english_name": "English"},
+            {"iso_639_1": "it", "english_name": "Italian"},
+        ]
+        result = json.loads(enrich._merge_languages(tmdb_languages))
+        assert result == [
+            {"iso": "en", "name": "English"},
+            {"iso": "it", "name": "Italian"},
+        ]
+
+    def test_deduplicates_by_iso_code(self):
+        tmdb_languages = [
+            {"iso_639_1": "en", "english_name": "English"},
+            {"iso_639_1": "en", "english_name": "English"},
+        ]
+        result = json.loads(enrich._merge_languages(tmdb_languages))
+        assert len(result) == 1
+
+    def test_empty_input_returns_empty_list(self):
+        assert json.loads(enrich._merge_languages([])) == []
+
+    def test_signature_no_longer_accepts_akas_language_list(self):
+        # A single-argument call (TMDB languages only) must work — the old
+        # two-argument (aka_langs, tmdb_languages) signature is gone.
+        import inspect
+        sig = inspect.signature(enrich._merge_languages)
+        assert len(sig.parameters) == 1
+
+
+class TestRecommendationTconstResolution:
+    """Regression coverage for: title_recommendations.recommended_tconst was
+    hardcoded to None ("we don't have IMDb IDs for recs without extra API
+    calls"), even when the recommended film was already sitting in our own
+    title_enrichment table under the same tmdb_id. Resolving it via a local
+    join costs nothing and doesn't require any extra network call."""
+
+    def test_resolves_recommendation_already_in_our_catalog(self, enrich_db):
+        # tt0000002 is already enriched under tmdb_id 555.
+        enrich_db.execute(
+            "INSERT INTO titles (tconst, primaryTitle, genres) VALUES (?, ?, ?)",
+            ("tt0000002", "Beta Movie", "Drama"),
+        )
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(555)),
+            mock.patch.object(enrich, "tmdb_movie_detail", return_value=_tmdb_detail(555)),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+        ):
+            enrich.enrich_title(enrich_db, "tt0000002")
+
+        detail = _tmdb_detail(999)
+        detail["recommendations"] = {"results": [
+            {"id": 555, "title": "Beta Movie", "vote_average": 7.0, "vote_count": 100},
+        ]}
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail", return_value=detail),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+        ):
+            enrich.enrich_title(enrich_db, "tt0000001")
+
+        row = enrich_db.execute(
+            "SELECT recommended_tconst FROM title_recommendations "
+            "WHERE tconst = ? AND recommended_tmdb_id = 555",
+            ("tt0000001",),
+        ).fetchone()
+        assert row["recommended_tconst"] == "tt0000002"
+
+    def test_recommendation_outside_our_catalog_stays_null(self, enrich_db):
+        detail = _tmdb_detail(999)
+        detail["recommendations"] = {"results": [
+            {"id": 777777, "title": "Unknown Movie", "vote_average": 5.0, "vote_count": 10},
+        ]}
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail", return_value=detail),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+        ):
+            enrich.enrich_title(enrich_db, "tt0000001")
+
+        row = enrich_db.execute(
+            "SELECT recommended_tconst FROM title_recommendations "
+            "WHERE tconst = ? AND recommended_tmdb_id = 777777",
+            ("tt0000001",),
+        ).fetchone()
+        assert row["recommended_tconst"] is None
+
+
+def _wd_qid_claim(value_qid: str, qualifiers: dict[str, str] | None = None) -> dict:
+    """Build a synthetic Wikidata claim with a QID mainsnak value and
+    optional QID-valued qualifiers, matching the real shape returned by
+    wikidata_get_entity (verified against the live Q44578/Titanic entity)."""
+    claim = {"mainsnak": {"datavalue": {"value": {"id": value_qid}}}}
+    if qualifiers:
+        claim["qualifiers"] = {
+            prop: [{"datavalue": {"type": "wikibase-entityid", "value": {"id": qid}}}]
+            for prop, qid in qualifiers.items()
+        }
+    return claim
+
+
+class TestWikidataAssessmentIngestion:
+    """Regression coverage for: P5021 (assessment — Bechdel test, Vito Russo
+    test, Mako Mori test, etc.) was fetched from Wikidata alongside P136/
+    P166/P1411/P444 but never stored anywhere. Verified against the real
+    Q44578 (Titanic) entity: mainsnak is the test's QID, qualifier P9259
+    holds the pass/fail result QID, qualifier P1013 optionally holds a
+    methodology note QID."""
+
+    def _entity(self):
+        return {
+            "claims": {
+                "P5021": [
+                    _wd_qid_claim("Q4165246", {"P9259": "Q105773168", "P1013": "Q93591279"}),
+                    _wd_qid_claim("Q65043726", {"P9259": "Q30895441"}),  # no P1013
+                ]
+            }
+        }
+
+    def test_stores_test_result_and_criterion(self, enrich_db):
+        enrich_db.execute(
+            "INSERT INTO title_enrichment (tconst, wikidata_id) VALUES (?, ?)",
+            ("tt0000001", "Q44578"),
+        )
+        labels = {
+            "Q4165246": "Bechdel test", "Q105773168": "passes", "Q93591279": "criterion note",
+            "Q65043726": "Vito Russo test", "Q30895441": "fails",
+        }
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=self._entity()),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value=labels),
+        ):
+            enrich.enrich_title_wikidata(enrich_db, "tt0000001", force=True)
+
+        rows = {
+            r["test_label"]: r
+            for r in enrich_db.execute(
+                "SELECT * FROM title_wikidata_assessments WHERE tconst = ?", ("tt0000001",)
+            )
+        }
+        assert rows["Bechdel test"]["result_label"] == "passes"
+        assert rows["Bechdel test"]["criterion_label"] == "criterion note"
+        assert rows["Vito Russo test"]["result_label"] == "fails"
+        assert rows["Vito Russo test"]["criterion_qid"] is None
+
+    def test_no_p5021_claims_leaves_table_empty(self, enrich_db):
+        enrich_db.execute(
+            "INSERT INTO title_enrichment (tconst, wikidata_id) VALUES (?, ?)",
+            ("tt0000001", "Q44578"),
+        )
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value={"claims": {}}),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value={}),
+        ):
+            enrich.enrich_title_wikidata(enrich_db, "tt0000001", force=True)
+
+        count = enrich_db.execute(
+            "SELECT COUNT(*) FROM title_wikidata_assessments WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()[0]
+        assert count == 0
+
+
+class TestWikidataThematicTagIngestion:
+    """Regression coverage for: P921 (main subject) and P180 (depicts) were
+    identified as potential keyword signals but never ingested. Both
+    properties are flat QID lists (verified against the live Titanic
+    entity) so they're merged into one table tagged by source, since they
+    overlap heavily (e.g. Titanic's P921 and P180 both list "sinking of
+    the RMS Titanic")."""
+
+    def _entity(self):
+        return {
+            "claims": {
+                "P921": [_wd_qid_claim("Q25173"), _wd_qid_claim("Q1130615")],
+                "P180": [_wd_qid_claim("Q1130615")],  # overlaps with P921
+            }
+        }
+
+    def test_stores_both_properties_with_distinct_source_tags(self, enrich_db):
+        enrich_db.execute(
+            "INSERT INTO title_enrichment (tconst, wikidata_id) VALUES (?, ?)",
+            ("tt0000001", "Q44578"),
+        )
+        labels = {"Q25173": "distinction", "Q1130615": "shipwrecking"}
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=self._entity()),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value=labels),
+        ):
+            enrich.enrich_title_wikidata(enrich_db, "tt0000001", force=True)
+
+        rows = list(enrich_db.execute(
+            "SELECT theme_qid, theme_label, source FROM title_wikidata_themes "
+            "WHERE tconst = ? ORDER BY theme_qid, source",
+            ("tt0000001",),
+        ))
+        assert len(rows) == 3  # Q25173/main_subject, Q1130615/main_subject, Q1130615/depicts
+        sources_for_shared_qid = {r["source"] for r in rows if r["theme_qid"] == "Q1130615"}
+        assert sources_for_shared_qid == {"main_subject", "depicts"}
+
+
+class TestWikidataDuplicateAwardQidNoLongerCrashes:
+    """Regression coverage for: title_awards has UNIQUE(tconst, award_qid,
+    result), but the P166/P1411 ingestion used a plain INSERT. Confirmed
+    live: Titanic's real Wikidata entity (Q44578) has the same award_qid
+    (Q1320315) listed twice under P166, which raised
+    sqlite3.IntegrityError and killed the entire enrich_title_wikidata
+    transaction for that title (rolled back by _batch_enrich, logged as a
+    silent per-title failure)."""
+
+    def test_duplicate_won_award_qid_does_not_raise(self, enrich_db):
+        enrich_db.execute(
+            "INSERT INTO title_enrichment (tconst, wikidata_id) VALUES (?, ?)",
+            ("tt0000001", "Q44578"),
+        )
+        entity = {
+            "claims": {
+                "P166": [_wd_qid_claim("Q1320315"), _wd_qid_claim("Q1320315")],
+            }
+        }
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=entity),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value={"Q1320315": "Some Award"}),
+        ):
+            result = enrich.enrich_title_wikidata(enrich_db, "tt0000001", force=True)  # must not raise
+
+        assert result is True
+        rows = list(enrich_db.execute(
+            "SELECT * FROM title_awards WHERE tconst = ? AND award_qid = ?",
+            ("tt0000001", "Q1320315"),
+        ))
+        assert len(rows) == 1

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""07_cinemorgue.py – Enrich titles and persons with character-death data
+"""cinemorgue.py – Enrich titles and persons with character-death data
 from the Cinemorgue Fandom wiki.
 
 Usage:
-    python 07_cinemorgue.py                 # enrich all enriched titles
-    python 07_cinemorgue.py --title tt0120338   # enrich single title
-    python 07_cinemorgue.py --person nm0000138  # enrich single person
-    python 07_cinemorgue.py --limit 50          # enrich first N un-scraped titles
+    python pipeline/cinemorgue.py                 # enrich all enriched titles
+    python pipeline/cinemorgue.py --title tt0120338   # enrich single title
+    python pipeline/cinemorgue.py --person nm0000138  # enrich single person
+    python pipeline/cinemorgue.py --limit 50          # enrich first N un-scraped titles
 """
 
 from __future__ import annotations
@@ -16,11 +16,15 @@ import json
 import logging
 import re
 import sqlite3
+import sys
 import time
 import urllib.parse
+from pathlib import Path
 from typing import Any
 
 import requests
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from config import DB_PATH
 
@@ -36,6 +40,23 @@ logging.basicConfig(
 CINEMORGUE_API = "https://cinemorgue.fandom.com/api.php"
 _REQUEST_DELAY = 0.5          # seconds between API calls (be polite)
 _last_request: float = 0.0
+
+# Cinemorgue's own convention for an empty section is a literal placeholder
+# bullet line ('* None'), not an omitted/empty section — e.g. Life Is
+# Beautiful (1997)'s Female Deaths section is literally "* None" verbatim.
+# Without filtering these, they parse as a real entry with actor_name/
+# film_title == "None".
+_PLACEHOLDER_VALUES = {"none", "n/a", "tbd", "unknown", "-"}
+
+
+def _is_placeholder(value: str | None) -> bool:
+    if value is None:
+        return False
+    # Strip trailing punctuation ("None." with a period) before matching —
+    # confirmed live on The Artist (tt1655442): Cinemorgue's own "empty
+    # section" convention sometimes ends with a period, which a bare
+    # set-membership check misses entirely.
+    return value.strip().rstrip(".!?;:").strip().lower() in _PLACEHOLDER_VALUES
 
 # ── Schema ───────────────────────────────────────────────
 
@@ -142,6 +163,30 @@ def search_pages(query: str, limit: int = 5) -> list[str]:
 
 # ── Wikitext Parsers ────────────────────────────────────
 
+def _find_section_body(wikitext: str, required_words: tuple[str, ...]) -> str | None:
+    """Find a wikitext '==Header==' section whose header contains every
+    word in required_words, and return the text between it and the next
+    header (or end of page). Returns None if no matching header exists.
+
+    Real Cinemorgue pages format the same conceptual section wildly
+    differently across articles — confirmed directly against the site:
+    '==Male Deaths==', '==Male Deaths:==', '== Male Deaths ==', and even
+    '==Female Death:==' (singular) all appear on real, IMDb-verified
+    pages. Matching by header *meaning* (do "male" and "death" both
+    appear, regardless of case/punctuation/pluralization/spacing) rather
+    than an exact text/regex pattern avoids having to enumerate every
+    formatting variant by hand — and still missing the next one.
+    """
+    # Split into alternating [preamble, header, body, header, body, ...]
+    # on any '==...==' header line.
+    parts = re.split(r'\n==([^=\n]+)==[ \t]*\n', "\n" + wikitext)
+    for i in range(1, len(parts) - 1, 2):
+        header_lower = parts[i].lower()
+        if all(word in header_lower for word in required_words):
+            return parts[i + 1]
+    return None
+
+
 def _strip_wiki_markup(text: str) -> str:
     """Remove wiki markup from text, preserving readable content."""
     # Remove [[File:...]] and [[Image:...]]
@@ -181,25 +226,16 @@ def parse_artist_page(wikitext: str) -> list[dict]:
       *'''''Film Title''''' '''(Year)''' [''Character'']: Death description.
     """
     deaths = []
-    # Find the Film Deaths section
-    section_match = re.search(
-        r'==\s*Film Deaths\s*==\s*\n((?:\*.*\n?)+)',
-        wikitext, re.IGNORECASE
-    )
-    if not section_match:
-        # Try TV Deaths too
-        for section_name in ("Film Deaths", "TV Deaths", "Video Game Deaths",
-                             "Anime Deaths", "Music Video Deaths"):
-            section_match = re.search(
-                rf'==\s*{re.escape(section_name)}\s*==\s*\n((?:\*.*\n?)+)',
-                wikitext, re.IGNORECASE
-            )
-            if section_match:
-                break
-    if not section_match:
+    section_text = None
+    for required_words in (
+        ("film", "death"), ("tv", "death"), ("video", "game", "death"),
+        ("anime", "death"), ("music", "video", "death"),
+    ):
+        section_text = _find_section_body(wikitext, required_words)
+        if section_text is not None:
+            break
+    if section_text is None:
         return deaths
-
-    section_text = section_match.group(1)
 
     for line in section_text.split("\n"):
         line = line.strip()
@@ -322,7 +358,7 @@ def _extract_bracketed_character(text: str) -> tuple[str, str] | None:
 def _parse_death_entry(line: str) -> dict | None:
     """Parse a single death entry line from an artist page."""
     film_title, film_year, remainder = _parse_film_title_year(line)
-    if not film_title:
+    if not film_title or _is_placeholder(film_title):
         return None
 
     # Extract character name: [''Character Name''] or [Character Name]
@@ -372,16 +408,12 @@ def parse_film_page(wikitext: str) -> list[dict]:
     """
     deaths = []
 
-    for section_name, sex in [("Male Deaths", "male"), ("Female Deaths", "female")]:
-        # Find section
-        section_match = re.search(
-            rf'==\s*{re.escape(section_name)}\s*==\s*\n((?:\*.*\n?)+)',
-            wikitext, re.IGNORECASE
-        )
-        if not section_match:
+    for required_words, sex in [(("male", "death"), "male"), (("female", "death"), "female")]:
+        section_text = _find_section_body(wikitext, required_words)
+        if section_text is None:
             continue
 
-        for line in section_match.group(1).split("\n"):
+        for line in section_text.split("\n"):
             line = line.strip()
             if not line.startswith("*"):
                 continue
@@ -422,7 +454,7 @@ def _parse_film_death_line(line: str) -> dict | None:
             actor_name = _strip_wiki_markup(text).strip()
             remainder = ""
 
-    if not actor_name:
+    if not actor_name or _is_placeholder(actor_name):
         return None
 
     # Extract character name from [''Character''] or [Character]
@@ -470,6 +502,34 @@ def extract_imdb_link(wikitext: str) -> str | None:
 
 # ── Title/Person Matching ────────────────────────────────
 
+def _film_page_matches(wikitext: str, tconst: str) -> bool:
+    """True unless the page's own embedded IMDb link contradicts tconst.
+
+    Cinemorgue's page search is keyword-based, not identity-based — e.g.
+    searching "Bicycle Thieves 1948" can return "The Man from Colorado
+    (1948)" as a top result simply because both are 1948 films with a
+    Deaths section. Verified against the real site: this matched "Life Is
+    Beautiful" (tt0118799) to "Paradise Road"'s page (embedded IMDb link
+    tt0119859) and "The Matrix" (tt0133093) to "The Matrix Revolutions"
+    (tt0242653) — actively attaching a completely different film's deaths
+    to the wrong title. A page missing an IMDb link entirely is treated as
+    unverifiable-but-not-contradicted (title+year match alone still applies).
+    """
+    linked_id = extract_imdb_link(wikitext)
+    return linked_id is None or linked_id == tconst
+
+
+def _has_death_section(wikitext: str) -> bool:
+    """True if the page has a Male or Female Deaths section, tolerant of
+    the same real-world header formatting variation as _find_section_body
+    (a naive literal '==Male Deaths==' substring check misses pages using
+    '==Male Deaths:==', '== Male Deaths ==', or singular 'Death')."""
+    return (
+        _find_section_body(wikitext, ("male", "death")) is not None
+        or _find_section_body(wikitext, ("female", "death")) is not None
+    )
+
+
 def _find_cinemorgue_film_page(conn: sqlite3.Connection, tconst: str) -> str | None:
     """Try to find a Cinemorgue page for a given title.
 
@@ -477,6 +537,11 @@ def _find_cinemorgue_film_page(conn: sqlite3.Connection, tconst: str) -> str | N
     1. Construct likely page name from title + year
     2. Try the MediaWiki API
     3. Fall back to search
+
+    Every candidate is cross-checked against its own embedded IMDb link
+    (see _film_page_matches) before being accepted — a title+year name
+    match alone is not enough to trust the page belongs to this tconst,
+    and a search-fallback match by itself is not trustworthy at all.
     """
     row = conn.execute(
         "SELECT primaryTitle, originalTitle, startYear FROM titles WHERE tconst = ?",
@@ -494,25 +559,31 @@ def _find_cinemorgue_film_page(conn: sqlite3.Connection, tconst: str) -> str | N
     # Try exact page name: "Title (Year)"
     page_name = f"{title} ({year})"
     wikitext = get_wikitext(page_name)
-    if wikitext and ("==Male Deaths==" in wikitext or "==Female Deaths==" in wikitext):
-        return page_name
+    if wikitext and _has_death_section(wikitext):
+        if _film_page_matches(wikitext, tconst):
+            return page_name
+        log.warning("  Cinemorgue page '%s' has a mismatched IMDb link — skipping.", page_name)
 
     # Try original title if different
     orig = row["originalTitle"]
     if orig and orig != title:
         page_name2 = f"{orig} ({year})"
         wikitext2 = get_wikitext(page_name2)
-        if wikitext2 and ("==Male Deaths==" in wikitext2 or "==Female Deaths==" in wikitext2):
-            return page_name2
+        if wikitext2 and _has_death_section(wikitext2):
+            if _film_page_matches(wikitext2, tconst):
+                return page_name2
+            log.warning("  Cinemorgue page '%s' has a mismatched IMDb link — skipping.", page_name2)
 
-    # Fall back to search — reject TV series pages (contain 'series' in parens)
+    # Fall back to search — reject TV series pages (contain 'series' in parens).
+    # Search relevance alone is not trustworthy (see _film_page_matches); an
+    # IMDb link match is required, not just optional, for a search result.
     results = search_pages(f"{title} {year}", limit=3)
     for r in results:
         # Cinemorgue names TV show pages like "Title (YYYY series)"
         if "series)" in r.lower():
             continue
         wt = get_wikitext(r)
-        if wt and ("==Male Deaths==" in wt or "==Female Deaths==" in wt):
+        if wt and _has_death_section(wt) and extract_imdb_link(wt) == tconst:
             return r
 
     return None
@@ -521,7 +592,12 @@ def _find_cinemorgue_film_page(conn: sqlite3.Connection, tconst: str) -> str | N
 def _find_cinemorgue_artist_page(
     conn: sqlite3.Connection, nconst: str
 ) -> str | None:
-    """Try to find a Cinemorgue page for a given person."""
+    """Try to find a Cinemorgue page for a given person.
+
+    Same IMDb-link verification as _find_cinemorgue_film_page — a name
+    match alone (especially via search) isn't enough to trust the page
+    belongs to this nconst.
+    """
     row = conn.execute(
         "SELECT primaryName FROM persons WHERE nconst = ?", (nconst,)
     ).fetchone()
@@ -529,17 +605,28 @@ def _find_cinemorgue_artist_page(
         return None
 
     name = row["primaryName"]
+    category_word_sets = (
+        ("film", "death"), ("tv", "death"), ("video", "game", "death"),
+        ("anime", "death"), ("music", "video", "death"),
+    )
+
+    def _has_any_death_category(wt: str) -> bool:
+        return any(_find_section_body(wt, words) is not None for words in category_word_sets)
 
     # Try exact page name
     wikitext = get_wikitext(name)
-    if wikitext and "==Film Deaths==" in wikitext:
-        return name
+    if wikitext and _has_any_death_category(wikitext):
+        linked_id = extract_imdb_link(wikitext)
+        if linked_id is None or linked_id == nconst:
+            return name
+        log.warning("  Cinemorgue page '%s' has a mismatched IMDb link — skipping.", name)
 
-    # Try search
+    # Try search — require IMDb link confirmation, same reasoning as the
+    # film-page search fallback.
     results = search_pages(name, limit=3)
     for r in results:
         wt = get_wikitext(r)
-        if wt and "==Film Deaths==" in wt:
+        if wt and _has_any_death_category(wt) and extract_imdb_link(wt) == nconst:
             return r
 
     return None
@@ -632,22 +719,32 @@ def enrich_title_deaths(conn: sqlite3.Connection, tconst: str) -> int:
 
     for d in deaths:
         nconst = _match_nconst(conn, d["actor_name"])
-        try:
-            conn.execute("""
-                INSERT OR IGNORE INTO cinemorgue_deaths
-                    (tconst, nconst, actor_name, character_name, film_title,
-                     film_year, death_description, death_sex, qualifiers,
-                     source_page, source_type)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'film')
-            """, (
-                tconst, nconst, d["actor_name"], d.get("character_name"),
-                film_title, film_year, d.get("death_description"),
-                d.get("death_sex"), d.get("qualifiers"),
-                page_name,
-            ))
-            count += 1
-        except sqlite3.IntegrityError:
-            pass
+        # Upsert rather than INSERT OR IGNORE: film pages never carry a death
+        # description (just actor+character), while the artist-page pass
+        # (enrich_person_deaths, below) does. Whichever pass runs first
+        # claims the row under the UNIQUE(actor_name, film_title, film_year,
+        # character_name) key; IGNORE would then silently drop the other
+        # pass's description forever. COALESCE keeps whichever fields are
+        # already non-null and only fills in genuine gaps.
+        conn.execute("""
+            INSERT INTO cinemorgue_deaths
+                (tconst, nconst, actor_name, character_name, film_title,
+                 film_year, death_description, death_sex, qualifiers,
+                 source_page, source_type)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'film')
+            ON CONFLICT(actor_name, film_title, film_year, character_name) DO UPDATE SET
+                tconst = COALESCE(cinemorgue_deaths.tconst, excluded.tconst),
+                nconst = COALESCE(cinemorgue_deaths.nconst, excluded.nconst),
+                death_description = COALESCE(cinemorgue_deaths.death_description, excluded.death_description),
+                death_sex = COALESCE(cinemorgue_deaths.death_sex, excluded.death_sex),
+                qualifiers = COALESCE(cinemorgue_deaths.qualifiers, excluded.qualifiers)
+        """, (
+            tconst, nconst, d["actor_name"], d.get("character_name"),
+            film_title, film_year, d.get("death_description"),
+            d.get("death_sex"), d.get("qualifiers"),
+            page_name,
+        ))
+        count += 1
 
     # Mark as scraped
     conn.execute(
@@ -691,23 +788,28 @@ def enrich_person_deaths(conn: sqlite3.Connection, nconst: str) -> int:
     count = 0
     for d in deaths:
         tconst = _match_tconst(conn, d["film_title"], d.get("film_year"))
-        try:
-            conn.execute("""
-                INSERT OR IGNORE INTO cinemorgue_deaths
-                    (tconst, nconst, actor_name, character_name, film_title,
-                     film_year, death_description, death_sex, qualifiers,
-                     source_page, source_type)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'artist')
-            """, (
-                tconst, nconst, actor_name, d.get("character_name"),
-                d["film_title"], d.get("film_year"), d.get("death_description"),
-                None,  # death_sex not available from artist pages
-                d.get("qualifiers"),
-                page_name,
-            ))
-            count += 1
-        except sqlite3.IntegrityError:
-            pass
+        # See the matching comment in enrich_film_deaths: upsert so a film
+        # page's bare row (no description) doesn't permanently block this
+        # richer artist-page version from filling in death_description.
+        conn.execute("""
+            INSERT INTO cinemorgue_deaths
+                (tconst, nconst, actor_name, character_name, film_title,
+                 film_year, death_description, death_sex, qualifiers,
+                 source_page, source_type)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'artist')
+            ON CONFLICT(actor_name, film_title, film_year, character_name) DO UPDATE SET
+                tconst = COALESCE(cinemorgue_deaths.tconst, excluded.tconst),
+                nconst = COALESCE(cinemorgue_deaths.nconst, excluded.nconst),
+                death_description = COALESCE(cinemorgue_deaths.death_description, excluded.death_description),
+                qualifiers = COALESCE(cinemorgue_deaths.qualifiers, excluded.qualifiers)
+        """, (
+            tconst, nconst, actor_name, d.get("character_name"),
+            d["film_title"], d.get("film_year"), d.get("death_description"),
+            None,  # death_sex not available from artist pages
+            d.get("qualifiers"),
+            page_name,
+        ))
+        count += 1
 
     # Store death categories
     for cat in categories:
@@ -729,6 +831,29 @@ def enrich_person_deaths(conn: sqlite3.Connection, nconst: str) -> int:
 
 
 # ── Batch Enrichment ─────────────────────────────────────
+
+def _run_with_lock_retry(fn, *args, attempts: int = 4, base_delay: float = 1.0):
+    """Retry `fn(*args)` on 'database is locked', with exponential backoff.
+
+    enrich_title_deaths/enrich_person_deaths do a real HTTP scrape + parse
+    and then commit everything in one transaction. If the commit hits a
+    lock (confirmed live during heavy concurrent write load — dozens of
+    consecutive "database is locked" errors on real, already-scraped
+    death data), the whole transaction is discarded and the scrape work
+    is wasted; the old code just logged and moved to the next item, so
+    that data was silently lost for the rest of this run (only picked up
+    again on a future full invocation). A short retry recovers from
+    exactly the transient-contention case without re-scraping.
+    """
+    for attempt in range(attempts):
+        try:
+            return fn(*args)
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e).lower() or attempt == attempts - 1:
+                raise
+            time.sleep(base_delay * (2 ** attempt))
+    return None  # unreachable
+
 
 def enrich_all_titles(
     conn: sqlite3.Connection, limit: int | None = None
@@ -763,7 +888,7 @@ def enrich_all_titles(
     for i, row in enumerate(rows, 1):
         tconst = row["tconst"]
         try:
-            n = enrich_title_deaths(conn, tconst)
+            n = _run_with_lock_retry(enrich_title_deaths, conn, tconst)
             stats["checked"] += 1
             if n > 0:
                 stats["found"] += 1
@@ -810,7 +935,7 @@ def enrich_all_persons(
     for i, row in enumerate(rows, 1):
         nconst = row["nconst"]
         try:
-            n = enrich_person_deaths(conn, nconst)
+            n = _run_with_lock_retry(enrich_person_deaths, conn, nconst)
             stats["checked"] += 1
             if n > 0:
                 stats["found"] += 1

@@ -19,7 +19,7 @@ test:
 	pytest tests/ -v --tb=short
 
 build-features:
-	python 06_build_features.py --force
+	python pipeline/build_features.py --force
 
 run:
 	uvicorn server:app --reload --port 8000

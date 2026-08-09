@@ -121,10 +121,42 @@ def _migrate_v2(conn: sqlite3.Connection) -> None:
     log.info("Migration v2 applied: user tables, feature columns, search index")
 
 
+def _migrate_v3(conn: sqlite3.Connection) -> None:
+    """v3: Normalized title_genres junction table for indexed genre filtering.
+
+    /api/discover filtered genres via `titles.genres LIKE '%X%'` — a
+    leading-wildcard LIKE that can never use an index, forcing a
+    string-scan over every candidate row. Confirmed live: baseline ~0.7s,
+    spiking to several seconds under concurrent write load from background
+    enrichment jobs, reading as a "dead" frontend. A normalized
+    (tconst, genre) table with an index on genre lets the same filter run
+    as an indexed EXISTS lookup instead.
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS title_genres (
+            tconst TEXT NOT NULL,
+            genre  TEXT NOT NULL,
+            PRIMARY KEY (tconst, genre)
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_title_genres_genre ON title_genres(genre)")
+
+    log.info("Backfilling title_genres from titles.genres (one-time)...")
+    conn.execute("""
+        INSERT OR IGNORE INTO title_genres (tconst, genre)
+        SELECT tconst, value
+        FROM titles, json_each('["' || REPLACE(genres, ',', '","') || '"]')
+        WHERE genres IS NOT NULL AND genres != '' AND genres != '\\N'
+    """)
+    count = conn.execute("SELECT COUNT(*) FROM title_genres").fetchone()[0]
+    log.info("Migration v3 applied: title_genres backfilled with %d rows", count)
+
+
 # ── Migration registry ───────────────────────────────────
 
 _MIGRATIONS = {
     2: _migrate_v2,
+    3: _migrate_v3,
 }
 
 

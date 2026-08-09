@@ -48,7 +48,7 @@ ignore = ["E501"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["config", "recommender", "scorers", "presets", "parse_user_csv",
-                      "enrich_module", "cinemorgue_module", "db_migrations", "features"]
+                      "db_migrations", "features", "pipeline"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

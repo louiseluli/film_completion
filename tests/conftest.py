@@ -135,9 +135,12 @@ def in_memory_db() -> sqlite3.Connection:
         CREATE TABLE title_awards (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             tconst TEXT NOT NULL,
-            ceremony TEXT,
-            category TEXT,
-            result TEXT
+            award_qid TEXT,
+            award_label TEXT,
+            result TEXT,
+            ceremony_qid TEXT,
+            ceremony_label TEXT,
+            year TEXT
         );
 
         CREATE TABLE principals (
@@ -149,6 +152,23 @@ def in_memory_db() -> sqlite3.Connection:
             characters TEXT,
             PRIMARY KEY (tconst, ordering)
         );
+
+        CREATE TABLE title_genres (
+            tconst TEXT NOT NULL,
+            genre  TEXT NOT NULL,
+            PRIMARY KEY (tconst, genre)
+        );
+        CREATE INDEX idx_title_genres_genre ON title_genres(genre);
+        -- Mirrors pipeline/build_database.py's _INDEX_SQL: recommender.py's
+        -- director-recommendation queries use INDEXED BY on these by name
+        -- as a deliberate, measured query-planner override (see comments
+        -- in _get_director_recommendations) — without the named index
+        -- actually existing, those queries fail outright rather than just
+        -- running unoptimized.
+        CREATE INDEX idx_principals_tc  ON principals(tconst);
+        CREATE INDEX idx_principals_nc  ON principals(nconst);
+        CREATE INDEX idx_principals_cat ON principals(category);
+        CREATE INDEX idx_ratings_votes_rating ON ratings(numVotes, averageRating);
 
         CREATE TABLE persons (
             nconst TEXT PRIMARY KEY,
@@ -174,6 +194,10 @@ def in_memory_db() -> sqlite3.Connection:
     conn.executemany(
         "INSERT INTO ratings VALUES (?,?,?)",
         SAMPLE_RATINGS,
+    )
+    conn.executemany(
+        "INSERT INTO title_genres VALUES (?,?)",
+        [(t[0], g) for t in SAMPLE_TITLES for g in t[8].split(",")],
     )
 
     # Feature vectors — deterministic per title

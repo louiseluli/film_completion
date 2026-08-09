@@ -1,4 +1,4 @@
-"""Tests for 03_build_database.py's TSV parsing.
+"""Tests for pipeline/build_database.py's TSV parsing.
 
 Regression coverage for: read_tsv_gz used Python's csv.DictReader with
 default quoting on IMDb's TSV exports, which are raw tab-separated values
@@ -15,9 +15,8 @@ quoting=csv.QUOTE_NONE, which matches IMDb's actual documented format.
 from __future__ import annotations
 
 import gzip
-import importlib
 
-build_database = importlib.import_module("03_build_database")
+import pipeline.build_database as build_database
 
 
 def _write_tsv_gz(path, header: str, rows: list[str]) -> None:

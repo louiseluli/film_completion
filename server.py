@@ -500,9 +500,10 @@ def _attach_poster_urls(conn, films: list[dict]):
 def search_person(q: str = Query(..., min_length=2), limit: int = 15) -> dict:
     """Search for persons by name or nconst.
 
-    Uses FTS5 full-text search with prefix matching for fast,
-    relevant results.  Direct nconst lookup (e.g. 'nm0000229')
-    is also supported.  Results include known-for titles.
+    Uses FTS5 full-text search when available, and falls back to
+    LIKE-based matching for existing databases that do not yet have the
+    persons_fts virtual table. Direct nconst lookup (e.g. 'nm0000229')
+    is also supported. Results include known-for titles.
     """
     q = q.strip()
     with get_db() as conn:
@@ -512,46 +513,89 @@ def search_person(q: str = Query(..., min_length=2), limit: int = 15) -> dict:
                 "SELECT * FROM persons WHERE nconst = ?", (q.lower(),)
             ).fetchone()
             if row:
+                known_for_titles = row["knownForTitles"] if "knownForTitles" in row.keys() else None
+                credit_count = row["creditCount"] if "creditCount" in row.keys() else 0
                 result = [{
                     "nconst": row["nconst"],
                     "name": row["primaryName"],
                     "birthYear": row["birthYear"],
                     "deathYear": row["deathYear"],
                     "professions": row["primaryProfession"].split(",") if row["primaryProfession"] else [],
-                    "creditCount": row["creditCount"] or 0,
-                    "knownFor": _resolve_known_for(conn, row["knownForTitles"]),
+                    "creditCount": credit_count or 0,
+                    "knownFor": _resolve_known_for(conn, known_for_titles),
                 }]
                 _attach_profile_urls(conn, result)
                 return {"results": result, "query": q}
             return {"results": [], "query": q}
 
-        # ── FTS5 full-text search ──
-        fts_q = _fts_query(q)
-        if not fts_q:
-            return {"results": [], "query": q}
-
-        rows = conn.execute(
-            """SELECT p.nconst, p.primaryName, p.birthYear, p.deathYear,
-                      p.primaryProfession, p.creditCount, p.knownForTitles
-               FROM persons_fts fts
-               JOIN persons p ON p.nconst = fts.nconst
-               WHERE persons_fts MATCH ?
-               ORDER BY p.creditCount DESC
-               LIMIT ?""",
-            (fts_q, limit),
-        ).fetchall()
-
         results = []
-        for r in rows:
-            results.append({
-                "nconst": r["nconst"],
-                "name": r["primaryName"],
-                "birthYear": r["birthYear"],
-                "deathYear": r["deathYear"],
-                "professions": r["primaryProfession"].split(",") if r["primaryProfession"] else [],
-                "creditCount": r["creditCount"] or 0,
-                "knownFor": _resolve_known_for(conn, r["knownForTitles"]),
-            })
+        try:
+            # ── FTS5 full-text search ──
+            fts_q = _fts_query(q)
+            if not fts_q:
+                return {"results": [], "query": q}
+
+            rows = conn.execute(
+                """SELECT p.nconst, p.primaryName, p.birthYear, p.deathYear,
+                          p.primaryProfession
+                   FROM persons_fts fts
+                   JOIN persons p ON p.nconst = fts.nconst
+                   WHERE persons_fts MATCH ?
+                   LIMIT ?""",
+                (fts_q, limit),
+            ).fetchall()
+
+            for r in rows:
+                known_for_titles = None
+                credit_count = 0
+                if "knownForTitles" in r.keys():
+                    known_for_titles = r["knownForTitles"]
+                if "creditCount" in r.keys():
+                    credit_count = r["creditCount"] or 0
+                results.append({
+                    "nconst": r["nconst"],
+                    "name": r["primaryName"],
+                    "birthYear": r["birthYear"],
+                    "deathYear": r["deathYear"],
+                    "professions": r["primaryProfession"].split(",") if r["primaryProfession"] else [],
+                    "creditCount": credit_count,
+                    "knownFor": _resolve_known_for(conn, known_for_titles),
+                })
+        except sqlite3.OperationalError:
+            # Fallback for databases that have not built the FTS table yet.
+            like_terms = [w for w in q.split() if w]
+            if like_terms:
+                clauses = []
+                params = []
+                for term in like_terms:
+                    clauses.append("(p.primaryName LIKE ? OR p.nconst LIKE ?)")
+                    prefix = f"%{term}%"
+                    params.extend([prefix, prefix])
+                where_sql = " AND ".join(clauses)
+                rows = conn.execute(
+                    f"""SELECT p.nconst, p.primaryName, p.birthYear, p.deathYear,
+                               p.primaryProfession
+                           FROM persons p
+                           WHERE {where_sql}
+                           LIMIT ?""",
+                    (*params, limit),
+                ).fetchall()
+                for r in rows:
+                    known_for_titles = None
+                    credit_count = 0
+                    if "knownForTitles" in r.keys():
+                        known_for_titles = r["knownForTitles"]
+                    if "creditCount" in r.keys():
+                        credit_count = r["creditCount"] or 0
+                    results.append({
+                        "nconst": r["nconst"],
+                        "name": r["primaryName"],
+                        "birthYear": r["birthYear"],
+                        "deathYear": r["deathYear"],
+                        "professions": r["primaryProfession"].split(",") if r["primaryProfession"] else [],
+                        "creditCount": credit_count,
+                        "knownFor": _resolve_known_for(conn, known_for_titles),
+                    })
 
         # Attach profile photos from enrichment table
         _attach_profile_urls(conn, results)
@@ -1236,7 +1280,7 @@ def get_filmography(
 
             if not completed:
                 try:
-                    from enrich_module import complete_person_filmography
+                    from pipeline.enrich import complete_person_filmography
                     added = complete_person_filmography(conn, nconst)
                     if added >= 0:
                         conn.execute(
@@ -1574,8 +1618,8 @@ def get_title(tconst: str) -> dict:
 @app.post("/api/enrich/title/{tconst}")
 def enrich_title_endpoint(tconst: str) -> dict:
     """Trigger on-demand enrichment for a title (fetches TMDB + DDD)."""
-    from enrich_module import enrich_title as do_enrich_title
-    from enrich_module import ensure_schema
+    from pipeline.enrich import enrich_title as do_enrich_title
+    from pipeline.enrich import ensure_schema
 
     with get_db() as conn:
         row = conn.execute("SELECT tconst FROM titles WHERE tconst = ?", (tconst,)).fetchone()
@@ -1593,8 +1637,8 @@ def enrich_title_endpoint(tconst: str) -> dict:
 @app.post("/api/enrich/person/{nconst}")
 def enrich_person_endpoint(nconst: str) -> dict:
     """Trigger on-demand enrichment for a person (fetches TMDB + completes filmography)."""
-    from enrich_module import complete_person_filmography, ensure_schema
-    from enrich_module import enrich_person as do_enrich_person
+    from pipeline.enrich import complete_person_filmography, ensure_schema
+    from pipeline.enrich import enrich_person as do_enrich_person
 
     with get_db() as conn:
         row = conn.execute("SELECT nconst FROM persons WHERE nconst = ?", (nconst,)).fetchone()
@@ -1617,8 +1661,8 @@ def enrich_person_endpoint(nconst: str) -> dict:
 @app.post("/api/enrich/cinemorgue/title/{tconst}")
 def enrich_cinemorgue_title_endpoint(tconst: str) -> dict:
     """On-demand Cinemorgue enrichment for a title (scrapes character deaths)."""
-    from cinemorgue_module import enrich_title_deaths
-    from cinemorgue_module import ensure_schema as cm_schema
+    from pipeline.cinemorgue import enrich_title_deaths
+    from pipeline.cinemorgue import ensure_schema as cm_schema
 
     with get_db() as conn:
         row = conn.execute("SELECT tconst FROM titles WHERE tconst = ?", (tconst,)).fetchone()
@@ -1634,8 +1678,8 @@ def enrich_cinemorgue_title_endpoint(tconst: str) -> dict:
 @app.post("/api/enrich/cinemorgue/person/{nconst}")
 def enrich_cinemorgue_person_endpoint(nconst: str) -> dict:
     """On-demand Cinemorgue enrichment for a person (scrapes death filmography)."""
-    from cinemorgue_module import enrich_person_deaths
-    from cinemorgue_module import ensure_schema as cm_schema
+    from pipeline.cinemorgue import enrich_person_deaths
+    from pipeline.cinemorgue import ensure_schema as cm_schema
 
     with get_db() as conn:
         row = conn.execute("SELECT nconst FROM persons WHERE nconst = ?", (nconst,)).fetchone()
@@ -1834,19 +1878,29 @@ def discover(
         elif watchedOnly is False:
             conditions.append("t.isWatched = 0")
 
-        # Genre filter (AND logic: all specified genres must be present)
+        # Genre filter (AND logic: all specified genres must be present).
+        # Uses the normalized title_genres table (indexed on genre) rather
+        # than `t.genres LIKE '%X%'`: a leading-wildcard LIKE can't use an
+        # index (full string-scan over every candidate row — confirmed
+        # live at ~0.7s baseline, spiking under write contention) and is
+        # also substring-unsafe (LIKE '%Music%' incorrectly matched titles
+        # tagged only "Musical", never "Music" — confirmed live on "Carmen").
         if genres:
             for genre in genres.split(","):
                 genre = genre.strip()
-                conditions.append("t.genres LIKE ?")
-                params.append(f"%{genre}%")
+                conditions.append(
+                    "EXISTS (SELECT 1 FROM title_genres tg WHERE tg.tconst = t.tconst AND tg.genre = ?)"
+                )
+                params.append(genre)
 
         # Exclude genres
         if excludeGenres:
             for genre in excludeGenres.split(","):
                 genre = genre.strip()
-                conditions.append("t.genres NOT LIKE ?")
-                params.append(f"%{genre}%")
+                conditions.append(
+                    "NOT EXISTS (SELECT 1 FROM title_genres tg WHERE tg.tconst = t.tconst AND tg.genre = ?)"
+                )
+                params.append(genre)
 
         # Language filter
         enrichment_join = ""

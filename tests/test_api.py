@@ -93,9 +93,12 @@ def _seed_test_db(db_path: str) -> None:
         CREATE TABLE IF NOT EXISTS title_awards (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             tconst TEXT NOT NULL,
-            ceremony TEXT,
-            category TEXT,
-            result TEXT
+            award_qid TEXT,
+            award_label TEXT,
+            result TEXT,
+            ceremony_qid TEXT,
+            ceremony_label TEXT,
+            year TEXT
         );
 
         CREATE TABLE IF NOT EXISTS principals (
@@ -169,6 +172,10 @@ def _seed_test_db(db_path: str) -> None:
         ("tt0000001", "Alpha Movie", "Alpha Movie", "movie", 0, 2000, None, 120, "Action,Drama", 1),
         ("tt0000002", "Beta Movie", "Beta Movie", "movie", 0, 2005, None, 90, "Comedy,Romance", 0),
         ("tt0000003", "Gamma Movie", "Gamma Movie", "movie", 0, 2010, None, 110, "Horror,Thriller", 0),
+        # Tagged Musical, deliberately NOT Music — regression fixture for the
+        # discover genre filter's old LIKE '%Music%' substring bug, which
+        # incorrectly matched this title on a "Music" genre search.
+        ("tt0000004", "Delta Movie", "Delta Movie", "movie", 0, 2015, None, 100, "Musical,Drama", 0),
     ]
     conn.executemany(
         "INSERT OR IGNORE INTO titles VALUES (?,?,?,?,?,?,?,?,?,?,NULL)",
@@ -176,7 +183,8 @@ def _seed_test_db(db_path: str) -> None:
     )
     conn.executemany(
         "INSERT OR IGNORE INTO ratings VALUES (?,?,?)",
-        [("tt0000001", 7.5, 15000), ("tt0000002", 6.8, 8000), ("tt0000003", 8.1, 25000)],
+        [("tt0000001", 7.5, 15000), ("tt0000002", 6.8, 8000), ("tt0000003", 8.1, 25000),
+         ("tt0000004", 7.0, 5000)],
     )
 
     # Keywords
@@ -252,6 +260,15 @@ def test_search_returns_results(client):
     assert "tt0000001" in tconsts
 
 
+def test_person_search_falls_back_without_fts_table(client):
+    """GET /api/search/person should still work when persons_fts is missing."""
+    resp = client.get("/api/search/person", params={"q": "Test"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["query"] == "Test"
+    assert any(r["nconst"] == "nm0000001" for r in data["results"])
+
+
 def test_genres_no_commas(client):
     """GET /api/genres should return genres without commas in any genre name."""
     resp = client.get("/api/genres")
@@ -307,6 +324,21 @@ def test_discover_with_genre(client):
     assert "films" in data
     for film in data["films"]:
         assert "Action" in film["genres"]
+
+
+def test_discover_genre_filter_is_exact_not_substring(client):
+    """Regression: /api/discover used `t.genres LIKE '%Music%'`, which
+    incorrectly matched titles tagged only "Musical" (confirmed live on a
+    real title, "Carmen") since "Music" is a literal substring of
+    "Musical". Fixed via the normalized title_genres table with exact
+    genre matching."""
+    resp = client.get("/api/discover", params={"genres": "Music"})
+    assert resp.status_code == 200
+    data = resp.json()
+    matched_tconsts = [f["tconst"] for f in data["films"]]
+    assert "tt0000004" not in matched_tconsts, (
+        "a title tagged only 'Musical' must not match a 'Music' genre search"
+    )
 
 
 def test_discover_with_keyword(client):

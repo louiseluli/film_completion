@@ -49,19 +49,19 @@ cp .env.example .env                     # TMDB_API_KEY, DDD_API_KEY
 cp ~/Downloads/ratings.csv data/user_ratings.csv
 
 # 4. Download IMDb datasets (~1.5 GB compressed)
-python 01_download_datasets.py
+python pipeline/download_datasets.py
 
 # 5. Parse your CSV
-python 02_parse_user_csv.py
+python parse_user_csv.py
 
 # 6. Build the database (10-30 min)
-python 03_build_database.py
+python pipeline/build_database.py
 
 # 7. Enrich titles (TMDB, Wikidata, DoesTheDogDie)
-python 05_enrich.py
+python pipeline/enrich.py
 
 # 8. Build feature vectors
-python 06_build_features.py              # taste clusters build automatically; add --skip-clusters to opt out
+python pipeline/build_features.py        # taste clusters build automatically; add --skip-clusters to opt out
 
 # 9. Start the server
 uvicorn server:app --reload --port 8000
@@ -77,20 +77,22 @@ make install        # pip install + frontend npm install
 make run            # uvicorn server:app
 make test           # pytest tests/ -v
 make lint           # ruff check + ruff format --check
-make build-features # python 06_build_features.py --force
+make build-features # python pipeline/build_features.py --force
 ```
 
 ## Data Pipeline
 
+All pipeline scripts live under `pipeline/` and run in this order:
+
 | Step | Script | Description |
 |------|--------|-------------|
-| 1 | `01_download_datasets.py` | Downloads 6 IMDb TSV files to `data/raw/` |
-| 2 | `02_parse_user_csv.py` | Parses IMDb CSV export into `data/user_ratings.csv` |
-| 3 | `03_build_database.py` | Builds SQLite DB: titles, persons, principals, crew, ratings, akas |
-| 4 | `04_verify_db.py` | Verifies row counts and schema integrity |
-| 5 | `05_enrich.py` | Enriches titles via TMDB, Wikidata, DoesTheDogDie APIs |
-| 6 | `06_build_features.py` | Builds 8 feature vectors + optional autoencoder + taste clusters |
-| 7 | `07_cinemorgue.py` | Imports character death data from Cinemorgue |
+| 1 | `pipeline/download_datasets.py` | Downloads 6 IMDb TSV files to `data/raw/` |
+| 2 | `parse_user_csv.py` | Parses IMDb CSV export into `data/user_ratings.csv` |
+| 3 | `pipeline/build_database.py` | Builds SQLite DB: titles, persons, principals, crew, ratings, akas |
+| 4 | `pipeline/verify_db.py` | Verifies row counts and schema integrity |
+| 5 | `pipeline/enrich.py` | Enriches titles via TMDB, Wikidata, DoesTheDogDie APIs |
+| 6 | `pipeline/build_features.py` | Builds 8 feature vectors + optional autoencoder + taste clusters |
+| 7 | `pipeline/cinemorgue.py` | Imports character death data from Cinemorgue |
 
 ## Feature Vectors
 
@@ -223,9 +225,9 @@ python -m pytest tests/test_api.py -v
 
 1. Export a new CSV from IMDb
 2. Replace `data/user_ratings.csv`
-3. Run `python 03_build_database.py`
-4. Run `python 05_enrich.py` (incremental — skips already-enriched titles)
-5. Run `python 06_build_features.py`
+3. Run `python pipeline/build_database.py`
+4. Run `python pipeline/enrich.py` (incremental — skips already-enriched titles)
+5. Run `python pipeline/build_features.py`
 6. The API serves the new data immediately
 
 ## License

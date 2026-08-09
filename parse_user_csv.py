@@ -1,7 +1,7 @@
 """
 Re-export of load_watched_tconsts for clean imports.
 
-Other modules (server.py, 03_build_database.py) do:
+Other modules (server.py, pipeline/build_database.py) do:
     from parse_user_csv import load_watched_tconsts
 """
 from __future__ import annotations

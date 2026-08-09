@@ -12,7 +12,7 @@ This module provides two main public functions:
 
 Architecture:
     - Feature vectors are loaded from `title_features` table (pre-built
-      by 06_build_features.py).
+      by pipeline/build_features.py).
     - Two-tier loading: query features + SQL-prefiltered unwatched candidates.
     - Weighted cosine similarity across 5 feature components.
     - MMR (Maximal Marginal Relevance) for diversity re-ranking.
@@ -130,7 +130,14 @@ def _find_unwatched_candidates(
     if not query_genres:
         return []
 
-    # Build genre-overlap filter
+    # Build genre-overlap filter. Note: this LIKE-based check is
+    # deliberate, not an oversight — measured live against a title_genres
+    # EXISTS-based rewrite (the fix used for /api/discover, where it's a
+    # real win) and the EXISTS version was *slower* here (~2-4s vs ~1.5s):
+    # this query's driving set is the numVotes>=500 filter (~162K rows)
+    # regardless of genre strategy, and per-row correlated-subquery
+    # overhead outweighs a cheap LIKE string check at that scale when
+    # there's no way to shrink the driving set via genre alone.
     genre_clauses = " OR ".join(["t.genres LIKE ?" for _ in query_genres])
     genre_params = [f"%{g}%" for g in query_genres]
 
@@ -907,19 +914,31 @@ def _get_director_recommendations(
     Finds directors the user has watched ≥2 films from, then
     recommends their other films sorted by rating.
     """
-    # Get directors with ≥2 watched films
-    rows = conn.execute("""
+    if not watched:
+        return []
+
+    # Get directors with ≥2 watched films. `INDEXED BY idx_principals_tc`
+    # is load-bearing, not decorative: even rewritten as p.tconst IN
+    # (watched) instead of joining against titles WHERE isWatched=1,
+    # SQLite's cost-based planner still chose to enter via
+    # idx_principals_cat and scan every director-credit row in the
+    # 97M+-row principals table, probing membership in the ~2K-item IN
+    # list per row — 119s. Forcing entry via the tconst index (a direct
+    # lookup per watched title, category checked after) measured 1.1s on
+    # the real dataset. If principals' schema/indexes ever change, re-time
+    # this rather than assuming the hint is still harmless.
+    placeholders = ",".join("?" * len(watched))
+    rows = conn.execute(f"""
         SELECT p.nconst, pe.primaryName, COUNT(*) AS cnt
-        FROM principals p
+        FROM principals p INDEXED BY idx_principals_tc
         JOIN persons pe ON pe.nconst = p.nconst
-        JOIN titles t ON t.tconst = p.tconst
         WHERE p.category = 'director'
-          AND t.isWatched = 1
+          AND p.tconst IN ({placeholders})
         GROUP BY p.nconst
         HAVING cnt >= 2
         ORDER BY cnt DESC
         LIMIT 10
-    """).fetchall()
+    """, list(watched)).fetchall()
 
     if not rows:
         return []
@@ -927,10 +946,16 @@ def _get_director_recommendations(
     director_nconsts = [r[0] for r in rows]
     placeholders = ",".join("?" * len(director_nconsts))
 
-    # Get their unwatched films
+    # Get their unwatched films. Same INDEXED BY reasoning as above: left
+    # to its own judgment, SQLite entered via idx_principals_cat again
+    # here (scanning by category, not by the ~10 director nconsts), which
+    # meant probing `titles` for isWatched=0 — effectively the whole
+    # titles table minus what's watched (12M+ rows) — for every director
+    # credit row. Forcing entry via idx_principals_nc measured <0.1s vs
+    # 59s on the real dataset.
     film_rows = conn.execute(f"""
         SELECT DISTINCT p.tconst
-        FROM principals p
+        FROM principals p INDEXED BY idx_principals_nc
         JOIN titles t ON t.tconst = p.tconst
         LEFT JOIN ratings r ON r.tconst = t.tconst
         WHERE p.nconst IN ({placeholders})
@@ -994,18 +1019,31 @@ def _get_hidden_gems(
     top_persons = sorted(all_persons, key=all_persons.get, reverse=True)[:5]
     taste_vectors["person_set"] = top_persons
 
-    # Find hidden gems from DB — use title_features join to ensure we have features
+    # Find hidden gems from DB — use title_features join to ensure we have features.
+    #
+    # Entering via `ratings` (INDEXED BY idx_ratings_votes_rating) rather
+    # than `titles WHERE isWatched=0` matters a lot: the latter lets
+    # SQLite's planner start from a 12M+-row scan (nearly the whole
+    # titles table) and probe outward, instead of starting from the
+    # numVotes/averageRating range — which is actually highly selective
+    # (~87K rows on the real dataset) — and probing inward. Measured 12s+
+    # vs <0.5s. The `te.composite_rating >= 7.0 OR r.averageRating >= 7.0`
+    # condition was simplified to averageRating alone (composite_rating
+    # still gets first priority in ORDER BY) because an OR spanning two
+    # tables defeats this index entirely, even when forced — a handful of
+    # titles that clear the composite-rating bar without also clearing
+    # 7.0 on raw IMDb rating are worth losing for a >20x speedup here.
     rows = conn.execute("""
         SELECT t.tconst
-        FROM titles t
-        JOIN ratings r ON r.tconst = t.tconst
+        FROM ratings r INDEXED BY idx_ratings_votes_rating
+        JOIN titles t ON t.tconst = r.tconst
         JOIN title_features tf ON tf.tconst = t.tconst
         LEFT JOIN title_enrichment te ON te.tconst = t.tconst
         WHERE t.isWatched = 0
           AND t.titleType IN ('movie', 'tvMovie')
           AND r.numVotes < 50000
           AND r.numVotes >= 500
-          AND (te.composite_rating >= 7.0 OR r.averageRating >= 7.0)
+          AND r.averageRating >= 7.0
         ORDER BY COALESCE(te.composite_rating, r.averageRating) DESC
         LIMIT ?
     """, (n * 20,)).fetchall()
@@ -1105,7 +1143,10 @@ def _get_horizon_expansion(
         else:
             return []
     else:
-        # Find well-rated films in underrepresented genres
+        # Find well-rated films in underrepresented genres. LIKE-based on
+        # purpose here too — see the matching comment in
+        # _find_unwatched_candidates for why the EXISTS/title_genres
+        # rewrite measured slower for this query shape.
         genre_patterns = [f"%{g}%" for g in underrep_genres[:5]]
         genre_clauses = " OR ".join(["t.genres LIKE ?" for _ in genre_patterns])
         rows = conn.execute(f"""

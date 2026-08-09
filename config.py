@@ -105,7 +105,7 @@ MOOD_KEYWORD_GROUPS = {
     "tense": ["suspense", "thriller", "tension", "chase", "hostage", "escape",
               "conspiracy", "paranoia", "kidnapping", "surveillance", "stalker"],
     "funny": ["comedy", "humor", "satire", "parody", "slapstick", "farce",
-              "absurd", "wit", "gag", "prank", "hilarious", "funny"],
+              "absurd", "witty", "gag", "prank", "hilarious", "funny"],
     "romantic": ["romance", "love", "relationship", "passion", "wedding",
                  "heartbreak", "kiss", "soulmate", "affair", "courtship"],
     "scary": ["horror", "ghost", "zombie", "supernatural", "demon", "haunted",
