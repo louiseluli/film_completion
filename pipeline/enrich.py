@@ -2843,13 +2843,20 @@ def _collect_persons(conn, args) -> list[str]:
     already = _already_enriched(conn, "person_enrichment", "nconst") if not args.force else set()
 
     if args.batch_persons:
+        # persons.creditCount doesn't exist (it's an IMDb-supplementary
+        # field this dataset never populated) — count credits within
+        # watched titles directly instead of relying on a precomputed
+        # column. Confirmed live: every ORDER BY p.creditCount in this
+        # file raised "no such column", meaning bulk person enrichment
+        # (--batch-persons, --expand, --auto) has never been runnable.
         rows = conn.execute("""
-            SELECT DISTINCT p.nconst
+            SELECT p.nconst
             FROM principals pr
             JOIN titles t ON t.tconst = pr.tconst
             JOIN persons p ON p.nconst = pr.nconst
             WHERE t.isWatched = 1
-            ORDER BY p.creditCount DESC, p.nconst
+            GROUP BY p.nconst
+            ORDER BY COUNT(*) DESC, p.nconst
         """).fetchall()
         all_nconsts = [r["nconst"] for r in rows if r["nconst"] not in already]
         log.info("Persons in watched titles: %d total, %d remaining.",
@@ -2888,17 +2895,20 @@ def _collect_expand_titles(conn, batch_size: int) -> list[str]:
 def _collect_expand_persons(conn, batch_size: int) -> list[str]:
     """Graph expansion: persons from enriched movies not yet enriched.
 
-    Ordered by creditCount (most prolific first) for recommendation value.
+    Ordered by credit count within enriched movies (most prolific first)
+    for recommendation value. persons.creditCount doesn't exist — see the
+    matching comment in _collect_persons.
     """
     already = _already_enriched(conn, "person_enrichment", "nconst")
     rows = conn.execute("""
-        SELECT DISTINCT p.nconst
+        SELECT p.nconst
         FROM title_enrichment te
         JOIN principals pr ON pr.tconst = te.tconst
         JOIN titles t ON t.tconst = te.tconst
         JOIN persons p ON p.nconst = pr.nconst
         WHERE t.titleType IN ('movie', 'tvMovie')
-        ORDER BY p.creditCount DESC, p.nconst
+        GROUP BY p.nconst
+        ORDER BY COUNT(*) DESC, p.nconst
     """).fetchall()
     result = [r["nconst"] for r in rows if r["nconst"] not in already]
     total = len(result)
@@ -3011,11 +3021,12 @@ def _run_auto(conn, batch_size: int, force: bool = False):
     # Step 2: persons from watched titles
     already_p = _already_enriched(conn, "person_enrichment", "nconst")
     watched_persons = [r["nconst"] for r in conn.execute("""
-        SELECT DISTINCT p.nconst FROM principals pr
+        SELECT p.nconst FROM principals pr
         JOIN titles t ON t.tconst = pr.tconst
         JOIN persons p ON p.nconst = pr.nconst
         WHERE t.isWatched = 1
-        ORDER BY p.creditCount DESC
+        GROUP BY p.nconst
+        ORDER BY COUNT(*) DESC
     """).fetchall() if r["nconst"] not in already_p]
     if watched_persons:
         log.info("AUTO step 2: %d persons from watched titles remaining.", len(watched_persons))

@@ -9,6 +9,7 @@ now keep the existing row instead.
 
 from __future__ import annotations
 
+import argparse
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -1073,3 +1074,58 @@ class TestEnsureSchemaMigratesExistingPersonEnrichmentTable:
         for expected in ("wikidata_id", "wd_gender", "native_name", "native_name_lang",
                          "birth_name", "nickname", "handedness", "known_for_department"):
             assert expected in cols, f"{expected} missing after migration"
+
+
+class TestCollectPersonsCreditCountColumn:
+    """Regression coverage for: every bulk person-collection query ordered
+    by persons.creditCount, a column that has never existed on this
+    dataset's persons table (confirmed live: 'no such column: creditCount'
+    on the very first --batch-persons run against the real database).
+    This affected _collect_persons (--batch-persons), _collect_expand_persons
+    (--expand), and _run_auto's watched-persons step — meaning bulk person
+    enrichment was never actually runnable through any CLI path, which is
+    the real reason it was still essentially unstarted (10 persons, all
+    from manual UI clicks) despite 26K+ people credited on watched titles."""
+
+    @pytest.fixture()
+    def persons_db(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript("""
+            CREATE TABLE titles (tconst TEXT PRIMARY KEY, titleType TEXT, isWatched INTEGER DEFAULT 0);
+            CREATE TABLE persons (nconst TEXT PRIMARY KEY, primaryName TEXT);
+            CREATE TABLE principals (tconst TEXT, nconst TEXT, category TEXT);
+            CREATE TABLE person_enrichment (nconst TEXT PRIMARY KEY);
+            CREATE TABLE title_enrichment (tconst TEXT PRIMARY KEY);
+        """)
+        # nm_prolific appears on 2 watched titles, nm_single on 1.
+        conn.execute("INSERT INTO titles VALUES ('tt1', 'movie', 1)")
+        conn.execute("INSERT INTO titles VALUES ('tt2', 'movie', 1)")
+        conn.execute("INSERT INTO titles VALUES ('tt3', 'movie', 0)")  # unwatched, excluded
+        conn.execute("INSERT INTO persons VALUES ('nm_prolific', 'Prolific Person')")
+        conn.execute("INSERT INTO persons VALUES ('nm_single', 'Single-Credit Person')")
+        conn.execute("INSERT INTO principals VALUES ('tt1', 'nm_prolific', 'actor')")
+        conn.execute("INSERT INTO principals VALUES ('tt2', 'nm_prolific', 'actor')")
+        conn.execute("INSERT INTO principals VALUES ('tt1', 'nm_single', 'director')")
+        conn.execute("INSERT INTO principals VALUES ('tt3', 'nm_single', 'actor')")  # unwatched-only credit
+        conn.commit()
+        yield conn
+        conn.close()
+
+    def test_collect_persons_does_not_raise_and_orders_by_credit_count(self, persons_db):
+        args = argparse.Namespace(persons=[], batch_persons=True, force=False, batch_size=0)
+        result = enrich._collect_persons(persons_db, args)
+        assert result == ["nm_prolific", "nm_single"]
+
+    def test_collect_persons_excludes_already_enriched(self, persons_db):
+        persons_db.execute("INSERT INTO person_enrichment (nconst) VALUES ('nm_prolific')")
+        persons_db.commit()
+        args = argparse.Namespace(persons=[], batch_persons=True, force=False, batch_size=0)
+        result = enrich._collect_persons(persons_db, args)
+        assert result == ["nm_single"]
+
+    def test_collect_expand_persons_does_not_raise(self, persons_db):
+        persons_db.execute("INSERT INTO title_enrichment (tconst) VALUES ('tt1')")
+        persons_db.commit()
+        result = enrich._collect_expand_persons(persons_db, batch_size=0)
+        assert set(result) == {"nm_prolific", "nm_single"}
