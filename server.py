@@ -22,7 +22,7 @@ import json
 import logging
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -30,6 +30,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from config import DB_PATH, GENRE_ALIAS, MOOD_KEYWORD_GROUPS, TMDB_IMAGE_BASE, USER_CSV_PATH
+from db_lifecycle import shared_database_access
 from db_migrations import apply_migrations
 from presets import list_presets
 from recommender import get_personalised_recommendations, get_similar
@@ -40,10 +41,33 @@ log = logging.getLogger(__name__)
 # App Setup
 # ─────────────────────────────────────────────────────────
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Hold the DB lifecycle shared lock for the server's entire process
+    lifetime.
+
+    This is what makes a canonical rebuild (pipeline/build_database.py,
+    which needs the exclusive lock) structurally unable to start while
+    this server is running, and therefore unable to race one of its
+    writes — see db_lifecycle.py. If a rebuild is already in progress when
+    the server starts, acquisition raises DatabaseBusyError, which aborts
+    startup with a clear error instead of opening the database anyway.
+    """
+    with shared_database_access(DB_PATH):
+        _ensure_filmography_column()
+        with get_db() as conn:
+            apply_migrations(conn)
+        log.info("Film Completion API started")
+        yield
+    log.info("Film Completion API shutting down")
+
+
 app = FastAPI(
     title="Film Completion API",
     description="Filmography completion tracker powered by IMDb non-commercial data.",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -81,15 +105,6 @@ def _ensure_filmography_column():
             log.info("Added filmography_completed column to person_enrichment")
     except sqlite3.OperationalError:
         pass  # column already exists or table missing
-
-
-@app.on_event("startup")
-def startup_event():
-    """Run once when the server starts."""
-    _ensure_filmography_column()
-    with get_db() as conn:
-        apply_migrations(conn)
-    log.info("Film Completion API started")
 
 
 # ─────────────────────────────────────────────────────────

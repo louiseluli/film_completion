@@ -36,3 +36,7 @@ PROGRESS.md
 # SQLite WAL sidecar files
 data/*.db-shm
 data/*.db-wal
+
+# DB lifecycle advisory lock file (db_lifecycle.py) — empty, host-specific,
+# never meaningful to share or version
+data/*.lifecycle.lock

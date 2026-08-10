@@ -3305,4 +3305,11 @@ Rate limits:
 
 
 if __name__ == "__main__":
-    main()
+    from db_lifecycle import DatabaseBusyError, shared_database_access
+
+    try:
+        with shared_database_access(DB_PATH):
+            main()
+    except DatabaseBusyError as e:
+        log.error(str(e))
+        sys.exit(1)
