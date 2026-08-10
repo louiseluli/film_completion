@@ -76,6 +76,67 @@ class TestPopulateGenreMappingMultiGenre:
         assert {r["canonical_name"] for r in rows} == {"Action", "Adventure"}
 
 
+class TestPopulateGenreMappingPreservesRealCompoundMappings:
+    """R3-2B controller gate section 8: verify against the ACTUAL static
+    _TMDB_GENRE_MAP/_WD_GENRE_MAP (not monkeypatched substitutes) that
+    every real compound entry produces one genre_mapping row per
+    canonical facet — the static tuple must not be serialized as one
+    string or collapsed to one facet."""
+
+    @pytest.fixture()
+    def conn(self):
+        c = sqlite3.connect(":memory:")
+        c.row_factory = sqlite3.Row
+        c.executescript("CREATE TABLE titles (tconst TEXT PRIMARY KEY, genres TEXT);")
+        enrich.ensure_schema(c)
+        c.commit()
+        enrich.populate_genre_mapping(c)
+        yield c
+        c.close()
+
+    @pytest.mark.parametrize("tmdb_id,expected", [
+        (10759, {"Action", "Adventure"}),
+        (10765, {"Science Fiction", "Fantasy"}),
+        (10768, {"War", "Political"}),
+    ])
+    def test_real_tmdb_compound_entries_produce_one_row_per_facet(self, conn, tmdb_id, expected):
+        assert isinstance(enrich._TMDB_GENRE_MAP[tmdb_id], tuple), (
+            "test assumption: this TMDB id must actually be a compound entry"
+        )
+        rows = conn.execute(
+            "SELECT canonical_name FROM genre_mapping WHERE source='tmdb' AND source_id=?",
+            (str(tmdb_id),),
+        ).fetchall()
+        assert {r["canonical_name"] for r in rows} == expected
+
+    def test_real_wikidata_q4765076_produces_documentary_and_animation(self, conn):
+        assert isinstance(enrich._WD_GENRE_MAP["Q4765076"], tuple)
+        rows = conn.execute(
+            "SELECT canonical_name FROM genre_mapping WHERE source='wikidata' AND source_id='Q4765076'"
+        ).fetchall()
+        assert {r["canonical_name"] for r in rows} == {"Documentary", "Animation"}
+
+    def test_all_compound_static_entries_are_multi_row_in_genre_mapping(self, conn):
+        """Exhaustive: every tuple-valued entry in either static map must
+        appear as >1 genre_mapping row, not serialized/collapsed."""
+        for source, static_map, id_col in (
+            ("tmdb", enrich._TMDB_GENRE_MAP, lambda k: str(k)),
+            ("wikidata", enrich._WD_GENRE_MAP, lambda k: k),
+        ):
+            for key, value in static_map.items():
+                if not isinstance(value, tuple):
+                    continue
+                rows = conn.execute(
+                    "SELECT COUNT(DISTINCT canonical_name) FROM genre_mapping "
+                    "WHERE source=? AND source_id=?",
+                    (source, id_col(key)),
+                ).fetchone()[0]
+                assert rows == len(value), (
+                    f"{source} {key}: expected {len(value)} distinct canonical "
+                    f"rows for {value}, got {rows}"
+                )
+
+
 @pytest.fixture()
 def genre_vector_db():
     conn = sqlite3.connect(":memory:")

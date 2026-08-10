@@ -27,7 +27,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from config import DB_PATH, GENRE_ALIAS, MOOD_KEYWORD_GROUPS, TMDB_IMAGE_BASE, USER_CSV_PATH
+from config import DB_PATH, MOOD_KEYWORD_GROUPS, TMDB_IMAGE_BASE, USER_CSV_PATH
 from db_lifecycle import shared_database_access
 from db_migrations import apply_migrations
 from presets import list_presets
@@ -1783,6 +1783,9 @@ def get_title(tconst: str) -> dict:
                 pp = photo_map.get(c["nconst"])
                 c["profileUrl"] = f"{TMDB_IMAGE_BASE}w92{pp}" if pp else None
 
+        from pipeline.genre_facets import get_effective_genres
+        effective_genres = get_effective_genres(conn, tconst)
+
     result = {
         "tconst": row["tconst"],
         "primaryTitle": row["primaryTitle"],
@@ -1790,7 +1793,12 @@ def get_title(tconst: str) -> dict:
         "titleType": row["titleType"],
         "startYear": row["startYear"],
         "runtimeMinutes": row["runtimeMinutes"],
-        "genres": _split_genres(row["genres"]),
+        # Normal product-facing genres = effective normalized facets
+        # (IMDb + TMDB + mapped Wikidata); titles.genres itself is raw
+        # IMDb-only canonical storage, exposed separately below for
+        # provenance/deep-data use (Part 2 Repair R3-2B).
+        "genres": effective_genres,
+        "imdbGenres": _split_genres(row["genres"]),
         "isWatched": bool(row["isWatched"]),
         "averageRating": row["averageRating"],
         "numVotes": row["numVotes"],
@@ -2367,16 +2375,15 @@ def get_stats() -> dict:
 
 @app.get("/api/genres")
 def get_genres() -> dict:
-    """List all distinct genre values from the database, with canonical normalization."""
+    """List all distinct effective (product-facing) genre values —
+    feeds Discover's genre filter, so this must reflect the same
+    vocabulary that filter can actually match on: title_genres, not a
+    live re-scan of titles.genres (which is IMDb-only canonical storage
+    as of Part 2 Repair R3-2B, and would otherwise silently drop every
+    TMDB/Wikidata-derived genre from the filter's own option list)."""
     with get_db() as conn:
-        rows = conn.execute("SELECT DISTINCT genres FROM titles WHERE genres IS NOT NULL").fetchall()
-    genre_set = set()
-    for row in rows:
-        for g in row["genres"].split(","):
-            g = g.strip()
-            # Apply canonical alias if one exists
-            genre_set.add(GENRE_ALIAS.get(g, g))
-    return {"genres": sorted(genre_set)}
+        rows = conn.execute("SELECT DISTINCT genre FROM title_genres").fetchall()
+    return {"genres": sorted(row["genre"] for row in rows)}
 
 
 # ─────────────────────────────────────────────────────────

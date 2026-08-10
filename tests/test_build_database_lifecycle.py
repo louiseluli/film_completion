@@ -447,3 +447,100 @@ class TestOptionalUserStateTablesAbsent:
         build_database.build_database(env.csv_path, force=True)  # must not raise
 
         assert _watched_set(env.db_path) == {"ttA", "ttB"}
+
+
+def _assert_title_genres_index_contract(db_path: str) -> None:
+    """Exact physical contract, not just presence: idx_title_genres_genre
+    must be an index on (genre) specifically, and there must be a
+    PK-backed autoindex on (tconst, genre) specifically — a wrongly
+    defined index (wrong column, wrong order) would satisfy a
+    name-only presence check but not this one."""
+    conn = sqlite3.connect(db_path)
+    try:
+        indexes = {row[1]: row for row in conn.execute("PRAGMA index_list(title_genres)")}
+
+        assert "idx_title_genres_genre" in indexes
+
+        genre_cols = [
+            row[2] for row in conn.execute("PRAGMA index_info(idx_title_genres_genre)")
+        ]
+        assert genre_cols == ["genre"]
+
+        # Locate the PK-backed autoindex by its actual indexed columns
+        # rather than assuming SQLite's generated name.
+        autoindexes = [name for name in indexes if "autoindex" in name]
+        assert autoindexes, "expected a PK-backed autoindex on title_genres"
+
+        pk_matches = [
+            name for name in autoindexes
+            if [row[2] for row in conn.execute(f"PRAGMA index_info({name})")]
+            == ["tconst", "genre"]
+        ]
+        assert pk_matches, (
+            "title_genres must have a PK-backed index on (tconst, genre); "
+            f"found autoindexes {autoindexes}"
+        )
+    finally:
+        conn.close()
+
+
+class TestTitleGenresIndexContractAcrossRealBuildLifecycle:
+    """R3-2B final compliance gate section 6: prove the REAL
+    pipeline/build_database.py entrypoints leave title_genres with its
+    full physical contract (PK/autoindex on (tconst, genre) AND
+    idx_title_genres_genre on (genre) specifically) — not just that the
+    underlying genre_facets helper does so in isolation."""
+
+    def test_first_ever_build_creates_full_index_contract(self, env):
+        _write_minimal_raw_datasets(env.raw_dir, ["ttA", "ttB"])
+        _write_csv(env.csv_path, ["ttA"])
+
+        build_database.build_database(env.csv_path, force=False)
+
+        _assert_title_genres_index_contract(env.db_path)
+
+    def test_force_rebuild_recreates_full_index_contract(self, env):
+        _write_minimal_raw_datasets(env.raw_dir, ["ttA", "ttB"])
+        _write_csv(env.csv_path, ["ttA"])
+        build_database.build_database(env.csv_path, force=False)
+        _assert_title_genres_index_contract(env.db_path)
+
+        build_database.build_database(env.csv_path, force=True)
+
+        _assert_title_genres_index_contract(env.db_path)
+
+    def test_resumable_partial_build_restores_missing_title_genres_and_index(self, env):
+        """Same interrupted-build shape as
+        TestResumablePartialBuild::test_resume_loads_only_missing_tables
+        (principals/crew/ratings/title_akas empty, forcing the non-force
+        resume path to actually run the load loop instead of hitting the
+        all-populated no-op fast path) — plus title_genres itself
+        dropped entirely, simulating a prior interruption that never
+        reached the genre-rebuild step at all. A plain non-force resume
+        must restore both the table and its full index contract."""
+        _write_minimal_raw_datasets(env.raw_dir, ["ttA", "ttB"])
+        _write_csv(env.csv_path, ["ttA"])
+        build_database.build_database(env.csv_path, force=False)
+        _assert_title_genres_index_contract(env.db_path)
+
+        conn = sqlite3.connect(env.db_path)
+        conn.execute("DELETE FROM principals")
+        conn.execute("DELETE FROM crew")
+        conn.execute("DELETE FROM ratings")
+        conn.execute("DELETE FROM title_akas")
+        conn.execute("DROP TABLE title_genres")
+        conn.commit()
+        for t in ("principals", "crew", "ratings", "title_akas"):
+            assert build_database._table_count(conn, t) == 0
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert "title_genres" not in tables
+        conn.close()
+
+        build_database.build_database(env.csv_path, force=False)
+
+        conn = sqlite3.connect(env.db_path)
+        for t in ("titles", "persons", "principals", "crew", "ratings", "title_akas"):
+            assert build_database._table_count(conn, t) > 0, f"{t} was not resumed"
+        conn.close()
+
+        _assert_title_genres_index_contract(env.db_path)

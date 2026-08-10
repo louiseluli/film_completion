@@ -108,9 +108,10 @@ def _find_unwatched_candidates(
     of candidates (~1-5K) that share genres with the query title and
     have decent ratings. Only candidates with existing features are returned.
     """
-    row = conn.execute("SELECT genres FROM titles WHERE tconst = ?",
-                       (query_tconst,)).fetchone()
-    if not row or not row[0]:
+    title_exists = conn.execute(
+        "SELECT 1 FROM titles WHERE tconst = ?", (query_tconst,)
+    ).fetchone()
+    if not title_exists:
         # Fallback: top-rated unwatched movies with features
         rows = conn.execute("""
             SELECT t.tconst
@@ -127,20 +128,32 @@ def _find_unwatched_candidates(
         """, (query_tconst, limit)).fetchall()
         return [r[0] for r in rows]
 
-    query_genres = [g.strip() for g in row[0].split(",") if g.strip()]
+    # Effective genre facets (IMDb + TMDB + mapped Wikidata), not raw
+    # titles.genres (IMDb-only canonical storage as of Part 2 Repair
+    # R3-2B) — otherwise a TMDB-enriched query title would be matched
+    # against a narrower genre set than what the product actually shows
+    # for it.
+    query_genres = [
+        r[0] for r in conn.execute(
+            "SELECT genre FROM title_genres WHERE tconst = ?", (query_tconst,)
+        ).fetchall()
+    ]
     if not query_genres:
         return []
 
-    # Build genre-overlap filter. Note: this LIKE-based check is
-    # deliberate, not an oversight — measured live against a title_genres
-    # EXISTS-based rewrite (the fix used for /api/discover, where it's a
-    # real win) and the EXISTS version was *slower* here (~2-4s vs ~1.5s):
-    # this query's driving set is the numVotes>=500 filter (~162K rows)
-    # regardless of genre strategy, and per-row correlated-subquery
-    # overhead outweighs a cheap LIKE string check at that scale when
-    # there's no way to shrink the driving set via genre alone.
-    genre_clauses = " OR ".join(["t.genres LIKE ?" for _ in query_genres])
-    genre_params = [f"%{g}%" for g in query_genres]
+    # Genre-overlap filter via title_genres (effective facets), not a
+    # titles.genres LIKE scan — re-benchmarked for R3-2B (production,
+    # read-only) against this exact query shape (with the title_features
+    # JOIN and numVotes>=500 driving set): EXISTS measured comparable-to-
+    # faster than LIKE here (unlike a similar-looking but structurally
+    # different query in _find_diverse_recommendations below, which
+    # showed a real ~10-15% regression under the same test and was
+    # deliberately left on LIKE — see the comment there).
+    genre_clauses = " OR ".join(
+        ["EXISTS (SELECT 1 FROM title_genres tg WHERE tg.tconst = t.tconst AND tg.genre = ?)"
+         for _ in query_genres]
+    )
+    genre_params = list(query_genres)
 
     # ORDER BY RANDOM() forces SQLite to materialize and sort the *entire*
     # genre+rating-filtered pool (which can be 100K+ rows for a common
@@ -1118,19 +1131,30 @@ def _get_horizon_expansion(
     for i in range(0, len(watched_list), batch_size):
         batch = watched_list[i:i + batch_size]
         placeholders = ",".join("?" * len(batch))
-        rows = conn.execute(f"""
-            SELECT t.genres, te.original_language
+
+        lang_rows = conn.execute(f"""
+            SELECT te.original_language
             FROM titles t
             LEFT JOIN title_enrichment te ON te.tconst = t.tconst
             WHERE t.tconst IN ({placeholders})
         """, batch).fetchall()
-
-        for r in rows:
+        for r in lang_rows:
             if r[0]:
-                for g in r[0].split(","):
-                    genre_counts[g.strip()] = genre_counts.get(g.strip(), 0) + 1
-            if r[1]:
-                lang_counts[r[1]] = lang_counts.get(r[1], 0) + 1
+                lang_counts[r[0]] = lang_counts.get(r[0], 0) + 1
+
+        # Effective genre representation (title_genres: IMDb + TMDB +
+        # mapped Wikidata), not raw titles.genres — otherwise a genre a
+        # watched title only carries via TMDB/Wikidata provenance would
+        # never count toward "the user has already seen this genre",
+        # making it look permanently underrepresented even after
+        # multiple genuine watches, while the candidate side below
+        # already searches the same effective layer. One indexed query
+        # per batch (title_genres' PK leads with tconst), not per-title.
+        genre_rows = conn.execute(f"""
+            SELECT genre FROM title_genres WHERE tconst IN ({placeholders})
+        """, batch).fetchall()
+        for r in genre_rows:
+            genre_counts[r[0]] = genre_counts.get(r[0], 0) + 1
 
     # Find underrepresented genres (< 3 watched)
     underrep_genres = [g for g, c in genre_counts.items() if c < 3]
@@ -1156,12 +1180,24 @@ def _get_horizon_expansion(
         else:
             return []
     else:
-        # Find well-rated films in underrepresented genres. LIKE-based on
-        # purpose here too — see the matching comment in
-        # _find_unwatched_candidates for why the EXISTS/title_genres
-        # rewrite measured slower for this query shape.
-        genre_patterns = [f"%{g}%" for g in underrep_genres[:5]]
-        genre_clauses = " OR ".join(["t.genres LIKE ?" for _ in genre_patterns])
+        # Find well-rated films in underrepresented genres, via
+        # title_genres (effective facets), not a titles.genres LIKE scan.
+        # R3-2B controller gate re-benchmarked four forms against this
+        # exact query shape (production, read-only, common/uncommon/
+        # multi-genre): LIKE ~0.67-0.71s, EXISTS/JOIN ~0.75-0.79s (a
+        # consistent but modest ~0.08-0.1s regression), a candidate
+        # IN-subquery form ~0.07s for the rare genre but 2.2-3.9s for
+        # common/multi-genre (highly inconsistent, rejected). Chosen:
+        # EXISTS — the controller judged ~0.1s an acceptable cost for
+        # semantic consistency (this path can now match a TMDB/Wikidata-
+        # only effective genre, which the old titles.genres-only LIKE
+        # scan could never see once titles.genres became IMDb-only
+        # canonical storage).
+        genre_clauses = " OR ".join(
+            ["EXISTS (SELECT 1 FROM title_genres tg WHERE tg.tconst = t.tconst AND tg.genre = ?)"
+             for _ in underrep_genres[:5]]
+        )
+        genre_params = list(underrep_genres[:5])
         rows = conn.execute(f"""
             SELECT t.tconst
             FROM titles t
@@ -1173,7 +1209,7 @@ def _get_horizon_expansion(
               AND r.numVotes >= 1000
             ORDER BY r.averageRating DESC
             LIMIT ?
-        """, genre_patterns + [n]).fetchall()
+        """, genre_params + [n]).fetchall()
 
     if not rows:
         return []

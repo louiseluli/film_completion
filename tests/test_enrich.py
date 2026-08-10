@@ -85,6 +85,11 @@ def enrich_db() -> sqlite3.Connection:
             nconst TEXT PRIMARY KEY,
             primaryName TEXT
         );
+        CREATE TABLE title_genres (
+            tconst TEXT NOT NULL,
+            genre  TEXT NOT NULL,
+            PRIMARY KEY (tconst, genre)
+        );
     """)
     conn.execute(
         "INSERT INTO titles (tconst, primaryTitle, genres) VALUES (?, ?, ?)",

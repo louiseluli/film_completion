@@ -8,6 +8,7 @@ from recommender import (
     _compute_match_reasons,
     _find_unwatched_candidates,
     _get_award_winners,
+    _get_horizon_expansion,
     _load_features_for,
     get_personalised_recommendations,
     get_similar,
@@ -139,6 +140,10 @@ class TestFindUnwatchedCandidatesPerformance:
                 "INSERT INTO title_features (tconst, genre_vector) VALUES (?, ?)",
                 (tconst, b"\x00"),
             )
+            in_memory_db.execute(
+                "INSERT INTO title_genres (tconst, genre) VALUES (?, 'Action')",
+                (tconst,),
+            )
         # A genre-matching title that IS watched — the real test of the
         # watched-exclusion filter (unlike tt0000002, which fails to match
         # on genre alone regardless of watched status).
@@ -156,6 +161,9 @@ class TestFindUnwatchedCandidatesPerformance:
         in_memory_db.execute(
             "INSERT INTO title_features (tconst, genre_vector) VALUES (?, ?)",
             ("tt0999999", b"\x00"),
+        )
+        in_memory_db.execute(
+            "INSERT INTO title_genres (tconst, genre) VALUES ('tt0999999', 'Action')",
         )
         in_memory_db.commit()
         return in_memory_db
@@ -262,3 +270,201 @@ class TestComputeMatchReasons:
             feats["tt0000003"],
         )
         assert len(reasons) <= 3
+
+
+class TestHorizonExpansionUsesEffectiveGenres:
+    """R3-2B controller gate section 13: _get_horizon_expansion's
+    underrepresented-genre candidate search now uses title_genres
+    (effective facets) rather than a titles.genres LIKE scan — a
+    candidate whose only "War" signal is a TMDB-derived effective facet
+    (not present in its own raw titles.genres) must still be findable."""
+
+    @pytest.fixture()
+    def horizon_db(self, in_memory_db):
+        # A watched title with genre "War" watched only once (count=1 <
+        # 3) makes "War" underrepresented and eligible for expansion.
+        # raw titles.genres and title_genres agree here (both "War") so
+        # this fixture isolates the CANDIDATE-side fix cleanly — the
+        # watched-side-specific fix has its own dedicated test class
+        # below (TestHorizonExpansionWatchedSideUsesEffectiveGenres).
+        in_memory_db.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("tt0000900", "Watched War Film", "Watched War Film", "movie",
+             0, 1990, None, 100, "War", 1),
+        )
+        in_memory_db.execute(
+            "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, ?, ?)",
+            ("tt0000900", 7.0, 2000),
+        )
+        in_memory_db.execute(
+            "INSERT INTO title_genres (tconst, genre) VALUES ('tt0000900', 'War')"
+        )
+
+        # Candidate: unwatched, well-rated, raw titles.genres has NO
+        # "War" at all — only title_genres (simulating a TMDB-derived
+        # effective facet) does.
+        in_memory_db.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("tt0000901", "TMDB War Candidate", "TMDB War Candidate", "movie",
+             0, 2010, None, 100, "Drama", 0),
+        )
+        in_memory_db.execute(
+            "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, ?, ?)",
+            ("tt0000901", 8.0, 5000),
+        )
+        in_memory_db.execute(
+            "INSERT INTO title_genres (tconst, genre) VALUES ('tt0000901', 'Drama')"
+        )
+        in_memory_db.execute(
+            "INSERT INTO title_genres (tconst, genre) VALUES ('tt0000901', 'War')"
+        )
+        in_memory_db.commit()
+        return in_memory_db
+
+    def test_finds_candidate_via_tmdb_only_effective_genre(self, horizon_db):
+        watched = {"tt0000001", "tt0000002", "tt0000900"}
+        results = _get_horizon_expansion(horizon_db, {}, watched, n=10)
+        tconsts = {r["tconst"] for r in results}
+        assert "tt0000901" in tconsts, (
+            "candidate's raw titles.genres never contains 'War' — only "
+            "title_genres does, and the search must use that"
+        )
+
+    def test_candidate_with_no_matching_title_genres_row_is_excluded(self, horizon_db):
+        # A second unwatched, well-rated title with a genre that is NOT
+        # underrepresented for this watched set (unlike War/Action/Drama/
+        # Comedy/Romance, all of which are underrepresented here simply
+        # because every watched title contributes <3 count with so few
+        # watched titles) — "Musical" appears nowhere in the watched set
+        # at all, so it's never even considered a candidate genre.
+        horizon_db.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("tt0000902", "Unrelated Musical", "Unrelated Musical", "movie",
+             0, 2012, None, 100, "Musical", 0),
+        )
+        horizon_db.execute(
+            "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, ?, ?)",
+            ("tt0000902", 8.5, 6000),
+        )
+        horizon_db.execute(
+            "INSERT INTO title_genres (tconst, genre) VALUES ('tt0000902', 'Musical')"
+        )
+        horizon_db.commit()
+
+        watched = {"tt0000001", "tt0000002", "tt0000900"}
+        results = _get_horizon_expansion(horizon_db, {}, watched, n=10)
+        tconsts = {r["tconst"] for r in results}
+        assert "tt0000902" not in tconsts
+
+
+class TestHorizonExpansionWatchedSideUsesEffectiveGenres:
+    """R3-2B final compliance gate: genre_counts (which underrep_genres
+    is derived from) must come from title_genres (effective facets) for
+    the WATCHED titles too — not raw titles.genres, even normalized.
+    Otherwise a genre a watched title only carries via TMDB/Wikidata
+    provenance never counts toward "the user has already seen this
+    genre", so it looks permanently underrepresented no matter how many
+    times it was actually (effectively) watched, while the candidate
+    side already searches the same effective layer — split semantics
+    within one function."""
+
+    def test_watched_only_effective_genre_counts_as_representation(self, in_memory_db):
+        """A watched title whose raw titles.genres omits "War" but whose
+        title_genres includes it (TMDB/Wikidata-derived) must make "War"
+        count toward watched representation. With that one watched
+        occurrence (count=1 < 3), War is underrepresented, and a
+        candidate reachable ONLY via "War" (no other overlapping genre)
+        must be found. Fails under a raw-titles.genres-only
+        implementation (War would never even appear in genre_counts)."""
+        in_memory_db.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("tt0000910", "Watched, War Only Via Provider", "...", "movie",
+             0, 1995, None, 100, "Drama", 1),
+        )
+        in_memory_db.execute(
+            "INSERT INTO title_genres (tconst, genre) VALUES ('tt0000910', 'Drama')"
+        )
+        in_memory_db.execute(
+            "INSERT INTO title_genres (tconst, genre) VALUES ('tt0000910', 'War')"
+        )
+
+        in_memory_db.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("tt0000911", "War-Only Candidate", "...", "movie",
+             0, 2018, None, 100, "War", 0),
+        )
+        in_memory_db.execute(
+            "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, ?, ?)",
+            ("tt0000911", 8.2, 4000),
+        )
+        # Deliberately ONLY "War" — no overlap with any other
+        # underrepresented genre from the watched set, so the candidate
+        # can only be reached via War specifically.
+        in_memory_db.execute(
+            "INSERT INTO title_genres (tconst, genre) VALUES ('tt0000911', 'War')"
+        )
+        in_memory_db.commit()
+
+        watched = {"tt0000001", "tt0000002", "tt0000910"}
+        results = _get_horizon_expansion(in_memory_db, {}, watched, n=10)
+        tconsts = {r["tconst"] for r in results}
+        assert "tt0000911" in tconsts, (
+            "War is only present via title_genres on the watched title "
+            "(tt0000910) — watched-side counting must use the effective "
+            "layer, not raw titles.genres, to recognize it"
+        )
+
+    def test_three_effective_only_watches_make_genre_no_longer_underrepresented(self, in_memory_db):
+        """Three watched titles each carry "War" ONLY via title_genres
+        (raw titles.genres omits it on all three). Effective War
+        representation is therefore 3, meeting the >=3 threshold — War
+        must NOT be treated as underrepresented, so a candidate
+        reachable only via War must NOT be surfaced by this path."""
+        for i, tc in enumerate(["tt0000920", "tt0000921", "tt0000922"]):
+            in_memory_db.execute(
+                "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+                "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (tc, f"Watched War (provider) {i}", "...", "movie",
+                 0, 1990 + i, None, 100, "Drama", 1),
+            )
+            in_memory_db.execute(
+                "INSERT INTO title_genres (tconst, genre) VALUES (?, 'Drama')", (tc,)
+            )
+            in_memory_db.execute(
+                "INSERT INTO title_genres (tconst, genre) VALUES (?, 'War')", (tc,)
+            )
+
+        in_memory_db.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("tt0000923", "War-Only Candidate (should be excluded)", "...", "movie",
+             0, 2019, None, 100, "War", 0),
+        )
+        in_memory_db.execute(
+            "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, ?, ?)",
+            ("tt0000923", 8.4, 4500),
+        )
+        in_memory_db.execute(
+            "INSERT INTO title_genres (tconst, genre) VALUES ('tt0000923', 'War')"
+        )
+        in_memory_db.commit()
+
+        watched = {"tt0000001", "tt0000002", "tt0000920", "tt0000921", "tt0000922"}
+        results = _get_horizon_expansion(in_memory_db, {}, watched, n=10)
+        tconsts = {r["tconst"] for r in results}
+        assert "tt0000923" not in tconsts, (
+            "War was effectively watched 3 times (via title_genres) and "
+            "must no longer count as underrepresented"
+        )

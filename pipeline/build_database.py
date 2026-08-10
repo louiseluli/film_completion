@@ -29,6 +29,7 @@ from typing import Set
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from config import DB_PATH, DB_TABLES, RAW_DIR, USER_CSV_PATH, INSERT_BATCH_SIZE
+from pipeline.genre_facets import rebuild_title_genres
 
 # Safety margin only: with quoting=QUOTE_NONE (see read_tsv_gz) fields can no
 # longer balloon from unmatched-quote line-merging, so this should never be
@@ -645,6 +646,25 @@ def _build_database_locked(csv_path: str, *, force: bool) -> None:
             n = loader()
             _log(f"✔  {label} done — {n:,} rows in {_elapsed(step_t0)}")
             _log("")
+
+        # ── Derived genre facets (Part 2 Repair R3-2B) ────────────
+        # title_genres is migration-owned (db_migrations.py v3+), not one
+        # of this script's own DB_TABLES, so --force never drops it — left
+        # alone, it would go stale the moment titles.genres above was
+        # reloaded fresh from raw IMDb. title_enrichment and
+        # title_wikidata_genres (the TMDB/Wikidata provenance this rebuild
+        # depends on) are themselves untouched by anything above: they are
+        # enrichment-layer tables, never in DB_TABLES, so they're already
+        # in their preserved, current state by this point — no ordering
+        # dependency to wait on. rebuild_title_genres() ensures its own
+        # table exists (mirrors migration v3's exact DDL) so this works
+        # even on a first-ever build, before any migration has run.
+        _log("Refreshing derived genre facets (title_genres) …")
+        genre_t0 = time.time()
+        genre_count = rebuild_title_genres(conn)
+        conn.commit()
+        _log(f"✔  title_genres rebuilt — {genre_count:,} rows in {_elapsed(genre_t0)}")
+        _log("")
 
         # Fold the WAL back into the main file so the workspace file is
         # self-contained before it gets swapped into place.

@@ -36,6 +36,7 @@ from config import (
     TMDB_IMAGE_BASE,
     TMDB_READ_TOKEN,
 )
+from pipeline.genre_facets import normalize_genre, sync_title_genres_for_title
 
 logging.basicConfig(
     level=logging.INFO,
@@ -764,31 +765,6 @@ def ensure_schema(conn: sqlite3.Connection):
 
 # ── Enrichment logic ────────────────────────────────────────
 
-def _normalize_genre(name: str) -> str:
-    """Map IMDb/TMDB genre name to canonical form."""
-    return GENRE_ALIAS.get(name, name)
-
-
-def _merge_genres(imdb_csv: str | None, tmdb_list: list[dict]) -> list[str]:
-    """Merge IMDb and TMDB genres into a deduplicated sorted list."""
-    seen = set()
-    merged = []
-    # IMDb genres first
-    if imdb_csv:
-        for g in imdb_csv.split(","):
-            norm = _normalize_genre(g.strip())
-            if norm and norm.lower() not in seen:
-                seen.add(norm.lower())
-                merged.append(norm)
-    # TMDB genres
-    for g in tmdb_list:
-        norm = _normalize_genre(g["name"])
-        if norm.lower() not in seen:
-            seen.add(norm.lower())
-            merged.append(norm)
-    return merged
-
-
 def _merge_languages(tmdb_languages: list[dict]) -> str:
     """Format TMDB's spoken_languages into a JSON array.
 
@@ -850,7 +826,6 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
         return None
 
     title_name = title_row["primaryTitle"]
-    imdb_genres = title_row["genres"]
     title_year = title_row["startYear"]
     log.info("Enriching title: %s (%s)", title_name, tconst)
 
@@ -870,7 +845,6 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
     if detail:
         collection = detail.get("belongs_to_collection") or {}
         tmdb_genres_list = detail.get("genres", [])
-        merged_genres = _merge_genres(imdb_genres, tmdb_genres_list)
         spoken_langs = _merge_languages(detail.get("spoken_languages", []))
         wikidata_id = (detail.get("external_ids") or {}).get("wikidata_id")
 
@@ -896,9 +870,11 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
             "enriched_at": now,
         }
 
-        # Update the genres column on titles with merged genres
-        merged_csv = ",".join(merged_genres)
-        conn.execute("UPDATE titles SET genres = ? WHERE tconst = ?", (merged_csv, tconst))
+        # titles.genres is IMDb-canonical storage and is never rewritten
+        # here (Part 2 Repair R3-2B) — tmdb_genres above already preserves
+        # TMDB's raw genre list source-natively; title_genres is refreshed
+        # from the effective-facet helper below, after title_enrichment is
+        # written, so the effective computation can see it.
 
         # Keywords
         for kw in detail.get("keywords", {}).get("keywords", []):
@@ -1043,6 +1019,11 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
             enrichment["enriched_at"],
         ),
     )
+
+    # Refresh the derived effective-facet layer now that
+    # title_enrichment.tmdb_genres reflects this enrichment — titles.genres
+    # itself was never touched above (Part 2 Repair R3-2B).
+    sync_title_genres_for_title(conn, tconst)
 
     # ── DDD triggers ──
     conn.execute("DELETE FROM title_triggers WHERE tconst = ?", (tconst,))
@@ -1278,6 +1259,11 @@ def enrich_title_wikidata(conn: sqlite3.Connection, tconst: str, *, force: bool 
                 (tconst, theme_qid, labels.get(theme_qid, theme_qid), source),
             )
         log.info("  Wikidata: %d thematic tags stored.", len(theme_claims))
+
+    # Refresh the derived effective-facet layer — mapped Wikidata genres
+    # (via genre_mapping) may have changed; titles.genres itself is never
+    # touched here (Part 2 Repair R3-2B).
+    sync_title_genres_for_title(conn, tconst)
 
     conn.commit()
     return True
@@ -2505,21 +2491,27 @@ _WD_GENRE_MAP = {
 
 
 def populate_genre_mapping(conn: sqlite3.Connection):
-    """Populate the genre_mapping table with canonical genre mappings across IMDb, TMDB, and Wikidata."""
+    """Populate the genre_mapping table with canonical genre mappings
+    across IMDb, TMDB, and Wikidata, then refresh the derived
+    title_genres facets for every title whose effective genres could
+    depend on this crosswalk (title_enrichment UNION
+    title_wikidata_genres — a bounded, provider-backed population, not
+    the full titles table).
+
+    Does NOT commit — the caller owns the transaction, so a maintenance
+    caller that also needs canonical titles.genres repairs or a full
+    title_genres rebuild in the same logical operation can do so
+    atomically."""
     log.info("Populating genre_mapping table…")
     conn.execute("DELETE FROM genre_mapping")
 
-    # IMDb genres – use the complete official list (IMDB_GENRES) *plus*
-    # any extra genres that already appear in the database.
-    imdb_genres = set(IMDB_GENRES)
-    for row in conn.execute(
-        "SELECT DISTINCT genres FROM titles WHERE genres IS NOT NULL AND genres != ''"
-    ).fetchall():
-        for g in row["genres"].split(","):
-            g = g.strip()
-            if g and g != "\\N":
-                imdb_genres.add(g)
-    for genre in sorted(imdb_genres):
+    # IMDb genres — the complete official list (IMDB_GENRES) only. Never
+    # scan live titles.genres here (Part 2 Repair R3-2B): that column can
+    # contain TMDB-derived tokens if enrichment ever wrote non-canonical
+    # values, and treating whatever happens to be in it as "IMDb source"
+    # would silently re-launder contamination back into this crosswalk's
+    # imdb-sourced rows.
+    for genre in sorted(IMDB_GENRES):
         canonical = GENRE_ALIAS.get(genre, genre)
         conn.execute(
             "INSERT OR IGNORE INTO genre_mapping (canonical_name, source, source_id, source_label) VALUES (?, 'imdb', ?, ?)",
@@ -2549,8 +2541,23 @@ def populate_genre_mapping(conn: sqlite3.Connection):
             )
 
     count = conn.execute("SELECT COUNT(*) FROM genre_mapping").fetchone()[0]
-    conn.commit()
     log.info("Genre mapping: %d entries stored.", count)
+
+    # The crosswalk just changed, so any title whose effective facets
+    # depend on it (TMDB or Wikidata provenance) may need to change too.
+    # Canonical IMDb-only facets don't depend on genre_mapping beyond the
+    # stable GENRE_ALIAS vocabulary, so they're excluded from this pass.
+    provider_backed_tconsts = [
+        r[0]
+        for r in conn.execute(
+            "SELECT tconst FROM title_enrichment "
+            "UNION SELECT DISTINCT tconst FROM title_wikidata_genres"
+        ).fetchall()
+    ]
+    for tconst in provider_backed_tconsts:
+        sync_title_genres_for_title(conn, tconst)
+    log.info("Derived genre facets refreshed for %d provider-backed title(s).",
+              len(provider_backed_tconsts))
 
 
 # ── Composite rating ──────────────────────────────────────
@@ -3098,6 +3105,7 @@ def _run_auto(conn, batch_size: int, force: bool = False):
     # Step 6: Genre mapping + composite ratings
     log.info("AUTO step 6: genre mapping + composite ratings…")
     populate_genre_mapping(conn)
+    conn.commit()
     compute_composite_ratings(conn)
 
     log.info("════ AUTO COMPLETE ════")
@@ -3298,6 +3306,7 @@ Rate limits:
     # ── Genre mapping ──
     if args.genres:
         populate_genre_mapping(conn)
+        conn.commit()
         conn.close()
         return
 
