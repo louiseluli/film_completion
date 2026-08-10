@@ -1669,11 +1669,32 @@ def _match_nconst(conn: sqlite3.Connection, name: str | None) -> str | None:
 
 
 def complete_person_filmography(conn: sqlite3.Connection, nconst: str) -> int:
-    """Fill missing principal entries using TMDB movie credits.
+    """Fill missing filmography relationships using TMDB movie credits.
 
-    For a person who is already enriched (has a TMDB ID), fetch their movie
-    credits from TMDB and insert any missing principal links into the DB.
-    Returns the number of new principal entries added.
+    For a person who is already enriched (has a TMDB ID), fetch their
+    movie credits from TMDB and record any title this person doesn't
+    already have a relationship for — via EITHER `principals` (IMDb
+    canonical) or `title_supplemental_credits` (previously recorded
+    supplemental facts) — as a new supplemental-credit row. Returns the
+    number of new supplemental rows added.
+
+    Part 2 Repair R3-1: this function used to INSERT directly into
+    `principals`, the IMDb-canonical table — 203 rows across 201 titles
+    and 11 people were confirmed live to have entered the database this
+    way. `principals` is IMDb-source-only; this function now writes only
+    to `title_supplemental_credits`, preserving TMDB's own source-native
+    metadata (movie id, credit id when present, cast billing order, raw
+    crew job text) instead of discarding it, as the old code did.
+
+    Does NOT commit — the caller owns the transaction, so a caller that
+    also needs to update `person_enrichment.filmography_completed` (or
+    anything else) in the same logical operation can do so atomically
+    rather than in two separate, potentially inconsistent commits.
+
+    Preserves the current one-selected-credit-per-TMDB-movie selection
+    behavior unchanged (not a filmography-selection redesign) — this
+    batch is about where the result is stored and what provenance it
+    carries, not about broadening what gets selected.
     """
     # Get TMDB ID from enrichment
     row = conn.execute(
@@ -1696,29 +1717,38 @@ def complete_person_filmography(conn: sqlite3.Connection, nconst: str) -> int:
     cast_credits = credits.get("cast", [])
     crew_credits = credits.get("crew", [])
 
-    # Build a map of TMDB movie ID → credit info
+    # Build a map of TMDB movie ID → selected credit info, preserving
+    # TMDB's own source-native fields instead of discarding them.
     tmdb_movies = {}
     for c in cast_credits:
         tmdb_mid = c.get("id")
         if tmdb_mid and not c.get("adult"):
             tmdb_movies[tmdb_mid] = {
                 "category": "actor",
+                "job": None,  # cast credits carry no separate job in TMDB's model
                 "characters": json.dumps([c["character"]]) if c.get("character") else None,
-                "order": c.get("order", 999),
+                "source_credit_id": c.get("credit_id"),
+                "source_order": c.get("order"),
             }
     for c in crew_credits:
         tmdb_mid = c.get("id")
         if tmdb_mid and not c.get("adult"):
-            job = (c.get("job") or "").lower()
-            if job in ("director", "writer", "producer", "executive producer"):
-                cat = "director" if job == "director" else (
-                    "writer" if job == "writer" else "producer"
+            raw_job = c.get("job") or ""
+            job_lower = raw_job.lower()
+            if job_lower in ("director", "writer", "producer", "executive producer"):
+                cat = "director" if job_lower == "director" else (
+                    "writer" if job_lower == "writer" else "producer"
                 )
                 if tmdb_mid not in tmdb_movies:
                     tmdb_movies[tmdb_mid] = {
                         "category": cat,
+                        "job": raw_job,  # preserve TMDB's raw job text even
+                                         # though category is normalized —
+                                         # e.g. "Executive Producer" survives
+                                         # here despite category='producer'
                         "characters": None,
-                        "order": 999,
+                        "source_credit_id": c.get("credit_id"),
+                        "source_order": None,  # crew credits carry no billing order in TMDB's model
                     }
 
     if not tmdb_movies:
@@ -1756,38 +1786,49 @@ def complete_person_filmography(conn: sqlite3.Connection, nconst: str) -> int:
             if exists:
                 tmdb_to_tconst[mid] = imdb_id
 
-    # Step 3: Insert missing principal entries
+    # Step 3: Insert supplemental credits for titles this person doesn't
+    # already have a relationship for — checking BOTH principals (IMDb
+    # canonical) and title_supplemental_credits (previously recorded
+    # supplemental facts), so this never re-supplements a title already
+    # represented for this person either way. This intentionally
+    # preserves the pre-R3-1 practical behavior of "one relationship per
+    # person/title" rather than broadening it into multi-category
+    # supplementation — see the function docstring.
     existing_tconsts = set()
     for r in conn.execute(
         "SELECT tconst FROM principals WHERE nconst = ?", (nconst,)
     ).fetchall():
         existing_tconsts.add(r["tconst"])
+    for r in conn.execute(
+        "SELECT tconst FROM title_supplemental_credits WHERE nconst = ?", (nconst,)
+    ).fetchall():
+        existing_tconsts.add(r["tconst"])
 
+    recorded_at = datetime.now(timezone.utc).isoformat()
     added = 0
     for tmdb_mid, credit in tmdb_movies.items():
         tconst = tmdb_to_tconst.get(tmdb_mid)
         if not tconst or tconst in existing_tconsts:
             continue
 
-        # Get the max ordering for this title
-        max_ord = conn.execute(
-            "SELECT COALESCE(MAX(ordering), 0) FROM principals WHERE tconst = ?",
-            (tconst,),
-        ).fetchone()[0]
-
         conn.execute(
-            """INSERT INTO principals (tconst, nconst, ordering, category, job, characters)
-               VALUES (?, ?, ?, ?, NULL, ?)""",
-            (tconst, nconst, max_ord + 1, credit["category"], credit["characters"]),
+            """INSERT INTO title_supplemental_credits
+               (tconst, nconst, category, job, characters,
+                source, source_title_id, source_credit_id, source_order,
+                origin, recorded_at)
+               VALUES (?, ?, ?, ?, ?, 'tmdb', ?, ?, ?, ?, ?)""",
+            (
+                tconst, nconst, credit["category"], credit["job"], credit["characters"],
+                str(tmdb_mid), credit["source_credit_id"], credit["source_order"],
+                "person_filmography_completion", recorded_at,
+            ),
         )
         existing_tconsts.add(tconst)
         added += 1
         log.debug("  + %s (%s) → %s", tconst, credit["category"],
                   credit.get("characters", "—"))
 
-    if added:
-        conn.commit()
-    log.info("  Added %d new principal entries for %s.", added, nconst)
+    log.info("  Added %d new supplemental credit(s) for %s.", added, nconst)
     return added
 
 

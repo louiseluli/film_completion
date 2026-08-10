@@ -991,7 +991,7 @@ def _person_match_scores(
             rows = conn.execute("""
                 SELECT p.primaryName, pr.tconst, pr.category
                 FROM persons p
-                JOIN principals pr ON p.nconst = pr.nconst
+                JOIN effective_principals pr ON p.nconst = pr.nconst
                 WHERE LOWER(p.primaryName) = ?
             """, (name_lower,)).fetchall()
             for r in rows:
@@ -1461,42 +1461,26 @@ def get_filmography(
     sortBy: str | None = "year",
     sortOrder: str | None = "asc",
 ) -> dict:
-    """Full filmography for a person (principals + crew), with filters."""
+    """Full effective filmography for a person (IMDb canonical + non-shadowed
+    supplemental credits, plus crew), with filters.
+
+    Read-only (Part 2 Repair R3-1): this endpoint used to silently trigger
+    complete_person_filmography() on first visit for any enriched-but-not-
+    yet-completed person, writing TMDB-derived rows directly into the
+    IMDb-canonical `principals` table as a GET side effect — confirmed
+    live to have produced 203 such rows across 11 people. Filmography
+    completion is now exclusively an explicit action via
+    POST /api/enrich/person/{nconst}; this endpoint only reads.
+    """
     with get_db() as conn:
-        # ── Auto-complete filmography if person is enriched ──
-        # Check if person has tmdb_id but filmography seems incomplete
-        enriched = conn.execute(
-            "SELECT tmdb_id FROM person_enrichment WHERE nconst = ?", (nconst,)
-        ).fetchone()
-        if enriched and enriched["tmdb_id"]:
-            # Check if filmography already completed
-            completed = conn.execute(
-                """SELECT 1 FROM person_enrichment
-                   WHERE nconst = ? AND filmography_completed = 1""",
-                (nconst,),
-            ).fetchone()
-
-            if not completed:
-                try:
-                    from pipeline.enrich import complete_person_filmography
-                    added = complete_person_filmography(conn, nconst)
-                    if added >= 0:
-                        conn.execute(
-                            """UPDATE person_enrichment
-                               SET filmography_completed = 1 WHERE nconst = ?""",
-                            (nconst,),
-                        )
-                        conn.commit()
-                except Exception as e:
-                    log.warning("Filmography completion failed for %s: %s", nconst, e)
-
-        # ── From principals (actors, producers, etc.) ──
+        # ── From effective_principals (IMDb canonical + supplemental,
+        #    canonical wins on (tconst,nconst,category) overlap) ──
         principals = conn.execute("""
-            SELECT p.tconst, p.category, p.characters,
+            SELECT p.tconst, p.category, p.characters, p.credit_source,
                    t.primaryTitle, t.originalTitle, t.titleType,
                    t.startYear, t.runtimeMinutes, t.genres, t.isWatched,
                    r.averageRating, r.numVotes
-            FROM principals p
+            FROM effective_principals p
             JOIN titles t ON p.tconst = t.tconst
             LEFT JOIN ratings r ON t.tconst = r.tconst
             WHERE p.nconst = ? AND t.isAdult = 0
@@ -1636,7 +1620,7 @@ def get_intersection(
             person_names[nc] = prow["primaryName"] if prow else nc
 
             rows = conn.execute("""
-                SELECT DISTINCT tconst FROM principals WHERE nconst = ?
+                SELECT DISTINCT tconst FROM effective_principals WHERE nconst = ?
                 UNION
                 SELECT DISTINCT tconst FROM crew WHERE nconst = ?
             """, (nc, nc)).fetchall()
@@ -1659,7 +1643,7 @@ def get_intersection(
                 roles = [
                     {"category": r["category"], "characters": r["characters"]}
                     for r in conn.execute(
-                        "SELECT category, characters FROM principals WHERE tconst = ? AND nconst = ?",
+                        "SELECT category, characters FROM effective_principals WHERE tconst = ? AND nconst = ?",
                         (tc, nc),
                     ).fetchall()
                 ]
@@ -1737,17 +1721,41 @@ def get_title(tconst: str) -> dict:
             ).fetchall()
         ]
 
+        # Canonical (IMDb) rows first in their real ordering; supplemental
+        # rows afterward, ordered by the source's own billing order when
+        # available (never pretended to be IMDb ordering — see
+        # effective_principals' view definition), then source_credit_id.
+        # Recovered legacy rows (origin='legacy_principals_recovery', the
+        # 203-row repair) deliberately have BOTH source_order AND
+        # source_credit_id NULL — TMDB's credit_id was never captured by
+        # the old writer — so those two columns alone can still tie for
+        # multiple such rows on one title. nconst/category/job/characters
+        # are added as a final source-independent semantic fallback: once
+        # two rows tie all the way down to identical observable payload,
+        # any remaining physical-order difference is unobservable to the
+        # user anyway. All of these columns are already exposed by the
+        # live v6 view, so this needs no schema/view change (v6 is
+        # frozen: production already applied that exact definition).
         cast = [
             {
                 "nconst": p["nconst"],
                 "name": p["primaryName"],
                 "category": p["category"],
                 "characters": p["characters"],
+                "creditSource": p["credit_source"],
             }
             for p in conn.execute("""
-                SELECT p.nconst, p.category, p.characters, p.ordering, n.primaryName
-                FROM principals p JOIN persons n ON p.nconst = n.nconst
-                WHERE p.tconst = ? ORDER BY p.ordering
+                SELECT p.nconst, p.category, p.characters, p.ordering,
+                       p.credit_source, p.source_order, p.source_credit_id,
+                       n.primaryName
+                FROM effective_principals p JOIN persons n ON p.nconst = n.nconst
+                WHERE p.tconst = ?
+                ORDER BY CASE WHEN p.credit_source = 'imdb' THEN 0 ELSE 1 END,
+                         p.ordering,
+                         p.source_order IS NULL, p.source_order,
+                         p.source_credit_id,
+                         p.nconst, p.category,
+                         COALESCE(p.job, ''), COALESCE(p.characters, '')
             """, (tconst,)).fetchall()
         ]
 
@@ -1837,7 +1845,18 @@ def enrich_title_endpoint(tconst: str) -> dict:
 
 @app.post("/api/enrich/person/{nconst}")
 def enrich_person_endpoint(nconst: str) -> dict:
-    """Trigger on-demand enrichment for a person (fetches TMDB + completes filmography)."""
+    """Trigger on-demand enrichment for a person (fetches TMDB + completes
+    filmography). This is now the ONLY path that can write supplemental
+    filmography credits — GET /api/person/{nconst}/filmography is read-only
+    (Part 2 Repair R3-1).
+
+    `filmography_completed`'s honest meaning after this change: "the
+    explicit TMDB filmography-completion step has run to completion at
+    least once for this person" — not a guarantee TMDB's own data (or
+    this person's real filmography) will never grow further; it can go
+    stale the moment TMDB adds something new, with nothing here detecting
+    that.
+    """
     from pipeline.enrich import complete_person_filmography, ensure_schema
     from pipeline.enrich import enrich_person as do_enrich_person
 
@@ -1847,12 +1866,25 @@ def enrich_person_endpoint(nconst: str) -> dict:
             raise HTTPException(status_code=404, detail="Person not found")
 
         ensure_schema(conn)
-        result = do_enrich_person(conn, nconst, force=False)
+        result = do_enrich_person(conn, nconst, force=False)  # commits its own writes
 
-        # Also complete filmography from TMDB credits
+        # Supplemental-credit writes + the filmography_completed flag are
+        # one coherent transaction: complete_person_filmography() no
+        # longer commits internally, so either both land or neither does
+        # — no partial state where credits were recorded but the flag
+        # wasn't updated (or vice versa).
         added = 0
         if result:
-            added = complete_person_filmography(conn, nconst)
+            try:
+                added = complete_person_filmography(conn, nconst)
+                conn.execute(
+                    "UPDATE person_enrichment SET filmography_completed = 1 WHERE nconst = ?",
+                    (nconst,),
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
 
     if result:
         return {"message": "Enriched", "nconst": nconst, "filmographyAdded": added}
@@ -2166,7 +2198,7 @@ def discover(
             person_list = [p.strip() for p in persons.split(",") if p.strip()]
             for i, nconst in enumerate(person_list):
                 alias = f"pr{i}"
-                person_join += f" JOIN principals {alias} ON t.tconst = {alias}.tconst AND {alias}.nconst = ?"
+                person_join += f" JOIN effective_principals {alias} ON t.tconst = {alias}.tconst AND {alias}.nconst = ?"
                 person_params.append(nconst)
 
         # Keyword filter

@@ -193,6 +193,100 @@ def _migrate_v5(conn: sqlite3.Connection) -> None:
     log.info("Migration v5 applied: persons_fts populated with %d rows", count)
 
 
+def _migrate_v6(conn: sqlite3.Connection) -> None:
+    """v6: Supplemental credit provenance layer (Part 2 Repair R3-1).
+
+    `principals` is IMDb-source-only in principle, but
+    complete_person_filmography() (pipeline/enrich.py) had been inserting
+    TMDB-derived rows directly into it — confirmed live: 203 rows across
+    201 titles and 11 people as of this migration, none of them IMDb
+    canonical data. This creates a separate, honestly-provenanced table
+    for such facts instead, and a view that lets product consumers see
+    IMDb-canonical + supplemental credits together without conflating
+    where each one came from.
+
+    No false uniqueness constraint is imposed: real IMDb `principals`
+    data confirmed live to contain multiple legitimate rows for the same
+    (tconst, nconst) — e.g. someone who both wrote and produced a film —
+    and even the same (tconst, nconst, category) — e.g. one actor
+    credited as two different characters in one film, distinguished only
+    by IMDb's own `ordering`. A schema-level UNIQUE(tconst, nconst, ...)
+    here would permanently encode today's completion-writer's incidental
+    one-credit-per-title behavior as if it were a true structural
+    property of what a "credit" is. The table's row identity is its
+    surrogate `id`; duplicate prevention is an application-level concern
+    for whichever writer is inserting, not a schema-level constraint.
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS title_supplemental_credits (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tconst TEXT NOT NULL,
+            nconst TEXT NOT NULL,
+            category TEXT NOT NULL,
+            job TEXT,
+            characters TEXT,
+            source TEXT NOT NULL,
+            source_title_id TEXT,
+            source_credit_id TEXT,
+            source_order INTEGER,
+            origin TEXT NOT NULL,
+            recorded_at TEXT NOT NULL
+        )
+    """)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_supp_credits_nconst "
+        "ON title_supplemental_credits(nconst)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_supp_credits_tconst "
+        "ON title_supplemental_credits(tconst)"
+    )
+
+    # Canonical (IMDb) branch first, supplemental branch second, UNION ALL
+    # (not UNION — no incidental whole-row deduplication). A supplemental
+    # row is suppressed only when principals already has a row for the
+    # exact same (tconst, nconst, category) — canonical wins on overlap,
+    # unconditionally, never merged field-by-field with the supplemental
+    # row. `ordering` is IMDb-specific and deliberately NULL on the
+    # supplemental side — source_order (a different, source-native value)
+    # is exposed instead of pretending to be IMDb ordering.
+    conn.execute("""
+        CREATE VIEW IF NOT EXISTS effective_principals AS
+        SELECT
+            p.tconst,
+            p.nconst,
+            p.ordering,
+            p.category,
+            p.job,
+            p.characters,
+            'imdb' AS credit_source,
+            NULL AS source_title_id,
+            NULL AS source_credit_id,
+            NULL AS source_order
+        FROM principals p
+        UNION ALL
+        SELECT
+            sc.tconst,
+            sc.nconst,
+            NULL AS ordering,
+            sc.category,
+            sc.job,
+            sc.characters,
+            sc.source AS credit_source,
+            sc.source_title_id,
+            sc.source_credit_id,
+            sc.source_order
+        FROM title_supplemental_credits sc
+        WHERE NOT EXISTS (
+            SELECT 1 FROM principals p2
+            WHERE p2.tconst = sc.tconst
+              AND p2.nconst = sc.nconst
+              AND p2.category = sc.category
+        )
+    """)
+    log.info("Migration v6 applied: title_supplemental_credits + effective_principals view")
+
+
 # ── Migration registry ───────────────────────────────────
 
 _MIGRATIONS = {
@@ -200,6 +294,7 @@ _MIGRATIONS = {
     3: _migrate_v3,
     4: _migrate_v4,
     5: _migrate_v5,
+    6: _migrate_v6,
 }
 
 

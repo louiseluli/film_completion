@@ -106,3 +106,162 @@ class TestMigrateV5BuildsPersonsFts:
             ("Winslet",),
         ).fetchall()
         assert [r["nconst"] for r in rows] == ["nm0000001"]
+
+
+class TestMigrateV6SupplementalCredits:
+    """Regression coverage for: complete_person_filmography() inserted
+    TMDB-derived rows directly into the IMDb-canonical `principals` table
+    — confirmed live: 203 rows across 201 titles and 11 people (Part 2
+    Repair R3-1A audit). v6 adds a separate, honestly-provenanced table
+    and a view exposing canonical + non-shadowed supplemental credits
+    together, without a false uniqueness constraint (real IMDb data
+    confirmed to contain multiple legitimate (tconst,nconst) and even
+    (tconst,nconst,category) rows for one person/title)."""
+
+    def _make_conn(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute("""
+            CREATE TABLE principals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tconst TEXT NOT NULL, nconst TEXT NOT NULL,
+                ordering INTEGER, category TEXT, job TEXT, characters TEXT
+            )
+        """)
+        conn.execute("CREATE INDEX idx_principals_nc ON principals(nconst)")
+        conn.execute("CREATE INDEX idx_principals_tc ON principals(tconst)")
+        conn.execute("CREATE TABLE titles (tconst TEXT PRIMARY KEY, genres TEXT)")
+        conn.execute("CREATE TABLE persons (nconst TEXT PRIMARY KEY, primaryName TEXT)")
+        conn.commit()
+        return conn
+
+    def _supp_insert(self, conn, **kw):
+        defaults = {
+            "tconst": "tt0001", "nconst": "nm0001", "category": "actor",
+            "job": None, "characters": None, "source": "tmdb",
+            "source_title_id": None, "source_credit_id": None, "source_order": None,
+            "origin": "test", "recorded_at": "2026-01-01T00:00:00Z",
+        }
+        defaults.update(kw)
+        conn.execute(
+            """INSERT INTO title_supplemental_credits
+               (tconst,nconst,category,job,characters,source,source_title_id,
+                source_credit_id,source_order,origin,recorded_at)
+               VALUES (:tconst,:nconst,:category,:job,:characters,:source,
+                       :source_title_id,:source_credit_id,:source_order,
+                       :origin,:recorded_at)""",
+            defaults,
+        )
+
+    def test_v5_to_v6_creates_supplemental_table(self):
+        conn = self._make_conn()
+        apply_migrations(conn)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(title_supplemental_credits)")}
+        assert cols == {
+            "id", "tconst", "nconst", "category", "job", "characters",
+            "source", "source_title_id", "source_credit_id", "source_order",
+            "origin", "recorded_at",
+        }
+
+    def test_nconst_index_exists(self):
+        conn = self._make_conn()
+        apply_migrations(conn)
+        indexes = {r[1] for r in conn.execute("PRAGMA index_list(title_supplemental_credits)")}
+        assert "idx_supp_credits_nconst" in indexes
+
+    def test_tconst_index_exists(self):
+        conn = self._make_conn()
+        apply_migrations(conn)
+        indexes = {r[1] for r in conn.execute("PRAGMA index_list(title_supplemental_credits)")}
+        assert "idx_supp_credits_tconst" in indexes
+
+    def test_effective_principals_view_exists(self):
+        conn = self._make_conn()
+        apply_migrations(conn)
+        row = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='view' AND name='effective_principals'"
+        ).fetchone()
+        assert row is not None
+
+    def test_migration_is_idempotent(self):
+        conn = self._make_conn()
+        apply_migrations(conn)  # must not raise
+        apply_migrations(conn)  # re-running must also not raise
+        version = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+        assert version == 6
+
+    def test_canonical_row_appears_with_imdb_credit_source(self):
+        conn = self._make_conn()
+        apply_migrations(conn)
+        conn.execute(
+            "INSERT INTO principals (tconst,nconst,ordering,category,job,characters) "
+            "VALUES ('tt0001','nm0001',1,'actor',NULL,'[\"A\"]')"
+        )
+        conn.commit()
+
+        rows = conn.execute("SELECT * FROM effective_principals WHERE tconst='tt0001'").fetchall()
+        assert len(rows) == 1
+        assert rows[0]["credit_source"] == "imdb"
+        assert rows[0]["ordering"] == 1
+
+    def test_supplemental_row_appears_when_no_canonical_shadow(self):
+        conn = self._make_conn()
+        apply_migrations(conn)
+        self._supp_insert(conn, tconst="tt0002", nconst="nm0001", category="director")
+        conn.commit()
+
+        rows = conn.execute("SELECT * FROM effective_principals WHERE tconst='tt0002'").fetchall()
+        assert len(rows) == 1
+        assert rows[0]["credit_source"] == "tmdb"
+        assert rows[0]["ordering"] is None
+
+    def test_canonical_row_suppresses_matching_supplemental_row(self):
+        conn = self._make_conn()
+        apply_migrations(conn)
+        conn.execute(
+            "INSERT INTO principals (tconst,nconst,ordering,category,job,characters) "
+            "VALUES ('tt0003','nm0001',5,'actor',NULL,'[\"Real\"]')"
+        )
+        self._supp_insert(conn, tconst="tt0003", nconst="nm0001", category="actor",
+                           characters='["Shadowed"]')
+        conn.commit()
+
+        rows = conn.execute("SELECT * FROM effective_principals WHERE tconst='tt0003'").fetchall()
+        assert len(rows) == 1, "supplemental row for the same (tconst,nconst,category) must be suppressed"
+        assert rows[0]["credit_source"] == "imdb"
+        assert rows[0]["characters"] == '["Real"]'
+
+    def test_different_supplemental_category_coexists_with_canonical(self):
+        conn = self._make_conn()
+        apply_migrations(conn)
+        conn.execute(
+            "INSERT INTO principals (tconst,nconst,ordering,category,job,characters) "
+            "VALUES ('tt0004','nm0001',1,'actor',NULL,NULL)"
+        )
+        self._supp_insert(conn, tconst="tt0004", nconst="nm0001", category="director")
+        conn.commit()
+
+        rows = conn.execute(
+            "SELECT category, credit_source FROM effective_principals WHERE tconst='tt0004'"
+        ).fetchall()
+        cats = {(r["category"], r["credit_source"]) for r in rows}
+        assert cats == {("actor", "imdb"), ("director", "tmdb")}
+
+    def test_multiple_supplemental_same_category_rows_are_structurally_allowed(self):
+        """Protects against accidentally encoding a false uniqueness
+        grain: real IMDb data can legitimately have multiple rows for
+        the same (tconst,nconst,category) — e.g. one actor credited as
+        two different characters — so the supplemental table must not
+        reject this at the schema level either."""
+        conn = self._make_conn()
+        apply_migrations(conn)
+        self._supp_insert(conn, tconst="tt0005", nconst="nm0001", category="actor",
+                           characters='["First"]')
+        self._supp_insert(conn, tconst="tt0005", nconst="nm0001", category="actor",
+                           characters='["Second"]')
+        conn.commit()  # must not raise a uniqueness violation
+
+        count = conn.execute(
+            "SELECT COUNT(*) FROM title_supplemental_credits WHERE tconst='tt0005'"
+        ).fetchone()[0]
+        assert count == 2
