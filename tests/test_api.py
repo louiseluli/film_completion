@@ -403,13 +403,13 @@ class TestRecommendationsCache:
         srv._invalidate_recs_cache()
         fake_result = {"sections": [], "totalRecommendations": 0}
 
-        # _sync_csv_add writes to the real USER_CSV_PATH regardless of the
-        # test DB swap (it isn't parameterized by DB_PATH) — mock it out
-        # so this test can't touch the user's actual watched-list file.
+        # CSV mirror reconciliation writes to the real USER_CSV_PATH
+        # regardless of the test DB swap (it isn't parameterized by
+        # DB_PATH) — mock it out so this test can't touch the user's
+        # actual watched-list file.
         with (
             mock.patch.object(srv, "get_personalised_recommendations", return_value=fake_result) as mocked,
-            mock.patch.object(srv, "_sync_csv_add"),
-            mock.patch.object(srv, "_sync_csv_remove"),
+            mock.patch.object(srv, "_sync_csv_mirror_or_warn", return_value=(True, None)),
         ):
             client.get("/api/recommendations", params={"n": 10, "preset": "default"})
             client.put("/api/title/tt0000003/watched")  # tt0000003 starts unwatched
@@ -419,16 +419,25 @@ class TestRecommendationsCache:
         assert mocked.call_count == 2, "watch-toggle should have invalidated the cache"
 
 
-class TestSyncCsvRemovePreservesFormatting:
-    """Regression coverage for: _sync_csv_remove round-tripped the whole
-    file through csv.DictReader/DictWriter, which reformats every row to
-    Python's own quoting convention regardless of whether that row
-    changed. Confirmed live: unwatching a single title rewrote all 2,347
-    lines of the user's real watched-list CSV (quoting style and \r\n
-    line endings both changed), even though only one row's content
-    should have changed. Fixed to preserve each kept row's exact original
-    text, only touching the Position field (renumbered) and the removed
-    row's line."""
+class TestCsvMirrorReconciliationPreservesFormatting:
+    """Regression coverage for: the pre-R2 _sync_csv_remove round-tripped
+    the whole file through csv.DictReader/DictWriter, which reformats
+    every row to Python's own quoting convention regardless of whether
+    that row changed. Confirmed live: unwatching a single title rewrote
+    all 2,347 lines of the user's real watched-list CSV (quoting style
+    and \r\n line endings both changed), even though only one row's
+    content should have changed.
+
+    R2 replaced _sync_csv_remove/_sync_csv_add with
+    watched_csv.sync_watched_csv_from_db(), a DB-state reconciliation
+    rather than an operation-replay mutation — this migrates the same
+    protection to the new function. One behavior is deliberately
+    different from the old code: kept rows' Position values are no
+    longer renumbered on removal (see watched_csv._next_position's
+    docstring) — Position is a compatibility field nothing reads back, so
+    leaving gaps avoids rewriting survivor rows for a purely cosmetic
+    reason.
+    """
 
     HEADER = "Position,Const,Created,Modified,Description,Title,Original Title,URL,Title Type,IMDb Rating,Runtime (mins),Year,Genres,Num Votes,Release Date,Directors,Your Rating,Date Rated\r\n"
     ROW1 = '1,tt0000001,2020-01-01,2020-01-01,,"Alpha Movie","Alpha Movie",https://www.imdb.com/title/tt0000001/,Movie,8.0,100,2000,"Drama",1000,2000-01-01,"Some Director",,\r\n'
@@ -439,13 +448,29 @@ class TestSyncCsvRemovePreservesFormatting:
         with open(path, "w", encoding="utf-8", newline="") as fh:
             fh.write(self.HEADER + self.ROW1 + self.ROW2 + self.ROW3)
 
+    def _make_db(self, path, watched):
+        conn = sqlite3.connect(str(path))
+        conn.execute(
+            "CREATE TABLE titles (tconst TEXT PRIMARY KEY, primaryTitle TEXT, "
+            "originalTitle TEXT, titleType TEXT, startYear INT, runtimeMinutes INT, "
+            "genres TEXT, isWatched INT DEFAULT 0)"
+        )
+        conn.execute("CREATE TABLE ratings (tconst TEXT PRIMARY KEY, averageRating REAL, numVotes INT)")
+        for tc in ("tt0000001", "tt0000002", "tt0000003"):
+            conn.execute(
+                "INSERT INTO titles VALUES (?,?,?,?,?,?,?,?)",
+                (tc, f"Title {tc}", f"Title {tc}", "movie", 2000, 100, "Drama", 1 if tc in watched else 0),
+            )
+        conn.commit()
+        return conn
+
     def test_removes_target_row_only(self, tmp_path):
         csv_path = tmp_path / "user_ratings.csv"
         self._write_csv(csv_path)
+        conn = self._make_db(tmp_path / "test.db", watched={"tt0000001", "tt0000003"})
 
-        import server as srv
-        with mock.patch.object(srv, "USER_CSV_PATH", str(csv_path)):
-            srv._sync_csv_remove("tt0000002")
+        from watched_csv import sync_watched_csv_from_db
+        sync_watched_csv_from_db(conn, str(csv_path))
 
         content = csv_path.read_text(encoding="utf-8")
         assert "tt0000002" not in content
@@ -455,10 +480,10 @@ class TestSyncCsvRemovePreservesFormatting:
     def test_preserves_exact_formatting_of_untouched_rows(self, tmp_path):
         csv_path = tmp_path / "user_ratings.csv"
         self._write_csv(csv_path)
+        conn = self._make_db(tmp_path / "test.db", watched={"tt0000001", "tt0000003"})
 
-        import server as srv
-        with mock.patch.object(srv, "USER_CSV_PATH", str(csv_path)):
-            srv._sync_csv_remove("tt0000002")
+        from watched_csv import sync_watched_csv_from_db
+        sync_watched_csv_from_db(conn, str(csv_path))
 
         raw = csv_path.read_text(encoding="utf-8", newline="")
         # Row 1 is untouched (before the removed row) — must survive byte-for-byte.
@@ -466,28 +491,35 @@ class TestSyncCsvRemovePreservesFormatting:
         # \r\n line endings must survive, not be collapsed to \n.
         assert "\r\n" in raw
 
-    def test_renumbers_position_after_removed_row(self, tmp_path):
+    def test_kept_rows_position_is_not_renumbered(self, tmp_path):
+        """Deliberately different from the pre-R2 behavior: Position is
+        no longer renumbered after a removal (see class docstring)."""
         csv_path = tmp_path / "user_ratings.csv"
         self._write_csv(csv_path)
+        conn = self._make_db(tmp_path / "test.db", watched={"tt0000001", "tt0000003"})
 
-        import server as srv
-        with mock.patch.object(srv, "USER_CSV_PATH", str(csv_path)):
-            srv._sync_csv_remove("tt0000002")
+        from watched_csv import sync_watched_csv_from_db
+        sync_watched_csv_from_db(conn, str(csv_path))
 
         rows = list(csv.DictReader(csv_path.read_text(encoding="utf-8").splitlines()))
-        assert [r["Position"] for r in rows] == ["1", "2"]
-        assert rows[1]["Const"] == "tt0000003"
+        assert [r["Const"] for r in rows] == ["tt0000001", "tt0000003"]
+        assert [r["Position"] for r in rows] == ["1", "3"], (
+            "surviving rows keep their original Position — gaps after a "
+            "removal are expected, not a bug"
+        )
 
-    def test_removing_nonexistent_tconst_is_a_no_op(self, tmp_path):
+    def test_no_watched_state_change_is_a_no_op_for_surviving_rows(self, tmp_path):
         csv_path = tmp_path / "user_ratings.csv"
         self._write_csv(csv_path)
-        original = csv_path.read_bytes()
+        conn = self._make_db(tmp_path / "test.db", watched={"tt0000001", "tt0000002", "tt0000003"})
 
-        import server as srv
-        with mock.patch.object(srv, "USER_CSV_PATH", str(csv_path)):
-            srv._sync_csv_remove("tt9999999")
+        from watched_csv import sync_watched_csv_from_db
+        sync_watched_csv_from_db(conn, str(csv_path))
 
-        assert csv_path.read_bytes() == original
+        raw = csv_path.read_text(encoding="utf-8", newline="")
+        assert self.ROW1 in raw
+        assert self.ROW2 in raw
+        assert self.ROW3 in raw
 
 
 class TestPersonWikidataApiExposure:

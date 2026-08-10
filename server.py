@@ -17,13 +17,11 @@ Endpoints:
     DELETE /api/title/{tconst}/watched — mark a title as unwatched
     PUT  /api/watched/batch           — batch toggle watched status
 """
-import csv
 import json
 import logging
 import sqlite3
 import time
 from contextlib import asynccontextmanager, contextmanager
-from datetime import datetime
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -34,6 +32,16 @@ from db_lifecycle import shared_database_access
 from db_migrations import apply_migrations
 from presets import list_presets
 from recommender import get_personalised_recommendations, get_similar
+from watched_csv import (
+    ImportConflictError,
+    MalformedCsvError,
+    MissingCsvError,
+    UnknownTconstsError,
+    apply_import,
+    get_csv_status,
+    preview_import,
+    sync_watched_csv_from_db,
+)
 
 log = logging.getLogger(__name__)
 
@@ -2340,176 +2348,171 @@ def get_genres() -> dict:
 
 
 # ─────────────────────────────────────────────────────────
-# Reload user CSV
+# Watched-state CSV mirror
+#
+# Architecture (Part 2 Repair R2): SQLite titles.isWatched is the sole
+# runtime authority for watched state. data/user_ratings.csv is a
+# synchronized interoperability/backup mirror, kept convergent with the
+# DB by *reconciliation* (see watched_csv.sync_watched_csv_from_db) —
+# never by replaying "add/remove this one row" as an independent second
+# mutation. A CSV sync failure never undoes or vetoes a successful DB
+# watched-state commit; it is reported alongside a still-successful
+# response so the caller/UI can know the mirror needs attention.
 # ─────────────────────────────────────────────────────────
+
+def _sync_csv_mirror_or_warn() -> tuple[bool, str | None]:
+    """Best-effort CSV mirror reconciliation after a DB watched-state
+    commit. Never raises — the DB mutation has already succeeded and
+    committed by the time this runs, and a mirror problem must not turn
+    that into an API failure."""
+    with get_db() as conn:
+        try:
+            sync_watched_csv_from_db(conn, USER_CSV_PATH)
+            return True, None
+        except MalformedCsvError as e:
+            log.warning("CSV mirror sync skipped (malformed mirror): %s", e)
+            return False, str(e)
+        except Exception as e:  # noqa: BLE001 — deliberately broad: mirror sync must never surface as an API failure
+            log.warning("CSV mirror sync failed: %s", e)
+            return False, "Watched state was saved, but the CSV mirror could not be synchronized."
+
+
+@app.get("/api/watched/csv-status")
+def watched_csv_status():
+    """Read-only comparison of DB watched state vs the CSV mirror. Never
+    mutates either side."""
+    with get_db() as conn:
+        return get_csv_status(conn, USER_CSV_PATH)
+
+
+@app.post("/api/watched/csv-sync")
+def watched_csv_sync():
+    """Explicitly reconcile the CSV mirror to match the current
+    authoritative DB watched state (DB -> CSV only; never touches
+    isWatched). This is how a csvMirrorSynced=false warning from a prior
+    watched-state mutation is repaired."""
+    with get_db() as conn:
+        before = get_csv_status(conn, USER_CSV_PATH)
+        try:
+            result = sync_watched_csv_from_db(conn, USER_CSV_PATH)
+        except MalformedCsvError as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
+        after = get_csv_status(conn, USER_CSV_PATH)
+
+    return {
+        **result,
+        "before": {"dbCount": before["dbCount"], "csvCount": before.get("csvCount")},
+        "after": {"dbCount": after["dbCount"], "csvCount": after.get("csvCount")},
+        "inSync": after["inSync"],
+    }
+
+
+@app.post("/api/watched/import/preview")
+def watched_import_preview():
+    """Read-only: what a CSV -> DB import/restore WOULD change. Never
+    mutates DB or CSV. Use the returned fingerprints with
+    /api/watched/import/apply."""
+    with get_db() as conn:
+        try:
+            return preview_import(conn, USER_CSV_PATH)
+        except MissingCsvError as e:
+            raise HTTPException(status_code=404, detail=str(e)) from e
+        except MalformedCsvError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+
+class ImportApplyRequest(BaseModel):
+    confirm: bool
+    csvFingerprint: str
+    dbWatchedFingerprint: str
+
+
+@app.post("/api/watched/import/apply")
+def watched_import_apply(body: ImportApplyRequest):
+    """Apply a previously previewed CSV -> DB watched-state import.
+    Requires confirm=true and the exact fingerprints /import/preview just
+    returned; re-verifies both against current state and rejects a stale
+    preview (409) rather than applying outdated assumptions. Blocks (422)
+    if the CSV references any tconst absent from the canonical titles
+    table, rather than silently discarding it."""
+    with get_db() as conn:
+        try:
+            return apply_import(
+                conn, USER_CSV_PATH,
+                confirm=body.confirm,
+                csv_fingerprint=body.csvFingerprint,
+                db_watched_fingerprint=body.dbWatchedFingerprint,
+            )
+        except MissingCsvError as e:
+            raise HTTPException(status_code=404, detail=str(e)) from e
+        except MalformedCsvError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+        except UnknownTconstsError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+        except ImportConflictError as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+
 
 @app.post("/api/reload")
 def reload_user_csv():
-    """Re-parse the user CSV and update watched flags in the database."""
-    from parse_user_csv import load_watched_tconsts
-
-    watched = load_watched_tconsts(USER_CSV_PATH)
-
-    with get_db() as conn:
-        conn.execute("UPDATE titles SET isWatched = 0")
-        for tconst in watched:
-            conn.execute("UPDATE titles SET isWatched = 1 WHERE tconst = ?", (tconst,))
-        conn.commit()
-
-    return {"message": f"Reloaded. {len(watched)} titles marked as watched."}
+    """Deprecated: this endpoint used to destructively replace the entire
+    DB watched set from the CSV on every call — exactly the
+    CSV-as-competing-authority behavior R2 removes. It performs no
+    mutation now. Use POST /api/watched/import/preview then
+    POST /api/watched/import/apply for an explicit, confirmed CSV -> DB
+    restore instead."""
+    return {
+        "deprecated": True,
+        "message": (
+            "/api/reload no longer mutates watched state. Use "
+            "POST /api/watched/import/preview followed by "
+            "POST /api/watched/import/apply for an explicit, confirmed "
+            "CSV -> DB import."
+        ),
+    }
 
 
 # ─────────────────────────────────────────────────────────
 # Watched Toggle (single title)
 # ─────────────────────────────────────────────────────────
 
-def _sync_csv_add(tconst: str, title_info: dict) -> None:
-    """Append a tconst to user_ratings.csv if not already present (duplicate-proof)."""
-    existing = set()
-    try:
-        with open(USER_CSV_PATH, encoding="utf-8") as fh:
-            for row in csv.DictReader(fh):
-                c = row.get("Const", "").strip()
-                if c:
-                    existing.add(c)
-    except FileNotFoundError:
-        pass
-
-    if tconst in existing:
-        return  # already in CSV, no-op
-
-    # If the file doesn't exist yet, write the header first
-    write_header = not existing
-    with open(USER_CSV_PATH, "a", encoding="utf-8", newline="") as fh:
-        fieldnames = [
-            "Position", "Const", "Created", "Modified", "Description",
-            "Title", "Original Title", "URL", "Title Type", "IMDb Rating",
-            "Runtime (mins)", "Year", "Genres", "Num Votes", "Release Date",
-            "Directors", "Your Rating", "Date Rated",
-        ]
-        writer = csv.DictWriter(fh, fieldnames=fieldnames)
-        if write_header:
-            writer.writeheader()
-
-        today = datetime.now().strftime("%Y-%m-%d")
-        writer.writerow({
-            "Position": len(existing) + 1,
-            "Const": tconst,
-            "Created": today,
-            "Modified": today,
-            "Description": "",
-            "Title": title_info.get("primaryTitle", ""),
-            "Original Title": title_info.get("originalTitle", ""),
-            "URL": f"https://www.imdb.com/title/{tconst}/",
-            "Title Type": title_info.get("titleType", ""),
-            "IMDb Rating": title_info.get("averageRating", ""),
-            "Runtime (mins)": title_info.get("runtimeMinutes", ""),
-            "Year": title_info.get("startYear", ""),
-            "Genres": ",".join(title_info.get("genres", [])) if isinstance(title_info.get("genres"), list) else title_info.get("genres", ""),
-            "Num Votes": title_info.get("numVotes", ""),
-            "Release Date": "",
-            "Directors": "",
-            "Your Rating": "",
-            "Date Rated": today,
-        })
-
-
-def _sync_csv_remove(tconst: str) -> None:
-    """Remove a tconst from user_ratings.csv (duplicate-proof).
-
-    Preserves each kept row's exact original text (quoting style, line
-    endings) rather than round-tripping through csv.DictReader/DictWriter,
-    which imposes Python's own quoting convention on every field and
-    reformats the entire file on every single removal — confirmed live:
-    a one-line change (marking a title unwatched) rewrote all 2,347 lines
-    of the user's real watched-list CSV, changing quoting and \r\n to \n
-    throughout, even though only one row's content actually changed.
-    Only the Position column (always the first, bare field) is rewritten,
-    via plain string surgery on the line's first comma-delimited field —
-    safe because Position is never quoted and never contains a comma.
-    """
-    try:
-        with open(USER_CSV_PATH, encoding="utf-8", newline="") as fh:
-            raw_lines = fh.readlines()
-    except FileNotFoundError:
-        return
-    if not raw_lines:
-        return
-
-    header, data_lines = raw_lines[0], raw_lines[1:]
-    parsed_rows = list(csv.DictReader([header, *data_lines]))
-
-    if len(parsed_rows) != len(data_lines):
-        # A quoted field spanning multiple physical lines (or similar edge
-        # case) broke the 1:1 line<->row assumption above — fall back to
-        # the safe, always-correct full rewrite rather than risk
-        # misaligning "which line goes with which row" and corrupting data.
-        fieldnames = parsed_rows[0].keys() if parsed_rows else None
-        kept = [row for row in parsed_rows if row.get("Const", "").strip() != tconst]
-        with open(USER_CSV_PATH, "w", encoding="utf-8", newline="") as fh:
-            writer = csv.DictWriter(fh, fieldnames=fieldnames)
-            writer.writeheader()
-            for i, row in enumerate(kept, 1):
-                row["Position"] = str(i)
-                writer.writerow(row)
-        return
-
-    kept_lines = [
-        line for line, row in zip(data_lines, parsed_rows)
-        if row.get("Const", "").strip() != tconst
-    ]
-
-    renumbered = [header]
-    for i, line in enumerate(kept_lines, 1):
-        _, _, rest = line.partition(",")
-        renumbered.append(f"{i},{rest}")
-
-    with open(USER_CSV_PATH, "w", encoding="utf-8", newline="") as fh:
-        fh.writelines(renumbered)
-
-
 @app.put("/api/title/{tconst}/watched")
 def mark_watched(tconst: str):
-    """Mark a title as watched in both the DB and user CSV."""
+    """Mark a title as watched. SQLite is the authority: the DB commit
+    below is what defines success. The CSV mirror is reconciled
+    afterward on a best-effort basis — its failure is reported via
+    csvMirrorSynced, never as an API failure for an already-successful
+    watched-state change."""
     with get_db() as conn:
         row = conn.execute(
-            "SELECT tconst, primaryTitle, originalTitle, titleType, startYear, "
-            "runtimeMinutes, genres, isWatched FROM titles WHERE tconst = ?",
-            (tconst,),
+            "SELECT tconst, isWatched FROM titles WHERE tconst = ?", (tconst,)
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Title not found")
 
         if row["isWatched"]:
-            return {"tconst": tconst, "isWatched": True, "message": "Already watched"}
+            return {
+                "tconst": tconst, "isWatched": True, "message": "Already watched",
+                "csvMirrorSynced": True,
+            }
 
         conn.execute("UPDATE titles SET isWatched = 1 WHERE tconst = ?", (tconst,))
         conn.commit()
         _invalidate_recs_cache()
 
-        # Get rating info for CSV
-        rating_row = conn.execute(
-            "SELECT averageRating, numVotes FROM ratings WHERE tconst = ?", (tconst,)
-        ).fetchone()
-
-    title_info = {
-        "primaryTitle": row["primaryTitle"],
-        "originalTitle": row["originalTitle"],
-        "titleType": row["titleType"],
-        "startYear": row["startYear"],
-        "runtimeMinutes": row["runtimeMinutes"],
-        "genres": row["genres"],
-        "averageRating": rating_row["averageRating"] if rating_row else "",
-        "numVotes": rating_row["numVotes"] if rating_row else "",
-    }
-    _sync_csv_add(tconst, title_info)
-
-    return {"tconst": tconst, "isWatched": True, "message": "Marked as watched"}
+    synced, warning = _sync_csv_mirror_or_warn()
+    result = {"tconst": tconst, "isWatched": True, "message": "Marked as watched", "csvMirrorSynced": synced}
+    if warning:
+        result["warning"] = warning
+    return result
 
 
 @app.delete("/api/title/{tconst}/watched")
 def mark_unwatched(tconst: str):
-    """Mark a title as unwatched in both the DB and user CSV."""
+    """Mark a title as unwatched. Same DB-authoritative/mirror-reconciled
+    contract as mark_watched above."""
     with get_db() as conn:
         row = conn.execute(
             "SELECT tconst, isWatched FROM titles WHERE tconst = ?", (tconst,)
@@ -2518,15 +2521,20 @@ def mark_unwatched(tconst: str):
             raise HTTPException(status_code=404, detail="Title not found")
 
         if not row["isWatched"]:
-            return {"tconst": tconst, "isWatched": False, "message": "Already unwatched"}
+            return {
+                "tconst": tconst, "isWatched": False, "message": "Already unwatched",
+                "csvMirrorSynced": True,
+            }
 
         conn.execute("UPDATE titles SET isWatched = 0 WHERE tconst = ?", (tconst,))
         conn.commit()
         _invalidate_recs_cache()
 
-    _sync_csv_remove(tconst)
-
-    return {"tconst": tconst, "isWatched": False, "message": "Marked as unwatched"}
+    synced, warning = _sync_csv_mirror_or_warn()
+    result = {"tconst": tconst, "isWatched": False, "message": "Marked as unwatched", "csvMirrorSynced": synced}
+    if warning:
+        result["warning"] = warning
+    return result
 
 
 # ─────────────────────────────────────────────────────────
@@ -2540,7 +2548,10 @@ class BatchWatchedRequest(BaseModel):
 
 @app.put("/api/watched/batch")
 def batch_toggle_watched(body: BatchWatchedRequest):
-    """Mark multiple titles as watched/unwatched at once. Duplicate-proof."""
+    """Mark multiple titles as watched/unwatched at once. All DB updates
+    for the batch commit in one transaction; the CSV mirror is reconciled
+    once afterward (a single reconciliation naturally covers every title
+    the batch touched, rather than one sync call per title)."""
     updated = []
     skipped = []
     not_found = []
@@ -2548,9 +2559,7 @@ def batch_toggle_watched(body: BatchWatchedRequest):
     with get_db() as conn:
         for tconst in body.tconsts:
             row = conn.execute(
-                "SELECT tconst, primaryTitle, originalTitle, titleType, startYear, "
-                "runtimeMinutes, genres, isWatched FROM titles WHERE tconst = ?",
-                (tconst,),
+                "SELECT tconst, isWatched FROM titles WHERE tconst = ?", (tconst,)
             ).fetchone()
             if not row:
                 not_found.append(tconst)
@@ -2563,37 +2572,26 @@ def batch_toggle_watched(body: BatchWatchedRequest):
 
             new_val = 1 if body.watched else 0
             conn.execute("UPDATE titles SET isWatched = ? WHERE tconst = ?", (new_val, tconst))
-
-            if body.watched:
-                rating_row = conn.execute(
-                    "SELECT averageRating, numVotes FROM ratings WHERE tconst = ?", (tconst,)
-                ).fetchone()
-                title_info = {
-                    "primaryTitle": row["primaryTitle"],
-                    "originalTitle": row["originalTitle"],
-                    "titleType": row["titleType"],
-                    "startYear": row["startYear"],
-                    "runtimeMinutes": row["runtimeMinutes"],
-                    "genres": row["genres"],
-                    "averageRating": rating_row["averageRating"] if rating_row else "",
-                    "numVotes": rating_row["numVotes"] if rating_row else "",
-                }
-                _sync_csv_add(tconst, title_info)
-            else:
-                _sync_csv_remove(tconst)
-
             updated.append(tconst)
 
         conn.commit()
         if updated:
             _invalidate_recs_cache()
 
-    return {
+    synced, warning = (True, None)
+    if updated:
+        synced, warning = _sync_csv_mirror_or_warn()
+
+    result = {
         "updated": len(updated),
         "skipped": len(skipped),
         "notFound": len(not_found),
         "message": f"{len(updated)} titles {'marked as watched' if body.watched else 'unmarked'}.",
+        "csvMirrorSynced": synced,
     }
+    if warning:
+        result["warning"] = warning
+    return result
 
 
 # ─────────────────────────────────────────────────────────

@@ -40,3 +40,6 @@ data/*.db-wal
 # DB lifecycle advisory lock file (db_lifecycle.py) — empty, host-specific,
 # never meaningful to share or version
 data/*.lifecycle.lock
+
+# CSV mirror advisory lock file (csv_lock.py) — same rationale
+data/*.mirror.lock

@@ -11,9 +11,11 @@ build ML-powered feature vectors, and explore recommendations through a React fr
 │                     DATA PIPELINE (Python)                   │
 │                                                              │
 │  IMDb TSV datasets ─┐                                        │
-│  User CSV export ───┤──▶ SQLite DB  ──▶  FastAPI JSON API    │
-│  TMDB / Wikidata ───┤     (WAL mode)         :8000           │
-│  DoesTheDogDie ─────┘                                        │
+│  User CSV export ───┤ (first-time seed only, see below) ──┐  │
+│  TMDB / Wikidata ───┤                                     ▼  │
+│  DoesTheDogDie ─────┘   SQLite DB (WAL mode) ─▶ FastAPI :8000│
+│                          = authoritative watched state       │
+│                          ──▶ mirrors back to user_ratings.csv│
 │                                                              │
 │  Feature builders ──▶ 9 feature vectors per title            │
 │  Scorer registry  ──▶ 9 scorers × 6 presets                  │
@@ -221,14 +223,48 @@ python -m pytest tests/test_api.py -v
 - **ruff** — linting & formatting
 - **pytest** — unit & integration testing
 
-## Updating Data
+## Watched-State Authority & Updating Data
 
-1. Export a new CSV from IMDb
-2. Replace `data/user_ratings.csv`
-3. Run `python pipeline/build_database.py`
-4. Run `python pipeline/enrich.py` (incremental — skips already-enriched titles)
-5. Run `python pipeline/build_features.py`
-6. The API serves the new data immediately
+**SQLite is the authoritative source of watched state at runtime.** Marking a
+title watched/unwatched through the API (and the frontend, which uses that
+API) updates the database directly; `data/user_ratings.csv` is then
+best-effort synchronized *from* the database as an interoperability/backup
+mirror, not the other way around.
+
+**Initial setup only:** if no database exists yet, `pipeline/build_database.py`
+seeds the very first watched set from `data/user_ratings.csv` (see Quick
+Start above). Once a database exists, rebuilding it (including
+`--force`) reads watched state from the existing database, not the CSV —
+replacing the CSV file has no effect on watched state for an existing
+installation.
+
+**Restoring/importing watched state from a CSV** (e.g. to recover from an
+edited or externally-modified file) is an explicit, confirmed operation,
+not an implicit side effect of any other command:
+
+```bash
+curl -X POST localhost:8000/api/watched/import/preview
+# review wouldAddCount / wouldRemoveCount / unknownTconstCount, then:
+curl -X POST localhost:8000/api/watched/import/apply \
+  -H 'Content-Type: application/json' \
+  -d '{"confirm": true, "csvFingerprint": "...", "dbWatchedFingerprint": "..."}'
+```
+
+`POST /api/watched/csv-sync` re-synchronizes the mirror from the current
+database on demand (this is what normal watched-toggle operations already
+do automatically after every change).
+
+**Refreshing canonical IMDb/enrichment data** (new titles, updated
+ratings, etc. — independent of watched state) still uses the pipeline
+scripts:
+
+1. Download fresh IMDb datasets: `python pipeline/download_datasets.py`
+2. Run `python pipeline/build_database.py` (add `--force` to reload
+   canonical tables from the new datasets; existing watched state, tags,
+   and notes are preserved automatically)
+3. Run `python pipeline/enrich.py` (incremental — skips already-enriched titles)
+4. Run `python pipeline/build_features.py`
+5. The API serves the new data immediately
 
 ## License
 
