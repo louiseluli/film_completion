@@ -4,8 +4,8 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-08-11, after the R4-1 + R4-1B Feature Store / ML
-Forensic Diagnostic (read-only) and this finalization batch.
+Last updated: 2026-08-11, after R4-2A (feature-store safety/manifest
+architecture, implementation commit `d8046a5`) and this handoff sync.
 
 **Document structure:** §§3, 4, 6, 8, 9, and 10 are the **mutable
 current-state capsule** — updated in place whenever the state they
@@ -211,21 +211,39 @@ recommendation quality. This follows the same evidence discipline as the
 
 ## 3. Current Git state
 
-Verified read-only at last synchronization (2026-08-10 23:14 -03):
+**Implementation baseline** (the last commit that changed source/test
+code — treat this as the frozen R4-2A implementation point, independent
+of how many handoff-only commits sit on top of it):
 
 ```
-HEAD: 959e04d57d21ed3f45318963cdc615f3a217e18a
-Subject: docs: add controller handoff and project state log
-Working tree: clean
+d8046a5b945f5b25a40865fd0fd710c00ac1f5ec
+fix: fail closed on incompatible feature stores
+```
+
+**Handoff docs HEAD:** this file's own commit sits directly on top of the
+implementation baseline above (parent = `d8046a5`). Its exact SHA is
+deliberately **not** written here — recover it with `git rev-parse HEAD`
+after commit; do not treat an unrecorded current SHA as a discrepancy.
+
+Verified read-only immediately before this handoff-sync commit
+(2026-08-11):
+
+```
+HEAD (pre-commit): d8046a5b945f5b25a40865fd0fd710c00ac1f5ec
+Working tree: clean except this file
 data/ status: clean
-Ahead of origin/main: 7 commits, 0 behind
+Ahead of origin/main: 10 commits, 0 behind (pre-commit)
 No push performed in any repair batch to date.
 ```
 
-Frozen/current commit chain (newest first):
+Frozen/current commit chain below the implementation baseline (newest
+first — does not include this handoff-sync commit itself, by design):
 
 | Commit | Subject |
 |---|---|
+| `d8046a5` | fix: fail closed on incompatible feature stores |
+| `6f81886` | docs: record feature store forensic findings |
+| `e776362` | docs: sync controller handoff current state |
 | `959e04d` | docs: add controller handoff and project state log |
 | `9be79cb` | fix: normalize IMDb null genres in provenance repair |
 | `aac4813` | fix: preserve genre provenance and effective facets |
@@ -236,13 +254,17 @@ Frozen/current commit chain (newest first):
 
 **Self-reference note:** this file is itself tracked in Git, so its own
 commits will always advance HEAD by one. Always verify with
-`git rev-parse HEAD`. If the only difference between that live HEAD and
-the SHA recorded above is the most recent docs-only handoff-sync commit
-*and* the working tree is clean, reconcile that normally — it is not
+`git rev-parse HEAD`. If the live HEAD differs from the implementation
+baseline above by exactly one commit, that commit is a docs-only
+handoff-sync commit (subject starting `docs: sync handoff` or similar),
+and the working tree is clean, reconcile that normally — it is not
 production drift, and does not warrant a STOP under §0.7. This leniency
-applies **only** to handoff-only synchronization commits; any other
-unexplained difference (a source, test, `data/`, or non-handoff commit)
-must still be treated as a discrepancy and reported per §0.7.
+applies **only** to handoff-only synchronization commits sitting directly
+on the recorded implementation baseline; any other unexplained difference
+(a source, test, `data/`, or non-handoff commit, or more than one
+undocumented commit ahead) must still be treated as a discrepancy and
+reported per §0.7. This convention deliberately avoids ever needing a
+*second* self-referential sync commit just to record the first one's SHA.
 
 ---
 
@@ -383,6 +405,7 @@ R4-2 establishes versioned/shadow-safe semantics.
 | R3-2C | Production genre repair. Attempt #1 failed safely on the `\N` bug and rolled back cleanly. Attempt #2 (the one authorized retry) succeeded: 998/998 canonical restoration, 2380/2380 enriched effective-facet equality, post-classification `EXACT_RAW=2380 / repairable=0` | (repair only, code frozen at `9be79cb`) |
 | R3-2C closure | Two evidence gaps closed (DB watched-count authority, 5000-title canonical-only deterministic sample); superseded R3-1C full backup retired; full GET-only runtime smoke suite passed | (no code change) |
 | R4-1 + R4-1B | Feature Store / ML Forensic Diagnostic, read-only. Feature store structurally stale (genre coordinate system obsolete: stored 28-dim vs. current 340-dim encoder); watch2vec/nn_embedding consumer audit corrected (they have real runtime consumers, §8); exact runtime/build economics established (47.6 min measured); non-force `build_features.py` proven unsafe, not just `--force` (§4/§10). COMPLETE / FROZEN. | (no code change; diagnostic only) |
+| R4-2A | Feature-store safety/manifest architecture: fingerprinted build manifests (`pipeline/feature_manifest.py`, `feature_contract.py`, `feature_store_target.py`), fail-closed compatibility gate wired before any writer in `build_all_features()`, destructive `--force` retired, required-source-identity fail-closed rule (two manifests sharing an identical *unresolved* identity no longer count as proven-compatible), proposed `feature_builds` schema deliberately **not** registered in `apply_migrations()` (production schema stays 6). 527/527 full suite. COMPLETE / FROZEN. | `d8046a5` |
 
 Do not rewrite these histories — append corrections as new log entries
 instead (§12).
@@ -436,6 +459,7 @@ Recorded neutrally; not erased when resolved.
 | E | R3-2C retry: a stale diagnostic process (PID 62493, parent 62491) — a pre-existing generic `SELECT`/`COUNT`-only Python/SQLite connection that had run >24h, traced to an earlier harness diagnostic task orphaned across a context-compaction boundary — held open DB/WAL/SHM handles and blocked the WAL checkpoint. Missed by named-process-only preflight scanning. | Identity-verified, then terminated with `SIGTERM` only; parent exited naturally; no production data changed; checkpoint and `quick_check` succeeded afterward. Directly motivated the "DB-handle scan in addition to named-process scan" rule in §1 |
 | F | R3-2C diagnostic query mistakes: (1) TMDB compound-mapping lookup used `source_id` instead of `source_label`; (2) a Step-19 global-verification fallback query referenced a nonexistent `genre` column | Both were read-only `SELECT`s against a read-only connection, corrected in place, no production impact |
 | G | R3-2C final-closure recommendation smoke test used a bare `/tmp/rec_smoke_out.txt` file instead of the project scratchpad, violating the no-bare-`/tmp` operational discipline | File was removed immediately after use; it was only a temporary HTTP-response body, no DB/repo integrity impact. **This item was missing from the original R3-2C closure report and is recorded here as the durable audit correction.** |
+| H | **Deviation H** (R4-2A.2 scratchpad-path policy) — a disposable repro script was created at bare `/tmp/repro_check.py` (instead of the project scratchpad) to reproduce the required-identity compatibility question; it failed on import (a `PYTHONPATH` issue) and was removed immediately | No repository or production DB mutation of any kind — the script never successfully ran. Minor scratchpad-policy deviation only, **not a production or integrity incident**; the actual reproduction that informed the fix was done in-process against scratch/in-memory SQLite. |
 
 ---
 
@@ -464,31 +488,43 @@ wikidata_qid=0, tfidf=0` — R4-1B §D, `STATIC CONFIRMED`, no longer an
 inference). Of the R3-2C-repaired 998 titles, 996 have a feature row, all
 996 at the stale 28-dim (R4-1B §C).
 
-### P0.C — Non-force `build_features.py` is ALSO unsafe (not just `--force`)
+### P0.C — RESOLVED (R4-2A, commit `d8046a5`): non-force `build_features.py` was ALSO unsafe (not just `--force`)
 
-Established this finalization batch, `CODE CONFIRMED` + `LIVE DATA
-CONFIRMED`, exact (full trace + full 8-builder population reconciliation
-in §4 above). A plain non-force run: (1) unconditionally executes
-`_build_genre_vectors()` and commits an updated
-`feature_metadata.genre_wd_qid_idx`/`genre_wd_label_tfidf_vocab`
-*before* the skip-existing-rows logic runs, regardless of whether any
-`title_features` rows actually change (keyword/mood metadata are not at
-this risk today — already persisted, so reused not re-saved); (2)
-inserts (does not skip) any title not yet in `title_features` — exactly
-4, confirmed via the full union of all 8 builders' populations, not an
-estimate — at 340-dim genre_vector alongside 1,636,327 rows frozen at
-28-dim (post-core store: 1,636,331); (3) **the default CLI additionally
-retrains the autoencoder (`UPDATE`s `nn_embedding` for all rows with a
-non-null `genre_vector` — since this runs after the core insert commits,
-that's the post-core 1,636,331, not the pre-run 1,636,327) and
-unconditionally `DELETE`s + rebuilds both taste-cluster tables from the
-post-core watched+feature population** (2,347 — the pre-run 2,343 plus
-the 4 new rows, all of which are `isWatched=1`), regardless of `force` or
-new-row count — a plain run's blast radius is the entire store, not just
-4 rows.
-**Locked interim rule: do not run `pipeline/build_features.py` against
-production in ANY mode** (see §10) until R4-2 establishes fail-closed,
-versioned/shadow-safe semantics.
+Originally established R4-1 finalization, `CODE CONFIRMED` + `LIVE DATA
+CONFIRMED`: a plain non-force run unconditionally executed
+`_build_genre_vectors()` and committed updated `feature_metadata` keys
+*before* the skip-existing-rows logic ran; inserted new rows at a
+different dimension than existing ones; and the default CLI additionally
+retrained the autoencoder and rebuilt taste clusters unconditionally
+after any core insert — full detail preserved in §12's R4-1 entries.
+
+**R4-2A fixed this architecturally**, not just documented it:
+`build_all_features()` now calls a fail-closed compatibility gate
+(`pipeline/feature_manifest.check_build_compatibility`) as its first
+statement — before any builder, any `feature_metadata` write, any
+`title_features` mutation. `--force` no longer performs a destructive
+delete; it raises unconditionally. **R4-2A.2 closed a second hole found
+during its own review**: fingerprint equality alone was insufficient
+when a *required* source/freshness identity was unresolved — two
+manifests could share the identical `not-computed:r4-2a` sentinel and
+therefore fingerprint-match without their underlying (unhashed) source
+data being proven identical. Fixed via `ComponentSpec
+.unresolved_required_identities`, checked before fingerprint comparison,
+for both the requested and active manifest independently.
+
+**Consequence for today's live store**: since no source-population
+identity has real hashing implemented yet, `build_current_contract_
+manifest()` *always* produces a manifest with unresolved required
+identities — meaning **the compatibility gate blocks every single build
+attempt against today's production database, unconditionally, for two
+independent reasons** (legacy/unmanifested store, and unresolved
+required identities). This is the intended, disclosed state, not a bug.
+**Locked interim rule remains in force: do not run
+`pipeline/build_features.py` against production in ANY mode** (see §10)
+— R4-2A only made the *refusal* safe and provable; it does not make a
+rebuild possible yet. Real source-identity hashing, shadow-write
+routing, the corrected genre encoder contract, and a controlled
+cutover are still R4-2B/2C/2D work.
 
 ### P0.D — watch2vec: real consumer, confirmed selection defect
 
@@ -516,6 +552,35 @@ one identical embedding** — yet that constant still receives live
 recommendation weight. Historical build cost: 20.6 min training + 3.7 min
 storing (51.0% of total build time — the single most expensive
 component). Same evidence-discipline caveat as watch2vec above.
+
+### R4-2A safety architecture — LOCKED facts (commit `d8046a5`)
+
+- Production `schema_version` remains **6**; the proposed `feature_builds`
+  schema (`db_migrations.apply_feature_store_schema`) is deliberately
+  **not** registered in `apply_migrations()` — normal server startup does
+  not silently install it (proven via regression test, not assumed).
+- Legacy/unmanifested feature stores fail closed before any writer runs.
+- Incompatible manifests (fingerprint mismatch) fail closed before any
+  writer runs.
+- Required source/freshness identities that are not yet computed fail
+  closed — **two manifests sharing an identical unresolved identity are
+  never treated as evidence of compatibility**, even if their fingerprints
+  match (R4-2A.2's fix).
+- `--force` is no longer a destructive escape hatch — it raises
+  unconditionally rather than deleting the active store.
+- `build_current_contract_manifest()` and the compatibility gate itself
+  are read-only (proven via `PRAGMA query_only` + `conn.total_changes`,
+  not inferred from reading the code).
+- A failed compatibility check prevents the downstream autoencoder and
+  taste-cluster CLI stages from running at all (real `main()`-level test,
+  mocked downstream builders never called).
+- `FeatureStoreTarget` (shadow-table naming/validation) exists as future
+  architecture — confirmed **not yet routed** into any production writer.
+- The scorer `unavailable_components` primitive exists but is **not**
+  wired into `recommender.py` — current legacy recommendation scoring is
+  unchanged, proven via hand-computed exact-value regression tests.
+- `is_taste_cluster_stale()` exists but is **not** auto-invoked from
+  `build_taste_clusters()` — pure read-only helper, non-mutating.
 
 ### P1 — taste-cluster validity — corrected mathematics
 
@@ -585,9 +650,15 @@ stages, not a measured future 340-dim shadow build.
   keyword, text, metadata, mood, quality, person (~7 min estimated).
 - **Do not remove the `watch2vec`/`nn_embedding` columns from the schema
   without a compatibility plan** — current scorers/presets expect those
-  columns to exist; R4-2A must decide between (a) keeping nullable
-  columns and safely disabling/renormalizing them, or (b) explicitly
-  changing the scoring presets/readers. Not decided yet.
+  columns to exist. R4-2A built the *primitive* for option (a) —
+  `scorers.ScorerRegistry.compute()`/`batch_compute()` gained an opt-in
+  `unavailable_components` parameter that excludes a component from
+  weight renormalization entirely, distinct from a present-but-zero
+  vector — but it is **not wired into `recommender.py` anywhere** (a
+  static test enforces this: zero occurrences of the parameter name in
+  `recommender.py`). Current legacy scoring is unchanged. Deciding
+  *when/how* to actually supply availability state from a real
+  manifested build is still open, for R4-2B/2C/2D.
 - The taste-cluster "Because you watched" 10% cluster-affinity boost
   (§F/E above) must not be silently treated as a validated taste signal
   at any future core-store cutover — it depends on the same
@@ -599,6 +670,46 @@ The long-running Wikidata person-enrichment batch remains **paused**.
 Before resuming: audit batching strategy, timeouts, resume/resumability
 logic, caching, parallelism/rate limits, remaining population, and
 expected ETA.
+
+### P2 — CSV / watched-data product clarification (audit finding, not an R4 blocker)
+
+**Architecture confirmed correct, `CODE CONFIRMED` frontend audit:**
+SQLite is the sole authoritative watched-state store; the CSV is **not**
+required for normal application use. The CSV's only roles are: (1)
+first-ever personal-history seed on a genuinely new/empty installation
+(IMDb's public datasets have no concept of "this specific person watched
+this title" — some one-time personal-history source is unavoidable at
+true cold-start); (2) explicit user-initiated import/restore; (3)
+portable backup/export mirror. Normal flow: UI → watched/unwatched API
+(`PUT`/`DELETE /api/title/{tconst}/watched`) → SQLite commit → best-effort
+CSV mirror reconciliation *after* the DB commit (`server.py`'s own
+docstring: *"SQLite is the authority... The CSV mirror is reconciled
+afterward on a best-effort basis — its failure is reported via
+`csvMirrorSynced`, never as an API failure for an already-successful
+watched-state change."*). CSV mirror failure never invalidates an
+already-successful DB watched-state change.
+
+Frontend audit findings: `App.jsx` has no CSV/setup/onboarding gate of
+any kind. `HomePage` loads directly from DB-backed `/api/stats` and
+`/api/recommendations` on mount. "Add Films" (`AddWatched.jsx`) is a
+title-search + one-click watched toggle hitting the DB-first API above —
+it has nothing to do with CSV upload. The frontend (`api.js` and every
+component) has **zero references** to the backend's existing CSV
+maintenance endpoints (`/api/watched/csv-status`, `csv-sync`,
+`import/preview`, `import/apply`) — grepped, confirmed absent.
+
+Two disclosed, non-blocking UX debt items:
+1. `HomePage`'s fallback "How it works" copy (shown only when
+   `/api/recommendations` returns zero sections — not in today's normal
+   production state, which has working recommendations) includes "Export
+   your IMDb ratings as CSV" as step 1, phrased as if CSV import were a
+   normal prerequisite rather than new-install/import guidance. Rewrite
+   later; not urgent since it doesn't render in normal use today.
+2. The backend's CSV maintenance endpoints (above) have **no frontend
+   surface at all** — no Settings/Maintenance page exists in the router.
+   A future page could expose: Import IMDb CSV, Preview import, Apply
+   restore/import, CSV mirror status/export/sync. **Not implemented —
+   backlog only, deliberately not started this batch.**
 
 ### P2 — maintenance hardening
 
@@ -624,53 +735,42 @@ correctness first.
 ## 9. Next authorized work
 
 ```
-NEXT BATCH:      R4-2A — Feature-store safety / manifest / compatibility
-                 architecture
+NEXT BATCH:      R4-2B — Corrected feature encoder contracts + tests
 STATUS:          NOT STARTED
-SCOPE:           Code/test design + implementation only, after a separate
-                 controller order scoping the implementation itself.
-PRODUCTION FEATURE MUTATION: NOT AUTHORIZED — no build_features
-                 invocation against production in this batch.
+SCOPE:           Finalize the corrected genre encoder coordinate contract,
+                 deterministic vocabulary/index identities, the source-
+                 identity implementation that contract needs, and tests.
+                 NO production feature rebuild. NO production feature-
+                 store schema installation. NO shadow build yet.
+PRODUCTION FEATURE MUTATION: NOT AUTHORIZED.
 ```
 
-R4-2A must design/implement (under separate controller scope):
-
-- feature build manifest / `build_id` (fixes P0.A);
-- exact persisted component dimensions/vocab identities (not just the
-  Wikidata sub-index — `canonical_list` too);
-- source/code/config freshness identities;
-- **fail-closed** incremental behavior (fixes P0.C — no more
-  unconditional metadata writes ahead of row-skip logic, no more mixed-
-  dimension inserts);
-- shadow-table/versioned build semantics (build alongside, swap, don't
-  clear-then-rebuild in place);
-- a runtime compatibility strategy for temporarily-disabled
-  watch2vec/nn_embedding (nullable columns + safe disable, or explicit
-  preset/reader changes — not decided yet, see §8);
-- stale taste-cluster handling at any future cutover;
-- tests.
-
-**R4-1 + R4-1B (the diagnostic phase) is COMPLETE / FROZEN** — see §5.
-Revised full sequence (`PROPOSAL`, R4-1B §M):
+**R4-1 + R4-1B (diagnostic) and R4-2A (safety/manifest architecture,
+commit `d8046a5`) are both COMPLETE / FROZEN** — see §5. Full sequence
+(`PROPOSAL`, revised R4-2A.2):
 
 ```
-R4-2A   Feature-store safety / manifest / compatibility architecture  (next)
-R4-2B   Genre encoder contract implementation + tests — NO production
-        feature rebuild in this batch
-R4-2C   Shadow-build machinery + core shadow build (genre/keyword/text/
-        metadata/mood/quality/person only — NOT watch2vec/nn/clusters)
-R4-2D   Validation + controlled cutover
-R4-3    watch2vec redesign/ablation
-R4-4    nn_embedding/autoencoder ablation/redesign
+R4-2A   Feature-store safety / manifest / compatibility architecture  — DONE (d8046a5)
+R4-2B   Corrected feature encoder contracts + tests                   (next)
+R4-2C   Shadow-target integration + controlled core shadow build (genre/
+        keyword/text/metadata/mood/quality/person only — NOT watch2vec/
+        nn/clusters)
+R4-2D   Validation + activation / controlled cutover
+R4-3    watch2vec investigation/redesign
+R4-4    nn_embedding/autoencoder investigation/redesign
 R4-5    taste-cluster redesign
 R4-6    Recommendation-quality validation / semantics
 ```
 
-No `build_features` invocation against production — plain or
-`--force` — until R4-2A's safety work is implemented and separately
-authorized (see §4/§8/§10). No taste-cluster rebuild. No watch2vec/
-autoencoder rebuild. No Wikidata resume. Server not needed unless a
-controller later authorizes a read-only smoke test.
+No `build_features` invocation against production — plain or `--force`
+— until real source identities are implemented, a shadow build exists,
+and a cutover is separately authorized (see §4/§8/§10). No production
+feature-store schema installation (`apply_feature_store_schema` stays
+unregistered/explicit-only until a controller separately authorizes a
+migration batch). No taste-cluster rebuild. No watch2vec/autoencoder
+rebuild. No Wikidata resume. No CSV import/restore as part of R4 work
+(§8's P2 CSV item is unrelated backlog, not an R4 dependency). Server not
+needed unless a controller later authorizes a read-only smoke test.
 
 ---
 
@@ -680,11 +780,18 @@ Unless a future controller order explicitly authorizes it, do **not**:
 
 - run any genre-repair `--apply`
 - run any supplemental-credit-repair `--apply`
-- **run `pipeline/build_features.py` against production in ANY mode —
-  plain/default execution is confirmed unsafe, not just `--force`** (see
-  §4/§8 P0.C: unconditional metadata writes ahead of row-skip logic, and
-  mixed-dimension row inserts for newly-eligible titles) — until R4-2's
-  safety work changes this authorization
+- **run `pipeline/build_features.py` against production in ANY mode**
+  (plain/default or `--force`) — R4-2A's fail-closed gate now makes this
+  self-refusing rather than silently unsafe (§8 P0.C), but that does not
+  make a rebuild authorized: real source identities, shadow-write
+  routing, and a controlled cutover don't exist yet
+- **install the proposed feature-store schema
+  (`db_migrations.apply_feature_store_schema`) against production** — it
+  must remain explicit-only/unregistered from `apply_migrations()` until
+  a controller separately authorizes a real migration batch (production
+  `schema_version` stays 6)
+- **activate/cut over any feature-store build** to become the live
+  `title_features` — no such mechanism is wired to production yet
 - rebuild taste clusters
 - rebuild watch2vec or the autoencoder/nn_embedding
 - resume the Wikidata batch
@@ -692,7 +799,11 @@ Unless a future controller order explicitly authorizes it, do **not**:
 - manually `UPDATE` any canonical DB table
 - manually regenerate `title_genres` outside the established repair/rebuild path
 - manually write to `title_features`/`feature_metadata`/
-  `user_taste_clusters`/`user_taste_assignments`
+  `user_taste_clusters`/`user_taste_assignments`/`feature_builds`
+- **run CSV import/restore/apply as part of R4 work** — it's unrelated to
+  the feature-store repair sequence (§8 P2 CSV finding); a legitimate
+  user-initiated CSV import/restore outside R4 scope is fine per the
+  locked semantics in §2, just never bundle it into an R4 batch
 - push to any remote
 - delete any retained backup
 - leave the server running unattended
@@ -917,6 +1028,61 @@ ablation, and must not be claimed as proven.
 Next authorized work: **R4-2A — Feature-store safety / manifest /
 compatibility architecture** (design/implementation only, after separate
 controller scoping; no production feature mutation authorized yet).
+
+### R4-2A — Feature-store safety / manifest architecture
+Controller verdict: **PASS / COMPLETE / FROZEN.** Implementation commit
+`d8046a5` ("fix: fail closed on incompatible feature stores"), 13 files,
+across three sub-batches (R4-2A implementation, R4-2A.1 controller
+closure, R4-2A.2 required-identity closure) before commit was authorized.
+
+Delivered: `pipeline/feature_manifest.py` (fingerprinted
+`FeatureBuildManifest`/`ComponentSpec`, `check_build_compatibility` gate,
+`FeatureStoreCompatibilityError`), `pipeline/feature_contract.py`
+(project-specific "current contract" builder from cheap config/vocab
+identities), `pipeline/feature_store_target.py` (minimal shadow-table
+naming abstraction, injection-validated, not yet routed into any
+writer), a proposed `feature_builds` schema
+(`db_migrations.apply_feature_store_schema`, deliberately **not**
+registered in `apply_migrations()`), a non-mutating
+`is_taste_cluster_stale()` helper, and an opt-in
+`unavailable_components` parameter on `ScorerRegistry` (not wired into
+`recommender.py`). Full LOCKED fact list in §8.
+
+Two real defects were found and fixed during the controller's own review
+before commit was authorized — both are why this took three
+sub-batches, not one:
+- **R4-2A.1**: the first draft registered the new schema as migration v7
+  in `_MIGRATIONS`, meaning normal server startup would have silently
+  installed it on next restart. Fixed by making
+  `apply_feature_store_schema()` explicit-only; a regression test now
+  proves `apply_migrations()` against a simulated v6 production DB is a
+  complete no-op for the feature-store schema.
+- **R4-2A.2**: read-only reproduction proved that two manifests sharing
+  an identical *unresolved* required source-identity sentinel
+  (`not-computed:r4-2a`) fingerprint-matched and were incorrectly
+  treated as compatible. Fixed via `ComponentSpec
+  .unresolved_required_identities`, checked before fingerprint
+  comparison; a follow-up correction fixed a misleading diagnostic
+  ("UNKNOWN (legacy/unmanifested store)" shown for a store that was
+  never queried, not one confirmed empty).
+
+Tests: 527/527 full suite at commit time. Production: no DB mutation, no
+migration, schema stays 6, no `feature_builds` table exists, no DB
+handles at any point across all three sub-batches.
+
+Minor process deviation (Deviation H, §7): a disposable repro script
+during R4-2A.2 was created at bare `/tmp/repro_check.py`, failed on
+import, removed immediately — no repository/production effect.
+
+Separately audited this batch (§8 P2, not an R4 blocker): confirmed the
+CSV-upload concern was unfounded — SQLite is already the sole
+authoritative watched-state store in the live frontend/backend, the CSV
+is optional (seed/import/backup only), and no UI gate requires it. Real
+finding: the backend's existing CSV maintenance endpoints have no
+frontend surface — recorded as UX backlog, not implemented.
+
+Next authorized work: **R4-2B — corrected feature encoder contracts +
+tests** (see §9). No production feature mutation authorized.
 
 ---
 
