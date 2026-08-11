@@ -86,7 +86,28 @@ RECOMMENDER_POPULARITY_ALPHA = 0.1 # popularity de-bias exponent
 RECOMMENDER_MMR_GENRE_BONUS = 0.05 # MMR bonus for unseen genre
 RECOMMENDER_MMR_LANGUAGE_BONUS = 0.03  # MMR bonus for unseen language
 SENTENCE_MODEL_NAME = "all-MiniLM-L6-v2"
+# R4-2B.2: SentenceTransformer(SENTENCE_MODEL_NAME) alone is not a complete
+# model identity — confirmed live, the local HuggingFace cache holds two
+# distinct snapshot hashes for this exact model name. Pinned per controller
+# authorization to the current local refs/main snapshot for the NEW (v1)
+# feature-generation contract only — this does NOT claim the legacy
+# title_features store (built 2026-08-09) used this exact revision.
+SENTENCE_MODEL_REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+# Identifies pipeline.build_features._build_text_embeddings's exact input
+# construction (primaryTitle + tagline + overview + "Genres: ..." joined
+# with ". ", trailing-period stripping) — bump whenever that construction
+# changes in a way that would change the embedded text for the same row.
+TEXT_INPUT_RECIPE_VERSION = "title+tagline+overview+genres@1"
 KEYWORD_TF_IDF_MAX_FEATURES = 500  # top-N keyword terms for TF-IDF
+
+# ── Metadata vector fixed-coordinate bin definitions ──
+# Hoisted here (R4-2B.2) so pipeline/build_features.py's encoder and
+# pipeline/feature_contract.py's read-only contract description share
+# the byte-identical bin boundaries instead of each carrying its own
+# copy that could silently drift apart.
+METADATA_DECADE_BINS = list(range(1900, 2030, 10))  # 13 bins
+METADATA_RUNTIME_BINS = [0, 60, 90, 120, 150, 180, 999]  # 6 bins (5 buckets)
+METADATA_RATING_BINS = [0, 2, 4, 6, 8, 10]  # 5 bins (5 buckets)
 
 # ── Composite rating weights (for multi-source fusion) ──
 COMPOSITE_RATING_WEIGHTS = {

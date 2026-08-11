@@ -54,8 +54,12 @@ from config import (
     GENRE_ALIAS,
     IMDB_GENRES,
     KEYWORD_TF_IDF_MAX_FEATURES,
+    METADATA_DECADE_BINS,
+    METADATA_RATING_BINS,
+    METADATA_RUNTIME_BINS,
     MOOD_KEYWORD_GROUPS,
     SENTENCE_MODEL_NAME,
+    SENTENCE_MODEL_REVISION,
 )
 from db_migrations import apply_migrations
 from pipeline.feature_contract import build_current_contract_manifest
@@ -63,6 +67,7 @@ from pipeline.feature_manifest import (
     FeatureStoreCompatibilityError,
     check_build_compatibility,
 )
+from pipeline.quality_pool import QUALITY_POOL_WHERE
 
 # ── Logging ──────────────────────────────────────────────
 
@@ -199,6 +204,8 @@ def _build_canonical_genre_list(conn: sqlite3.Connection) -> list[str]:
 
 def _build_genre_vectors(
     conn: sqlite3.Connection, force: bool = False,
+    *,
+    contract=None,
 ) -> tuple[dict[str, np.ndarray], list[str]]:
     """Build multi-resolution genre vectors for all enriched titles.
 
@@ -207,60 +214,70 @@ def _build_genre_vectors(
       2. Wikidata QID binary features (sub-genre granularity)
       3. Wikidata genre label TF-IDF (captures semantic similarity)
 
+    `contract` (R4-2B.2, a `pipeline.feature_contract.GenreEncoderContract`
+    from a DISCOVER-FRESH call): when supplied, canonical/QID/TF-IDF
+    vocabularies come ONLY from the frozen contract — no
+    feature_metadata read, no persistence, no coordinate refit or
+    append. This is the path a future shadow build (R4-2C) uses so its
+    coordinates are governed by exactly one authority (the contract),
+    not independently re-derived here. Default (`contract=None`)
+    preserves the exact legacy behavior (persisted-index reuse,
+    fit-and-save-if-absent) unchanged for every existing caller,
+    including build_all_features's own gate-protected call below.
+
     Returns: (tconst→vector mapping, feature_names list)
     """
-    canonical_list = _build_canonical_genre_list(conn)
-    canonical_idx = {g: i for i, g in enumerate(canonical_list)}
-
-    # Collect all Wikidata QIDs present
-    wd_qids_seen = []
-    try:
-        wd_qids_seen = [r[0] for r in conn.execute(
-            "SELECT DISTINCT genre_qid FROM title_wikidata_genres ORDER BY genre_qid"
-        ).fetchall()]
-    except sqlite3.OperationalError:
-        pass
-
-    # Reuse the persisted QID → local-index mapping so a QID's column
-    # position never shifts between runs; only append genuinely new QIDs.
-    persisted_qid_idx = None if force else _load_feature_metadata(conn, "genre_wd_qid_idx")
-    if persisted_qid_idx is not None:
-        local_qid_idx = persisted_qid_idx
-        next_local_idx = max(local_qid_idx.values(), default=-1) + 1
-        for q in wd_qids_seen:
-            if q not in local_qid_idx:
-                local_qid_idx[q] = next_local_idx
-                next_local_idx += 1
+    if contract is not None:
+        canonical_list = list(contract.canonical_vocab)
+        canonical_idx = {g: i for i, g in enumerate(canonical_list)}
+        wd_qids = list(contract.wd_qid_vocab)
+        wd_qid_idx = {q: len(canonical_list) + i for i, q in enumerate(wd_qids)}
+        binary_dim = len(canonical_list) + len(wd_qids)
     else:
-        local_qid_idx = {q: i for i, q in enumerate(wd_qids_seen)}
-    _save_feature_metadata(conn, "genre_wd_qid_idx", local_qid_idx)
+        canonical_list = _build_canonical_genre_list(conn)
+        canonical_idx = {g: i for i, g in enumerate(canonical_list)}
 
-    wd_qids = sorted(local_qid_idx, key=lambda q: local_qid_idx[q])
-    wd_qid_idx = {q: len(canonical_list) + local_qid_idx[q] for q in wd_qids}
+        # Collect all Wikidata QIDs present
+        wd_qids_seen = []
+        try:
+            wd_qids_seen = [r[0] for r in conn.execute(
+                "SELECT DISTINCT genre_qid FROM title_wikidata_genres ORDER BY genre_qid"
+            ).fetchall()]
+        except sqlite3.OperationalError:
+            pass
 
-    binary_dim = len(canonical_list) + len(wd_qids)
+        # Reuse the persisted QID → local-index mapping so a QID's column
+        # position never shifts between runs; only append genuinely new QIDs.
+        persisted_qid_idx = None if force else _load_feature_metadata(conn, "genre_wd_qid_idx")
+        if persisted_qid_idx is not None:
+            local_qid_idx = persisted_qid_idx
+            next_local_idx = max(local_qid_idx.values(), default=-1) + 1
+            for q in wd_qids_seen:
+                if q not in local_qid_idx:
+                    local_qid_idx[q] = next_local_idx
+                    next_local_idx += 1
+        else:
+            local_qid_idx = {q: i for i, q in enumerate(wd_qids_seen)}
+        _save_feature_metadata(conn, "genre_wd_qid_idx", local_qid_idx)
+
+        wd_qids = sorted(local_qid_idx, key=lambda q: local_qid_idx[q])
+        wd_qid_idx = {q: len(canonical_list) + local_qid_idx[q] for q in wd_qids}
+
+        binary_dim = len(canonical_list) + len(wd_qids)
 
     # Gather titles from the RECOMMENDATION POOL:
     #   1. All watched / enriched titles (always)
     #   2. Quality unwatched candidates: movies with rating ≥ 5, votes ≥ 500
     # This ~20-50K subset keeps the DB small while providing great recommendations.
-    rows = conn.execute("""
+    # QUALITY_POOL_WHERE (pipeline/quality_pool.py, R4-2B.2) is the single
+    # shared source for this fragment — pipeline/feature_contract.py's
+    # read-only discovery functions filter on the byte-identical text, so
+    # the two can never independently drift apart from each other.
+    rows = conn.execute(f"""
         SELECT t.tconst, t.genres
         FROM titles t
         WHERE t.genres IS NOT NULL AND t.genres != ''
-          AND (
-            t.isWatched = 1
-            OR EXISTS (SELECT 1 FROM title_enrichment te WHERE te.tconst = t.tconst)
-            OR (
-              t.titleType IN ('movie', 'tvMovie', 'tvMiniSeries', 'tvSeries')
-              AND EXISTS (
-                SELECT 1 FROM ratings r
-                WHERE r.tconst = t.tconst
-                  AND r.averageRating >= 5.0
-                  AND r.numVotes >= 500
-              )
-            )
-          )
+          AND {QUALITY_POOL_WHERE}
     """).fetchall()
     log.info("Genre builder: processing %d titles with genres (quality pool)", len(rows))
 
@@ -354,11 +371,21 @@ def _build_genre_vectors(
         ordered_tconsts = [t for t in tconst_list if t in wd_label_docs]
         if ordered_tconsts:
             corpus = [" ".join(wd_label_docs.get(t, [])) for t in ordered_tconsts]
-            tfidf_matrix, _ = _get_or_fit_tfidf(
-                conn, "genre_wd_label_tfidf_vocab", corpus, force=force,
-                fit_kwargs=dict(max_features=50, stop_words="english", min_df=3),
-                reuse_kwargs=dict(stop_words="english"),
-            )
+            if contract is not None:
+                # Frozen-contract path: vocabulary comes only from the
+                # contract, never fit or persisted here.
+                # make_vectorizer() itself fails closed (raises) for an
+                # unresolved (SOURCE_ABSENT/NEEDS_FIT) contract rather
+                # than silently treating it as 0-width — the same
+                # protection keyword/mood get below.
+                vectorizer = contract.wd_tfidf.make_vectorizer()
+                tfidf_matrix = vectorizer.fit_transform(corpus) if vectorizer is not None else None
+            else:
+                tfidf_matrix, _ = _get_or_fit_tfidf(
+                    conn, "genre_wd_label_tfidf_vocab", corpus, force=force,
+                    fit_kwargs=dict(max_features=50, stop_words="english", min_df=3),
+                    reuse_kwargs=dict(stop_words="english"),
+                )
             if tfidf_matrix is not None:
                 tfidf_dim = tfidf_matrix.shape[1]
                 for i, t in enumerate(ordered_tconsts):
@@ -383,8 +410,23 @@ def _build_genre_vectors(
 
 def _build_keyword_vectors(
     conn: sqlite3.Connection, force: bool = False,
+    *,
+    contract=None,
 ) -> tuple[dict[str, np.ndarray], int]:
     """Build TF-IDF keyword vectors for all enriched titles.
+
+    `contract` (R4-2B.3, a `pipeline.feature_contract.TfidfDiscoveryResult`
+    from a DISCOVER-FRESH `discover_keyword_tfidf_fit()` call): when
+    supplied, the vocabulary and transform parameters come ONLY from
+    the frozen contract — no feature_metadata read, no fit-and-persist,
+    no coordinate refit. FITTED reconstructs (never re-discovers) the
+    vectorizer via `contract.make_vectorizer()`; EMPTY/UNFITTABLE
+    produce the same "no TF-IDF data" empty result the legacy path
+    already returns for those cases; SOURCE_ABSENT/NEEDS_FIT are
+    unresolved states a caller must not pass through to this function
+    at all (the compatibility gate rejects them before any writer
+    runs — see build_all_features). Default (`contract=None`) preserves
+    the exact legacy fit-and-persist-if-absent behavior unchanged.
 
     Returns: (tconst→vector mapping, vector_dim)
     """
@@ -407,17 +449,21 @@ def _build_keyword_vectors(
         keywords = [kw.strip().replace(" ", "_") for kw in raw.split("|") if kw.strip()]
         corpus.append(" ".join(keywords))
 
-    tfidf_matrix, vectorizer = _get_or_fit_tfidf(
-        conn, "keyword_tfidf_vocab", corpus, force=force,
-        fit_kwargs=dict(
-            max_features=KEYWORD_TF_IDF_MAX_FEATURES,
-            stop_words="english",
-            ngram_range=(1, 2),
-            min_df=2,
-            max_df=0.8,
-        ),
-        reuse_kwargs=dict(stop_words="english", ngram_range=(1, 2)),
-    )
+    if contract is not None:
+        vectorizer = contract.make_vectorizer()
+        tfidf_matrix = vectorizer.fit_transform(corpus) if vectorizer is not None else None
+    else:
+        tfidf_matrix, vectorizer = _get_or_fit_tfidf(
+            conn, "keyword_tfidf_vocab", corpus, force=force,
+            fit_kwargs=dict(
+                max_features=KEYWORD_TF_IDF_MAX_FEATURES,
+                stop_words="english",
+                ngram_range=(1, 2),
+                min_df=2,
+                max_df=0.8,
+            ),
+            reuse_kwargs=dict(stop_words="english", ngram_range=(1, 2)),
+        )
     if tfidf_matrix is None:
         log.warning("TF-IDF fitting failed (insufficient keyword data).")
         return {}, 0
@@ -478,8 +524,17 @@ def _build_text_embeddings(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarr
         cleaned = [p.rstrip(".").strip() for p in parts if p]
         texts.append(". ".join(cleaned) + "." if cleaned else "")
 
-    log.info("Loading sentence-transformer model '%s'...", SENTENCE_MODEL_NAME)
-    model = SentenceTransformer(SENTENCE_MODEL_NAME)
+    log.info(
+        "Loading sentence-transformer model '%s' (revision=%s)...",
+        SENTENCE_MODEL_NAME, SENTENCE_MODEL_REVISION,
+    )
+    # R4-2B.2: pinned to an explicit revision (controller-authorized,
+    # verified locally cached — no network fetch) rather than the bare
+    # model name resolving to whatever `refs/main` currently points at.
+    # See config.SENTENCE_MODEL_REVISION for the reproducibility
+    # rationale; this does not claim the legacy title_features store
+    # (built before this pin existed) used this exact revision.
+    model = SentenceTransformer(SENTENCE_MODEL_NAME, revision=SENTENCE_MODEL_REVISION)
 
     log.info("Encoding %d texts...", len(texts))
     embeddings = model.encode(
@@ -509,22 +564,39 @@ def _build_text_embeddings(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarr
 
 # ── Metadata Vector ─────────────────────────────────────
 
-def _build_metadata_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray], int]:
+def _build_metadata_vectors(
+    conn: sqlite3.Connection, *, contract=None,
+) -> tuple[dict[str, np.ndarray], int]:
     """Build metadata feature vectors
 
     Features:
       - decade buckets (1900-2020s, 13 dims)
       - runtime buckets (<60, 60-89, 90-119, 120-149, 150-179, 180+, 6 dims)
-      - original_language one-hot (top-20 languages, 20 dims)
-      - origin_country one-hot (top-20 countries, 20 dims)
+      - original_language one-hot (top-20 languages by default, live-ranked)
+      - origin_country one-hot (top-20 countries by default, live-ranked)
       - has_collection flag (1 dim)
       - composite_rating bucket (0-2, 2-4, 4-6, 6-8, 8-10, 5 dims)
 
-    Total: 65 dimensions.
-    Returns: (tconst→vector mapping, vector_dim)
+    Total: 65 dimensions by default (fewer if the live pool has fewer
+    than 20 distinct languages/countries — R4-2B.1 finding).
+
+    `contract` (R4-2B.2, a
+    `pipeline.feature_contract.MetadataEncoderContract` from a
+    DISCOVER-FRESH call): when supplied, the language/country
+    one-hot vocabularies come ONLY from the frozen contract — no live
+    frequency re-ranking. Default (`contract=None`) preserves the exact
+    legacy live-rank-every-run behavior unchanged.
     """
-    # Same quality pool as genre builder — not all 11M+ titles
-    rows = conn.execute("""
+    # Same quality pool as genre builder (QUALITY_POOL_WHERE,
+    # pipeline/quality_pool.py, R4-2B.2 shared fragment) — not all 11M+
+    # titles. The LEFT JOIN below is kept (needed for the SELECTed
+    # enrichment columns); QUALITY_POOL_WHERE's own EXISTS-based
+    # enrichment-membership test is equivalent to this query's previous
+    # `te.tconst IS NOT NULL` shortcut given the same LEFT JOIN — using
+    # the byte-identical shared text (rather than the equivalent-but-
+    # differently-worded shortcut) is what makes this fragment reusable
+    # verbatim by feature_contract.py's read-only discovery functions.
+    rows = conn.execute(f"""
         SELECT
             t.tconst, t.startYear, t.runtimeMinutes,
             te.original_language, te.origin_country,
@@ -532,48 +604,46 @@ def _build_metadata_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndar
         FROM titles t
         LEFT JOIN title_enrichment te ON te.tconst = t.tconst
         WHERE (t.startYear IS NOT NULL OR t.runtimeMinutes IS NOT NULL)
-          AND (
-            t.isWatched = 1
-            OR te.tconst IS NOT NULL
-            OR (
-              t.titleType IN ('movie', 'tvMovie', 'tvMiniSeries', 'tvSeries')
-              AND EXISTS (
-                SELECT 1 FROM ratings r
-                WHERE r.tconst = t.tconst
-                  AND r.averageRating >= 5.0
-                  AND r.numVotes >= 500
-              )
-            )
-          )
+          AND {QUALITY_POOL_WHERE}
     """).fetchall()
     log.info("Metadata builder: processing %d titles (quality pool)", len(rows))
 
     if not rows:
         return {}, 65
 
-    # Determine top languages and countries
-    lang_counts: dict[str, int] = {}
-    country_counts: dict[str, int] = {}
-    for r in rows:
-        lang = r[3]
-        if lang:
-            lang_counts[lang] = lang_counts.get(lang, 0) + 1
-        countries_raw = r[4]
-        if countries_raw:
-            try:
-                for c in json.loads(countries_raw):
-                    country_counts[c] = country_counts.get(c, 0) + 1
-            except (json.JSONDecodeError, TypeError):
-                pass
+    if contract is not None:
+        top_langs = list(contract.languages)
+        top_countries = list(contract.countries)
+    else:
+        # Determine top languages and countries by live frequency rank
+        # (R4-2B.1 finding: no persistence, no deterministic tie-break —
+        # unchanged here; the frozen-contract path above is the fix).
+        lang_counts: dict[str, int] = {}
+        country_counts: dict[str, int] = {}
+        for r in rows:
+            lang = r[3]
+            if lang:
+                lang_counts[lang] = lang_counts.get(lang, 0) + 1
+            countries_raw = r[4]
+            if countries_raw:
+                try:
+                    for c in json.loads(countries_raw):
+                        country_counts[c] = country_counts.get(c, 0) + 1
+                except (json.JSONDecodeError, TypeError):
+                    pass
 
-    top_langs = sorted(lang_counts, key=lang_counts.get, reverse=True)[:20]
-    top_countries = sorted(country_counts, key=country_counts.get, reverse=True)[:20]
+        top_langs = sorted(lang_counts, key=lang_counts.get, reverse=True)[:20]
+        top_countries = sorted(country_counts, key=country_counts.get, reverse=True)[:20]
+
     lang_idx = {l: i for i, l in enumerate(top_langs)}
     country_idx = {c: i for i, c in enumerate(top_countries)}
 
-    DECADE_BINS = list(range(1900, 2030, 10))  # 13 bins
-    RUNTIME_BINS = [0, 60, 90, 120, 150, 180, 999]  # 6 bins
-    RATING_BINS = [0, 2, 4, 6, 8, 10]  # 5 bins
+    # R4-2B.2: hoisted to config.py so feature_contract.py's
+    # MetadataEncoderContract hashes the byte-identical bin
+    # boundaries instead of an independently-typed copy.
+    DECADE_BINS = METADATA_DECADE_BINS
+    RUNTIME_BINS = METADATA_RUNTIME_BINS
+    RATING_BINS = METADATA_RATING_BINS
 
     dim = len(DECADE_BINS) + (len(RUNTIME_BINS) - 1) + len(top_langs) + len(top_countries) + 1 + (len(RATING_BINS) - 1)
 
@@ -634,8 +704,12 @@ def _build_metadata_vectors(conn: sqlite3.Connection) -> tuple[dict[str, np.ndar
         result[r[0]] = vec
 
     log.info("Metadata vectors: %d titles, %d dimensions", len(result), dim)
-    log.info("  Top languages: %s", ", ".join(f"{l}({lang_counts[l]})" for l in top_langs[:10]))
-    log.info("  Top countries: %s", ", ".join(f"{c}({country_counts[c]})" for c in top_countries[:10]))
+    if contract is not None:
+        log.info("  Top languages (frozen contract): %s", ", ".join(top_langs[:10]))
+        log.info("  Top countries (frozen contract): %s", ", ".join(top_countries[:10]))
+    else:
+        log.info("  Top languages: %s", ", ".join(f"{l}({lang_counts[l]})" for l in top_langs[:10]))
+        log.info("  Top countries: %s", ", ".join(f"{c}({country_counts[c]})" for c in top_countries[:10]))
 
     return result, dim
 
@@ -795,10 +869,21 @@ def _mood_keyword_matches(keyword: str, text: str) -> bool:
 
 def _build_mood_vectors(
     conn: sqlite3.Connection, force: bool = False,
+    *,
+    contract=None,
 ) -> tuple[dict[str, np.ndarray], int]:
     """Build mood vectors (~204d) from DDD triggers + mood keyword groups.
 
     Structure: [7 mood group scores | 28 genre×mood cross-terms | 169 mood-keyword TF-IDF]
+
+    `contract` (R4-2B.3, a `pipeline.feature_contract.TfidfDiscoveryResult`
+    from a DISCOVER-FRESH `discover_mood_tfidf_fit()` call): governs ONLY
+    the TF-IDF tail — the mood-group scores and genre×mood cross-terms
+    (MOOD_KEYWORD_GROUPS order, IMDB_GENRES order, matcher semantics)
+    are unchanged either way, per the controller's explicit instruction
+    not to redesign mood's non-TF-IDF semantics. When supplied, no
+    feature_metadata read/write for the TF-IDF vocabulary, no refit.
+    Default (`contract=None`) preserves exact legacy behavior.
     """
     mood_groups = list(MOOD_KEYWORD_GROUPS.keys())  # 7 groups
     n_moods = len(mood_groups)
@@ -862,17 +947,25 @@ def _build_mood_vectors(
 
     tfidf_dim = 0
     tfidf_vectors: dict[str, np.ndarray] = {}
-    non_empty = [t for t in texts if t.strip()]
-    if len(non_empty) > 5:
-        tfidf_matrix, _ = _get_or_fit_tfidf(
-            conn, "mood_tfidf_vocab", texts, force=force,
-            fit_kwargs=dict(max_features=169, min_df=2),
-            reuse_kwargs={},
-        )
+    if contract is not None:
+        vectorizer = contract.make_vectorizer()
+        tfidf_matrix = vectorizer.fit_transform(texts) if vectorizer is not None else None
         if tfidf_matrix is not None:
             tfidf_dim = tfidf_matrix.shape[1]
             for idx, t in enumerate(tconst_list):
                 tfidf_vectors[t] = tfidf_matrix[idx].toarray().flatten().astype(np.float32)
+    else:
+        non_empty = [t for t in texts if t.strip()]
+        if len(non_empty) > 5:
+            tfidf_matrix, _ = _get_or_fit_tfidf(
+                conn, "mood_tfidf_vocab", texts, force=force,
+                fit_kwargs=dict(max_features=169, min_df=2),
+                reuse_kwargs={},
+            )
+            if tfidf_matrix is not None:
+                tfidf_dim = tfidf_matrix.shape[1]
+                for idx, t in enumerate(tconst_list):
+                    tfidf_vectors[t] = tfidf_matrix[idx].toarray().flatten().astype(np.float32)
 
     # Total dimension
     total_dim = n_moods + (n_genres * n_moods) + max(tfidf_dim, 0)
