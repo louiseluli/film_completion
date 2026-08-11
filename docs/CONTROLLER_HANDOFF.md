@@ -4,8 +4,8 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-08-11, after R4-2A (feature-store safety/manifest
-architecture, implementation commit `d8046a5`) and this handoff sync.
+Last updated: 2026-08-11, after R4-2B (deterministic feature encoder
+contracts, implementation commit `46a6ae2`) and this handoff sync.
 
 **Document structure:** §§3, 4, 6, 8, 9, and 10 are the **mutable
 current-state capsule** — updated in place whenever the state they
@@ -212,16 +212,16 @@ recommendation quality. This follows the same evidence discipline as the
 ## 3. Current Git state
 
 **Implementation baseline** (the last commit that changed source/test
-code — treat this as the frozen R4-2A implementation point, independent
+code — treat this as the frozen R4-2B implementation point, independent
 of how many handoff-only commits sit on top of it):
 
 ```
-d8046a5b945f5b25a40865fd0fd710c00ac1f5ec
-fix: fail closed on incompatible feature stores
+46a6ae207e95ad2ae14def61e2c55c64829b5655
+fix: freeze deterministic feature encoder contracts
 ```
 
 **Handoff docs HEAD:** this file's own commit sits directly on top of the
-implementation baseline above (parent = `d8046a5`). Its exact SHA is
+implementation baseline above (parent = `46a6ae2`). Its exact SHA is
 deliberately **not** written here — recover it with `git rev-parse HEAD`
 after commit; do not treat an unrecorded current SHA as a discrepancy.
 
@@ -229,10 +229,10 @@ Verified read-only immediately before this handoff-sync commit
 (2026-08-11):
 
 ```
-HEAD (pre-commit): d8046a5b945f5b25a40865fd0fd710c00ac1f5ec
-Working tree: clean except this file
+HEAD (pre-commit): 46a6ae207e95ad2ae14def61e2c55c64829b5655
+Working tree: clean
 data/ status: clean
-Ahead of origin/main: 10 commits, 0 behind (pre-commit)
+Ahead of origin/main: 12 commits, 0 behind (pre-commit)
 No push performed in any repair batch to date.
 ```
 
@@ -241,6 +241,8 @@ first — does not include this handoff-sync commit itself, by design):
 
 | Commit | Subject |
 |---|---|
+| `46a6ae2` | fix: freeze deterministic feature encoder contracts |
+| `f2c492f` | docs: sync handoff after R4-2A |
 | `d8046a5` | fix: fail closed on incompatible feature stores |
 | `6f81886` | docs: record feature store forensic findings |
 | `e776362` | docs: sync controller handoff current state |
@@ -406,6 +408,7 @@ R4-2 establishes versioned/shadow-safe semantics.
 | R3-2C closure | Two evidence gaps closed (DB watched-count authority, 5000-title canonical-only deterministic sample); superseded R3-1C full backup retired; full GET-only runtime smoke suite passed | (no code change) |
 | R4-1 + R4-1B | Feature Store / ML Forensic Diagnostic, read-only. Feature store structurally stale (genre coordinate system obsolete: stored 28-dim vs. current 340-dim encoder); watch2vec/nn_embedding consumer audit corrected (they have real runtime consumers, §8); exact runtime/build economics established (47.6 min measured); non-force `build_features.py` proven unsafe, not just `--force` (§4/§10). COMPLETE / FROZEN. | (no code change; diagnostic only) |
 | R4-2A | Feature-store safety/manifest architecture: fingerprinted build manifests (`pipeline/feature_manifest.py`, `feature_contract.py`, `feature_store_target.py`), fail-closed compatibility gate wired before any writer in `build_all_features()`, destructive `--force` retired, required-source-identity fail-closed rule (two manifests sharing an identical *unresolved* identity no longer count as proven-compatible), proposed `feature_builds` schema deliberately **not** registered in `apply_migrations()` (production schema stays 6). 527/527 full suite. COMPLETE / FROZEN. | `d8046a5` |
+| R4-2B | Deterministic feature encoder contracts: `GenreEncoderContract`/`MetadataEncoderContract` as single coordinate authorities; fresh-vs-legacy Wikidata-QID separation (fresh discovery never reads legacy `feature_metadata`); typed `DiscoveryState`/`TfidfDiscoveryResult` TF-IDF state machine (FITTED/EMPTY/UNFITTABLE resolved, SOURCE_ABSENT/NEEDS_FIT fail closed); full TfidfVectorizer parameter audit + reconstructable manifest (persisted JSON → typed contract → exact-coordinate vectorizer, proven via roundtrip); genre/metadata/keyword/mood builders wired to consume frozen contracts (`contract=None` byte-identical to legacy); text model revision pinned (`1110a243fdf4706b3f48f1d95db1a4f5529b4d41`) + input-recipe identity; shared `pipeline/quality_pool.py` candidate-pool selector. 670/670 full suite, 157/157 feature-contract, 13/13 R4-2A safety gate unweakened. CODE + TESTS ONLY — no production feature build. COMPLETE / FROZEN. | `46a6ae2` |
 
 Do not rewrite these histories — append corrections as new log entries
 instead (§12).
@@ -487,6 +490,20 @@ contributed 0 canonical genres beyond raw IMDb (`canonical=28,
 wikidata_qid=0, tfidf=0` — R4-1B §D, `STATIC CONFIRMED`, no longer an
 inference). Of the R3-2C-repaired 998 titles, 996 have a feature row, all
 996 at the stale 28-dim (R4-1B §C).
+
+**R4-2B correction to the "340" claim above (`CODE CONFIRMED`):** the
+R4-1B "340" figure assumed the Wikidata-label TF-IDF layer would
+silently contribute 0 dimensions if nothing was persisted yet. R4-2B.1
+proved that assumption wrong — `NEEDS_FIT` (nothing persisted) is an
+**unresolved** state, not a legitimate 0-width one; a real non-force
+builder run would *fit* a vocabulary, not skip it. Describing today's
+live store via the new typed contract therefore correctly reports the
+genre component's dimension as **unknown/unresolved**, not a concrete
+340, until an actual fit happens (fresh discovery or a real build). The
+old 340 figure remains accurate as "canonical (69) + Wikidata QID (221)
++ what a fit would have produced at that specific point in time," not as
+a standing computed contract value. See the LOCKED facts below for the
+corrected model.
 
 ### P0.C — RESOLVED (R4-2A, commit `d8046a5`): non-force `build_features.py` was ALSO unsafe (not just `--force`)
 
@@ -581,6 +598,141 @@ component). Same evidence-discipline caveat as watch2vec above.
   unchanged, proven via hand-computed exact-value regression tests.
 - `is_taste_cluster_stale()` exists but is **not** auto-invoked from
   `build_taste_clusters()` — pure read-only helper, non-mutating.
+
+### R4-2B encoder-contract architecture — LOCKED facts (commit `46a6ae2`)
+
+**Core invariant this batch exists to enforce:** dimension equality is
+**not** coordinate compatibility. Two N-dimensional vectors can be
+incompatible if the semantic meaning/order of their coordinates differs
+("coordinate 117 means a different thing"). A manifested build must
+therefore identify exact ordered coordinates, relevant encoder
+configuration, source/freshness identities, and implementation/model
+identity where applicable — not just a dimension count.
+
+**Genre (`GenreEncoderContract`, `pipeline/feature_contract.py`):**
+- The single coordinate authority for fresh/manifested genre encoding —
+  canonical ordered vocabulary + fresh ordered Wikidata-QID vocabulary +
+  WD-label TF-IDF ordered vocabulary. Expected dimension is *computed*
+  from those populations; no dimension is hardcoded (the old "340" is a
+  point-in-time observation, not a contract constant — see P0.B above).
+- Current genre taxonomy is **v1**, currently 69 canonical coordinates —
+  proven reproducible from curated source (`GENRE_ALIAS`/`IMDB_GENRES`/
+  `_TMDB_GENRE_MAP`/`_WD_GENRE_MAP`), not accidental enrichment drift.
+  This is a frozen v1 **snapshot**, not "69 forever" — a deliberate
+  future taxonomy change requires a new contract/build generation.
+- Fresh Wikidata-QID discovery (`discover_fresh_wd_qid_contract`) reads
+  ONLY `title_wikidata_genres`, deterministically ordered — it **never**
+  reads legacy `feature_metadata['genre_wd_qid_idx']`. Legacy QID
+  description (`discover_wd_qid_order`) remains separate, for describing
+  historical persisted ordering only.
+- `pipeline.build_features._build_genre_vectors(contract=...)`: when a
+  frozen contract is supplied, canonical/QID/TF-IDF coordinates all come
+  from the contract — no coordinate re-discovery, no legacy
+  `feature_metadata` read/write. `contract=None` (the only path
+  reachable against production, since R4-2A blocks everything else)
+  preserves exact legacy behavior, byte-identical (proven by test).
+- Genre source-population identity (`compute_genre_source_population_
+  identity`) is real and computable — read-only, measured live against
+  production: hash `8f72d3a904603ed687423181c3dba7ce6103dc6c9f1f315b9cb2caaa438747c8`,
+  79,816 quality-pool title rows (genres-NULL-inclusive), 2,380 TMDB
+  genre rows, 6,710 Wikidata genre rows, 9.43s, `mode=ro` +
+  `PRAGMA query_only`, zero writes. **Scope precision:** this identity
+  covers the genre-*content*-determining population only — it is
+  **not** the whole-build row-union identity. A title with NULL
+  canonical genres can still receive an all-zero `genre_vector` at the
+  later build-merge layer if some *other* component's population places
+  it in the whole-build row union — `tt31828554` (§4) is the concrete
+  R4-1 example of exactly this mechanism, not a contradiction of it.
+
+**TF-IDF state machine (`DiscoveryState`, `TfidfDiscoveryResult`) —
+LOCKED:**
+| State | Resolved? | Meaning |
+|---|---|---|
+| `FITTED` | yes | exact ordered vocabulary exists; frozen vectorizer reconstructable |
+| `EMPTY` | yes | source exists, corpus genuinely empty — legitimate 0-width segment |
+| `UNFITTABLE` | yes | source/corpus exists but fitting legitimately yields nothing — legitimate 0-width segment |
+| `SOURCE_ABSENT` | **no** | required table missing — **fails closed** |
+| `NEEDS_FIT` (legacy-only) | **no** | nothing persisted yet, a real run would fit one — **fails closed** |
+
+`SOURCE_ABSENT`/`NEEDS_FIT` must never silently degrade to zero-width —
+`TfidfDiscoveryResult.make_vectorizer()` raises
+`UnresolvedFeatureContractError` for both, centrally, rather than each
+builder having to separately re-check state.
+
+**Reconstructable manifest invariant (LOCKED):** genre WD-label,
+keyword, and mood TF-IDF contracts each persist state + exact ordered
+vocabulary + the full relevant `TfidfVectorizer` parameter set (all 20
+materially relevant `get_params()` names reviewed against installed
+sklearn 1.8.0, plus `sklearn_version`; `vocabulary` deliberately
+excluded/represented separately via the ordered vocabulary itself) —
+proven end-to-end: persisted manifest JSON → parsed
+state/vocabulary/params → reconstructed `TfidfDiscoveryResult` →
+reconstructed fixed-vocabulary `TfidfVectorizer` → exact coordinate
+indexes preserved. A same-dimension, differently-ordered vocabulary
+still produces a different identity. Unrepresentable configuration (a
+custom callable `tokenizer`/`preprocessor`/`analyzer`) fails closed
+rather than being `repr()`-hashed.
+
+**Keyword / mood:** coordinate contract READY, real builders
+(`_build_keyword_vectors`/`_build_mood_vectors`) WIRED to consume a
+frozen `TfidfDiscoveryResult` (exact vocabulary + transform config, no
+refit, no `feature_metadata` write). Mood's non-TF-IDF sections
+(`MOOD_KEYWORD_GROUPS` order, `IMDB_GENRES`×mood cross-terms,
+`_mood_keyword_matches` semantics) are unchanged — only the TF-IDF tail
+is contract-governed. **Source-population identity for both remains
+DEFERRED** — neither can yet produce an activatable COMPLETE shadow
+manifest; that is intentional, not an oversight.
+
+**Metadata (`MetadataEncoderContract`):** CONTRACT READY / BUILDER
+WIRED. Frozen coordinate authority = ordered language vocabulary +
+ordered country vocabulary + decade/runtime/rating bins (hoisted to
+`config.py`, shared with the builder) + collection flag. Fresh
+discovery ranks frequency-descending then lexical-ascending (an
+explicit deterministic tie-break the legacy live-ranker never had). A
+missing `titles` table raises `MetadataSourceAbsentError`; a present
+table with zero selected rows returns a **valid**
+`MetadataEncoderContract(languages=(), countries=())` — fresh discovery
+never returns bare `None`. `None` now means exclusively "caller did not
+supply a contract" (legacy path).
+
+**Text:** model `all-MiniLM-L6-v2`, pinned to revision
+`1110a243fdf4706b3f48f1d95db1a4f5529b4d41` (verified present in the
+local HuggingFace cache; the installed `SentenceTransformer` constructor
+confirmed to accept `revision=` before wiring). The real builder now
+passes this revision unconditionally. `TEXT_INPUT_RECIPE_VERSION =
+"title+tagline+overview+genres@1"` versions the input-construction
+logic. **Provenance clarification:** this pin defines the corrected
+NEW-generation contract only — it does **not** claim the legacy
+2026-08-09 production `text_embedding` store was built against this
+specific revision (that store predates this pin existing at all).
+
+**Shared candidate selector:** `pipeline/quality_pool.py`
+(`QUALITY_POOL_WHERE`) is the single source both
+`pipeline/build_features.py`'s real builders and
+`pipeline/feature_contract.py`'s read-only discovery functions filter
+on — prevents the two from silently drifting apart. Contains no writes.
+
+**Component status matrix after R4-2B:**
+| Component | Status |
+|---|---|
+| genre | CONTRACT READY / BUILDER WIRED |
+| metadata | CONTRACT READY / BUILDER WIRED |
+| text | CONTRACT READY / REVISION PINNED / BUILDER WIRED |
+| keyword | COORDINATE CONTRACT READY / BUILDER WIRED / SOURCE IDENTITY DEFERRED |
+| mood | COORDINATE CONTRACT READY / BUILDER WIRED / SOURCE IDENTITY DEFERRED |
+| quality | COORDINATES READY / SOURCE IDENTITY DEFERRED |
+| person | CONTRACT READY / SOURCE IDENTITY DEFERRED |
+| watch2vec | NOT REDESIGNED — do not rebuild as-is (§8 P0.D) |
+| nn_embedding / autoencoder | NOT REDESIGNED — do not rebuild as-is (§8 P0.E) |
+| taste clusters | NOT REDESIGNED — do not rebuild yet (§8 P1) |
+
+**What R4-2B explicitly did NOT do:** no production feature build, no
+`feature_metadata`/`title_features` write, no migration, no server
+start, no Wikidata call. Code + tests only. The R4-2A compatibility gate
+(§8 above) still blocks every build attempt against today's legacy
+production store, unconditionally, unchanged. 670/670 full suite,
+157/157 feature-contract tests, 13/13 R4-2A safety-gate tests
+unweakened.
 
 ### P1 — taste-cluster validity — corrected mathematics
 
@@ -735,42 +887,55 @@ correctness first.
 ## 9. Next authorized work
 
 ```
-NEXT BATCH:      R4-2B — Corrected feature encoder contracts + tests
-STATUS:          NOT STARTED
-SCOPE:           Finalize the corrected genre encoder coordinate contract,
-                 deterministic vocabulary/index identities, the source-
-                 identity implementation that contract needs, and tests.
-                 NO production feature rebuild. NO production feature-
-                 store schema installation. NO shadow build yet.
+NEXT BATCH:      R4-2C.1 — Shadow/source-snapshot machinery (CODE + TESTS ONLY)
+STATUS:          NOT STARTED, NOT AUTHORIZED YET
+SCOPE (planned): deterministic source-population snapshots for keyword/
+                 mood/quality/text/person; shadow FeatureStoreTarget
+                 routing; per-build metadata ownership; build-generation
+                 lifecycle persistence; frozen-manifest reconstruction;
+                 source-drift verification; transactional build safety;
+                 shadow validation mechanics. ZERO writes to active
+                 legacy title_features.
 PRODUCTION FEATURE MUTATION: NOT AUTHORIZED.
 ```
 
-**R4-1 + R4-1B (diagnostic) and R4-2A (safety/manifest architecture,
-commit `d8046a5`) are both COMPLETE / FROZEN** — see §5. Full sequence
-(`PROPOSAL`, revised R4-2A.2):
+**R4-1 + R4-1B (diagnostic), R4-2A (safety/manifest architecture, commit
+`d8046a5`), and R4-2B (deterministic encoder contracts, commit
+`46a6ae2`) are all COMPLETE / FROZEN** — see §5. Full sequence
+(`PROPOSAL`, revised after R4-2B closure):
 
 ```
-R4-2A   Feature-store safety / manifest / compatibility architecture  — DONE (d8046a5)
-R4-2B   Corrected feature encoder contracts + tests                   (next)
-R4-2C   Shadow-target integration + controlled core shadow build (genre/
-        keyword/text/metadata/mood/quality/person only — NOT watch2vec/
-        nn/clusters)
-R4-2D   Validation + activation / controlled cutover
-R4-3    watch2vec investigation/redesign
-R4-4    nn_embedding/autoencoder investigation/redesign
-R4-5    taste-cluster redesign
-R4-6    Recommendation-quality validation / semantics
+R4-2A     Feature-store safety / manifest / compatibility architecture  — DONE (d8046a5)
+R4-2B     Deterministic feature encoder contracts + tests               — DONE (46a6ae2)
+R4-2C.1   Shadow/source-snapshot machinery (code + tests only)          (next)
+R4-2C.2   Controlled production shadow build — requires SEPARATE
+          controller authorization after R4-2C.1 review
+R4-2D     Validation + activation / controlled cutover
+R4-3      watch2vec investigation/redesign
+R4-4      nn_embedding/autoencoder investigation/redesign
+R4-5      taste-cluster redesign
+R4-6      Recommendation-quality validation / semantics
 ```
+
+**R4-2C must NOT re-litigate or redesign R4-2B's frozen coordinate
+contracts** — genre/keyword/mood/metadata/text coordinate semantics are
+locked (§8 "R4-2B encoder-contract architecture"). If R4-2C's own work
+surfaces a genuine contract flaw, STOP and return to the controller;
+do not silently "fix" coordinates mid-shadow-build. R4-2B answered "what
+does every coordinate mean?" — R4-2C answers "which exact source
+snapshot produced every row, where do we write it safely, and how do we
+validate the shadow generation before anything becomes active?"
 
 No `build_features` invocation against production — plain or `--force`
-— until real source identities are implemented, a shadow build exists,
-and a cutover is separately authorized (see §4/§8/§10). No production
-feature-store schema installation (`apply_feature_store_schema` stays
-unregistered/explicit-only until a controller separately authorizes a
-migration batch). No taste-cluster rebuild. No watch2vec/autoencoder
-rebuild. No Wikidata resume. No CSV import/restore as part of R4 work
-(§8's P2 CSV item is unrelated backlog, not an R4 dependency). Server not
-needed unless a controller later authorizes a read-only smoke test.
+— until real source identities are implemented for the remaining
+deferred components, a shadow build exists, and a cutover is separately
+authorized (see §4/§8/§10). No production feature-store schema
+installation (`apply_feature_store_schema` stays unregistered/
+explicit-only until a controller separately authorizes a migration
+batch). No taste-cluster rebuild. No watch2vec/autoencoder rebuild. No
+Wikidata resume. No CSV import/restore as part of R4 work (§8's P2 CSV
+item is unrelated backlog, not an R4 dependency). Server not needed
+unless a controller later authorizes a read-only smoke test.
 
 ---
 
@@ -782,16 +947,24 @@ Unless a future controller order explicitly authorizes it, do **not**:
 - run any supplemental-credit-repair `--apply`
 - **run `pipeline/build_features.py` against production in ANY mode**
   (plain/default or `--force`) — R4-2A's fail-closed gate now makes this
-  self-refusing rather than silently unsafe (§8 P0.C), but that does not
-  make a rebuild authorized: real source identities, shadow-write
-  routing, and a controlled cutover don't exist yet
+  self-refusing rather than silently unsafe (§8 P0.C), and R4-2B made
+  the coordinate contracts themselves deterministic, but neither makes a
+  rebuild authorized: real source identities for keyword/mood/quality/
+  text/person, shadow-write routing, and a controlled cutover don't
+  exist yet (that is R4-2C.1/R4-2C.2)
 - **install the proposed feature-store schema
   (`db_migrations.apply_feature_store_schema`) against production** — it
   must remain explicit-only/unregistered from `apply_migrations()` until
   a controller separately authorizes a real migration batch (production
   `schema_version` stays 6)
+- **run a production shadow build (R4-2C.2)** without a separate,
+  explicit controller authorization after R4-2C.1's own code+tests are
+  reviewed — R4-2C.1 is code/tests/machinery only
 - **activate/cut over any feature-store build** to become the live
   `title_features` — no such mechanism is wired to production yet
+- **change/"fix" any R4-2B-frozen encoder coordinate semantics
+  (genre/keyword/mood/metadata/text) during R4-2C** — if a flaw is
+  found, STOP and return to the controller instead
 - rebuild taste clusters
 - rebuild watch2vec or the autoencoder/nn_embedding
 - resume the Wikidata batch
@@ -1083,6 +1256,62 @@ frontend surface — recorded as UX backlog, not implemented.
 
 Next authorized work: **R4-2B — corrected feature encoder contracts +
 tests** (see §9). No production feature mutation authorized.
+
+### R4-2B — Deterministic feature encoder contracts
+Controller verdict: **PASS / COMPLETE / FROZEN.** Implementation commit
+`46a6ae2` ("fix: freeze deterministic feature encoder contracts"), five
+files (`config.py`, `pipeline/build_features.py`,
+`pipeline/feature_contract.py`, `pipeline/quality_pool.py`,
+`tests/test_feature_contract.py`), across four sub-batches (R4-2B
+implementation, R4-2B.1/.2/.3/.4 controller closure rounds) before
+commit was authorized — see §8 "R4-2B encoder-contract architecture —
+LOCKED facts" for the full technical model (core invariant, genre
+contract, TF-IDF state machine, manifest-reconstructability proof,
+keyword/mood/metadata/text contract status, shared candidate selector,
+final component matrix).
+
+Real gaps found and fixed across the review rounds, not merely
+documented:
+- **R4-2B.1**: an absent persisted TF-IDF vocabulary had been
+  (incorrectly) described as a legitimate 0-width state; genre's
+  Wikidata-QID discovery didn't mirror the real builder's persisted-
+  index-reuse logic; missing-table and present-but-empty states were
+  conflated; the metadata component's language/country columns turned
+  out to be live-frequency-ranked with zero persistence (a real
+  reproducibility hazard, disclosed and made to fail closed).
+- **R4-2B.2**: the fresh-vs-legacy Wikidata-QID separation was
+  incomplete — `build_genre_component()` still unconditionally routed
+  through the legacy-describing function even when a "fresh" contract
+  was requested elsewhere, defeating the split for the one component it
+  mattered most for. Fixed by threading an explicit fresh-QID parameter
+  through instead of ever calling the legacy describer as a side effect.
+- **R4-2B.3**: keyword/mood coordinates were described but their real
+  builders weren't wired to consume a frozen contract yet (would have
+  silently reproduced genre's original problem for those two
+  components); the persisted manifest recorded a TF-IDF vocabulary hash
+  but not the actual parameters needed to reconstruct it; metadata
+  fresh-discovery's `None` return was ambiguous between "structurally
+  absent" and "genuinely empty," which could have let a fresh-discovery
+  failure silently fall back to the legacy live-ranking path.
+- **R4-2B.4**: `make_vectorizer()` returned `None` for every non-FITTED
+  state, which would have let an unresolved (`SOURCE_ABSENT`/
+  `NEEDS_FIT`) contract be silently treated the same as a legitimate
+  empty result; the captured TF-IDF parameter set covered 14 of
+  sklearn's parameters, not all of them (`dtype`, `preprocessor`,
+  `tokenizer`, `input`, `encoding`, `decode_error` were missing); the
+  manifest-reconstructability claim had only been proven from the
+  in-memory object, not the actual persisted/serialized fields.
+
+Tests: 670/670 full suite at commit time (157/157 feature-contract,
+13/13 R4-2A safety-gate tests unweakened). Production: no DB mutation,
+no migration, schema stays 6, no `feature_builds` table exists, no
+`feature_metadata`/`title_features` write, no DB handles at any point
+across every sub-batch. Not pushed.
+
+Next authorized work: **R4-2C.1 — shadow/source-snapshot machinery,
+code + tests only** (see §9). R4-2C.2 (an actual controlled production
+shadow build) requires separate controller authorization after R4-2C.1
+is reviewed. No production feature mutation authorized yet.
 
 ---
 
