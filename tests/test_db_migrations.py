@@ -310,6 +310,7 @@ class TestFeatureStoreSchemaProposed:
         assert cols == {
             "build_id", "status", "manifest_json", "fingerprint",
             "target_table", "created_at", "completed_at", "row_count",
+            "failure_reason",
         }
 
     def test_adds_dependency_column_to_user_taste_clusters(self):
@@ -322,6 +323,33 @@ class TestFeatureStoreSchemaProposed:
         apply_feature_store_schema(conn)  # re-running explicitly must not raise
         cols = {row[1] for row in conn.execute("PRAGMA table_info(feature_builds)").fetchall()}
         assert "build_id" in cols
+
+    def test_at_most_one_building_row_enforced_by_db(self):
+        """R4-2C.1A: two BUILDING rows must be impossible at the SQLite
+        layer itself, not merely discouraged by application convention —
+        the same partial-unique-index pattern already proven for
+        status='ACTIVE'."""
+        conn = self._make_conn()
+        conn.execute(
+            "INSERT INTO feature_builds (build_id, status, manifest_json, fingerprint, target_table) "
+            "VALUES ('b1', 'BUILDING', '{}', 'fp1', 't1')"
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO feature_builds (build_id, status, manifest_json, fingerprint, target_table) "
+                "VALUES ('b2', 'BUILDING', '{}', 'fp2', 't2')"
+            )
+
+    def test_multiple_non_building_rows_allowed(self):
+        conn = self._make_conn()
+        conn.execute(
+            "INSERT INTO feature_builds (build_id, status, manifest_json, fingerprint, target_table) "
+            "VALUES ('b1', 'COMPLETE', '{}', 'fp1', 't1')"
+        )
+        conn.execute(
+            "INSERT INTO feature_builds (build_id, status, manifest_json, fingerprint, target_table) "
+            "VALUES ('b2', 'FAILED', '{}', 'fp2', 't2')"
+        )  # must not raise
 
     def test_does_not_touch_schema_version(self):
         """The proposed schema has no version number yet — applying it

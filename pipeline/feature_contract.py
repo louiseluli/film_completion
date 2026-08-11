@@ -96,6 +96,7 @@ from config import (
     SENTENCE_MODEL_NAME,
     SENTENCE_MODEL_REVISION,
     TEXT_INPUT_RECIPE_VERSION,
+    TEXT_NORMALIZE_EMBEDDINGS,
 )
 
 try:
@@ -610,6 +611,27 @@ def compute_genre_source_population_identity(conn: sqlite3.Connection) -> str:
     return hasher.hexdigest()
 
 
+# R4-2C.1B (controller closure #6): identifies the hashing ALGORITHM
+# compute_genre_source_population_identity() implements (which tables/
+# columns, in what order, with what serialization) — bump only if that
+# algorithm's shape changes in a way that would hash identical
+# underlying data differently, mirroring `pipeline.source_snapshot.
+# SOURCE_SNAPSHOT_IDENTITY_VERSION`'s convention exactly.
+GENRE_SOURCE_POPULATION_IDENTITY_VERSION = "genre-source-population@1"
+
+
+def genre_source_population_identity_versioned(conn: sqlite3.Connection) -> str:
+    """Versioned wrapper — `f"{version}:{sha256}"`, the same convention
+    `pipeline.source_snapshot.SourceSnapshot.identity()` uses for the
+    other six CORE components. `compute_genre_source_population_
+    identity()` itself deliberately keeps returning a bare hexdigest
+    (its original R4-2B contract — many existing call sites/tests
+    depend on exactly that shape); this wrapper exists specifically for
+    consumers (e.g. the R4-2C shadow manifest) that want genre's source
+    identity versioned consistently with the other six."""
+    return f"{GENRE_SOURCE_POPULATION_IDENTITY_VERSION}:{compute_genre_source_population_identity(conn)}"
+
+
 # ── DISCOVER-FRESH: pure, read-only TF-IDF vocabulary fits ──────────
 
 _GENRE_WD_TFIDF_FIT_KWARGS = {"max_features": 50, "stop_words": "english", "min_df": 3}
@@ -937,6 +959,36 @@ class GenreEncoderContract:
             unresolved_required_identities=tuple(unresolved),
         )
 
+    @classmethod
+    def from_component_spec(cls, spec: ComponentSpec) -> "GenreEncoderContract":
+        """R4-2C.1A (controller closure #11): the PERSISTED-manifest
+        reconstruction path — the exact inverse of `to_component_spec()`.
+        A shadow build phase must call this (parsing an already-
+        persisted `ComponentSpec`, e.g. from `FeatureBuildManifest.
+        from_json()`) rather than re-running `discover_genre_encoder_
+        contract()` against the live database a second time. Every
+        field read here was written by `to_component_spec()` above —
+        this is a lossless roundtrip, not an approximation."""
+        ci = spec.config_identity
+        wd_tfidf = TfidfDiscoveryResult.from_serialized(
+            state=ci["wikidata_tfidf_state"],
+            ordered_terms_json=ci["wikidata_tfidf_vocab_ordered_json"],
+            params_json=ci["wikidata_tfidf_params_json"],
+        )
+        return cls(
+            canonical_vocab=tuple(json.loads(ci["canonical_vocab_ordered_json"])),
+            wd_qid_vocab=tuple(json.loads(ci["wikidata_qid_vocab_ordered_json"])),
+            wd_qid_vocab_source=ci["wikidata_qid_vocab_source"],
+            wd_tfidf=wd_tfidf,
+            genre_mapping_table_state=ci["genre_mapping_table_state"],
+            wikidata_genres_table_state=ci["wikidata_genres_table_state"],
+            genre_mapping_crosswalk_hash=ci["genre_mapping_crosswalk_hash"],
+            source_population_identity=ci["source_population_identity"],
+            source_population_resolved=(
+                "source_population_identity" not in spec.unresolved_required_identities
+            ),
+        )
+
 
 def discover_genre_encoder_contract(
     conn: sqlite3.Connection,
@@ -1014,16 +1066,34 @@ def build_genre_component(
     ).to_component_spec()
 
 
+def _resolve_source_population(source_population_identity: str | None) -> tuple[str, bool]:
+    """Shared resolution for the optional `source_population_identity`
+    override every `build_*_component()` function accepts (R4-2C.1):
+    supplying a real value (from `pipeline.source_snapshot`) resolves
+    the gate; omitting it preserves the R4-2A/R4-2B disclosed-sentinel
+    fail-closed default exactly."""
+    if source_population_identity is not None:
+        return source_population_identity, True
+    return SOURCE_POPULATION_IDENTITY_NOT_COMPUTED, False
+
+
 def build_keyword_component(
     conn: sqlite3.Connection,
     *,
     tfidf_fit: TfidfDiscoveryResult | None = None,
+    source_population_identity: str | None = None,
 ) -> ComponentSpec:
     """`tfidf_fit`: a DISCOVER-FRESH result from
-    discover_keyword_tfidf_fit(conn); omit for DESCRIBE-LEGACY."""
+    discover_keyword_tfidf_fit(conn); omit for DESCRIBE-LEGACY.
+    `source_population_identity` (R4-2C.1): real value from
+    `pipeline.source_snapshot.compute_keyword_source_snapshot(conn).sha256`;
+    omit to preserve the disclosed sentinel + fail-closed default."""
     result = tfidf_fit if tfidf_fit is not None else _describe_legacy_tfidf(conn, "keyword_tfidf_vocab")
     expected_dim = result.dimension if result.is_resolved else KEYWORD_TF_IDF_MAX_FEATURES
+    pop_identity, pop_resolved = _resolve_source_population(source_population_identity)
     unresolved = [] if result.is_resolved else ["keyword_tfidf_vocab_identity"]
+    if not pop_resolved:
+        unresolved.append("source_population_identity")
     return ComponentSpec(
         name="keyword",
         availability=ComponentAvailability.ENABLED,
@@ -1036,9 +1106,9 @@ def build_keyword_component(
             "keyword_tfidf_vocab_ordered_json": result.ordered_terms_json(),
             "keyword_tfidf_params_json": result.params_json(),
             "keyword_tfidf_state": result.state.value,
-            "source_population_identity": SOURCE_POPULATION_IDENTITY_NOT_COMPUTED,
+            "source_population_identity": pop_identity,
         },
-        unresolved_required_identities=tuple(unresolved) + _SOURCE_POPULATION_REQUIRED,
+        unresolved_required_identities=tuple(unresolved),
     )
 
 
@@ -1046,7 +1116,10 @@ def build_mood_component(
     conn: sqlite3.Connection,
     *,
     tfidf_fit: TfidfDiscoveryResult | None = None,
+    source_population_identity: str | None = None,
 ) -> ComponentSpec:
+    """`source_population_identity` (R4-2C.1): real value from
+    `pipeline.source_snapshot.compute_mood_source_snapshot(conn).sha256`."""
     n_moods = len(MOOD_KEYWORD_GROUPS)
     n_genres = len(IMDB_GENRES)
     result = tfidf_fit if tfidf_fit is not None else _describe_legacy_tfidf(conn, "mood_tfidf_vocab")
@@ -1055,7 +1128,10 @@ def build_mood_component(
         n_moods + n_genres * n_moods + tfidf_dim if tfidf_dim is not None else None
     )
     static = _static_config_hashes()
+    pop_identity, pop_resolved = _resolve_source_population(source_population_identity)
     unresolved = [] if result.is_resolved else ["mood_tfidf_vocab_identity"]
+    if not pop_resolved:
+        unresolved.append("source_population_identity")
     return ComponentSpec(
         name="mood",
         availability=ComponentAvailability.ENABLED,
@@ -1072,13 +1148,17 @@ def build_mood_component(
             "mood_tfidf_vocab_ordered_json": result.ordered_terms_json(),
             "mood_tfidf_params_json": result.params_json(),
             "mood_tfidf_state": result.state.value,
-            "source_population_identity": SOURCE_POPULATION_IDENTITY_NOT_COMPUTED,
+            "source_population_identity": pop_identity,
         },
-        unresolved_required_identities=tuple(unresolved) + _SOURCE_POPULATION_REQUIRED,
+        unresolved_required_identities=tuple(unresolved),
     )
 
 
-def build_text_component(*, model_revision: str | None = SENTENCE_MODEL_REVISION) -> ComponentSpec:
+def build_text_component(
+    *,
+    model_revision: str | None = SENTENCE_MODEL_REVISION,
+    source_population_identity: str | None = None,
+) -> ComponentSpec:
     """DESCRIBE-LEGACY default is now `SENTENCE_MODEL_REVISION`
     (config.py) — the real builder unconditionally pins to this
     revision as of R4-2B.2, so accurately describing "what the current
@@ -1086,14 +1166,16 @@ def build_text_component(*, model_revision: str | None = SENTENCE_MODEL_REVISION
     an unresolved sentinel. Pass `model_revision=None` explicitly to
     describe an intentionally-unpinned state (e.g. the legacy
     2026-08-09 store, built before this pin existed) — that still fails
-    closed."""
+    closed. `source_population_identity` (R4-2C.1): real value from
+    `pipeline.source_snapshot.compute_text_source_snapshot(conn).sha256`."""
+    pop_identity, pop_resolved = _resolve_source_population(source_population_identity)
     identity = {
         "model_name": SENTENCE_MODEL_NAME,
-        "normalize_embeddings": "true",
+        "normalize_embeddings": str(TEXT_NORMALIZE_EMBEDDINGS).lower(),
         "text_input_recipe_version": TEXT_INPUT_RECIPE_VERSION,
-        "source_population_identity": SOURCE_POPULATION_IDENTITY_NOT_COMPUTED,
+        "source_population_identity": pop_identity,
     }
-    unresolved = ["source_population_identity"]
+    unresolved = [] if pop_resolved else ["source_population_identity"]
     if model_revision is not None:
         identity["model_revision_identity"] = model_revision
     else:
@@ -1113,13 +1195,19 @@ def build_text_component(*, model_revision: str | None = SENTENCE_MODEL_REVISION
 
 @dataclass(frozen=True)
 class MetadataEncoderContract:
-    """The ONE coordinate authority for the metadata component."""
+    """The ONE coordinate authority for the metadata component.
+
+    `source_population_identity` (R4-2C.1, optional, defaults to None):
+    real value from
+    `pipeline.source_snapshot.compute_metadata_source_snapshot(conn).sha256`
+    — omit to preserve the disclosed sentinel + fail-closed default."""
 
     languages: tuple[str, ...]
     countries: tuple[str, ...]
     decade_bins: tuple[int, ...]
     runtime_bins: tuple[int, ...]
     rating_bins: tuple[int, ...]
+    source_population_identity: str | None = None
 
     @property
     def dimension(self) -> int:
@@ -1133,6 +1221,7 @@ class MetadataEncoderContract:
         )
 
     def to_component_spec(self) -> ComponentSpec:
+        pop_identity, pop_resolved = _resolve_source_population(self.source_population_identity)
         identity = {
             "lang_vocab_hash": _hash_json(list(self.languages)),
             "lang_vocab_ordered_json": json.dumps(list(self.languages), separators=(",", ":")),
@@ -1141,10 +1230,14 @@ class MetadataEncoderContract:
             "country_vocab_ordered_json": json.dumps(list(self.countries), separators=(",", ":")),
             "country_vocab_size": str(len(self.countries)),
             "decade_bins_hash": _hash_json(list(self.decade_bins)),
+            "decade_bins_ordered_json": json.dumps(list(self.decade_bins), separators=(",", ":")),
             "runtime_bins_hash": _hash_json(list(self.runtime_bins)),
+            "runtime_bins_ordered_json": json.dumps(list(self.runtime_bins), separators=(",", ":")),
             "rating_bins_hash": _hash_json(list(self.rating_bins)),
-            "source_population_identity": SOURCE_POPULATION_IDENTITY_NOT_COMPUTED,
+            "rating_bins_ordered_json": json.dumps(list(self.rating_bins), separators=(",", ":")),
+            "source_population_identity": pop_identity,
         }
+        unresolved = () if pop_resolved else _SOURCE_POPULATION_REQUIRED
         return ComponentSpec(
             name="metadata",
             availability=ComponentAvailability.ENABLED,
@@ -1152,7 +1245,24 @@ class MetadataEncoderContract:
             expected_dim=self.dimension,
             dtype="float32",
             config_identity=identity,
-            unresolved_required_identities=_SOURCE_POPULATION_REQUIRED,
+            unresolved_required_identities=unresolved,
+        )
+
+    @classmethod
+    def from_component_spec(cls, spec: ComponentSpec) -> "MetadataEncoderContract":
+        """R4-2C.1A (controller closure #12): the PERSISTED-manifest
+        reconstruction path — exact inverse of `to_component_spec()`.
+        Does not alter any R4-2B coordinate values; purely a
+        serialization completion (the ordered bins were previously only
+        hashed, never round-trippable)."""
+        ci = spec.config_identity
+        return cls(
+            languages=tuple(json.loads(ci["lang_vocab_ordered_json"])),
+            countries=tuple(json.loads(ci["country_vocab_ordered_json"])),
+            decade_bins=tuple(json.loads(ci["decade_bins_ordered_json"])),
+            runtime_bins=tuple(json.loads(ci["runtime_bins_ordered_json"])),
+            rating_bins=tuple(json.loads(ci["rating_bins_ordered_json"])),
+            source_population_identity=ci.get("source_population_identity"),
         )
 
 
@@ -1271,7 +1381,10 @@ def build_metadata_component(
     )
 
 
-def build_quality_component() -> ComponentSpec:
+def build_quality_component(*, source_population_identity: str | None = None) -> ComponentSpec:
+    """`source_population_identity` (R4-2C.1): real value from
+    `pipeline.source_snapshot.compute_quality_source_snapshot(conn).sha256`."""
+    pop_identity, pop_resolved = _resolve_source_population(source_population_identity)
     return ComponentSpec(
         name="quality",
         availability=ComponentAvailability.ENABLED,
@@ -1282,13 +1395,16 @@ def build_quality_component() -> ComponentSpec:
             "award_ceremony_names_order_hash": _static_config_hashes()[
                 "award_ceremony_names_order_hash"
             ],
-            "source_population_identity": SOURCE_POPULATION_IDENTITY_NOT_COMPUTED,
+            "source_population_identity": pop_identity,
         },
-        unresolved_required_identities=_SOURCE_POPULATION_REQUIRED,
+        unresolved_required_identities=() if pop_resolved else _SOURCE_POPULATION_REQUIRED,
     )
 
 
-def build_person_component() -> ComponentSpec:
+def build_person_component(*, source_population_identity: str | None = None) -> ComponentSpec:
+    """`source_population_identity` (R4-2C.1): real value from
+    `pipeline.source_snapshot.compute_person_source_snapshot(conn).sha256`."""
+    pop_identity, pop_resolved = _resolve_source_population(source_population_identity)
     return ComponentSpec(
         name="person",
         availability=ComponentAvailability.ENABLED,
@@ -1297,9 +1413,9 @@ def build_person_component() -> ComponentSpec:
         dtype="json",
         config_identity={
             "top_k": "5",
-            "source_population_identity": SOURCE_POPULATION_IDENTITY_NOT_COMPUTED,
+            "source_population_identity": pop_identity,
         },
-        unresolved_required_identities=_SOURCE_POPULATION_REQUIRED,
+        unresolved_required_identities=() if pop_resolved else _SOURCE_POPULATION_REQUIRED,
     )
 
 
@@ -1334,9 +1450,14 @@ def build_current_contract_manifest(
     genre_wd_tfidf_fit: TfidfDiscoveryResult | None = None,
     genre_fresh_wd_qid_vocab: tuple[str, ...] | None = None,
     keyword_tfidf_fit: TfidfDiscoveryResult | None = None,
+    keyword_source_population_identity: str | None = None,
     mood_tfidf_fit: TfidfDiscoveryResult | None = None,
-    metadata_contract: MetadataEncoderContract | None = None,
+    mood_source_population_identity: str | None = None,
     text_model_revision: str | None = SENTENCE_MODEL_REVISION,
+    text_source_population_identity: str | None = None,
+    metadata_contract: MetadataEncoderContract | None = None,
+    quality_source_population_identity: str | None = None,
+    person_source_population_identity: str | None = None,
 ) -> FeatureBuildManifest:
     """The contract `pipeline.build_features`'s current code would
     produce if it ran right now (DESCRIBE-LEGACY), unless a caller
@@ -1354,12 +1475,21 @@ def build_current_contract_manifest(
             wd_tfidf_fit=genre_wd_tfidf_fit,
             fresh_wd_qid_vocab=genre_fresh_wd_qid_vocab,
         ),
-        build_keyword_component(conn, tfidf_fit=keyword_tfidf_fit),
-        build_mood_component(conn, tfidf_fit=mood_tfidf_fit),
-        build_text_component(model_revision=text_model_revision),
+        build_keyword_component(
+            conn, tfidf_fit=keyword_tfidf_fit,
+            source_population_identity=keyword_source_population_identity,
+        ),
+        build_mood_component(
+            conn, tfidf_fit=mood_tfidf_fit,
+            source_population_identity=mood_source_population_identity,
+        ),
+        build_text_component(
+            model_revision=text_model_revision,
+            source_population_identity=text_source_population_identity,
+        ),
         build_metadata_component(conn, contract=metadata_contract),
-        build_quality_component(),
-        build_person_component(),
+        build_quality_component(source_population_identity=quality_source_population_identity),
+        build_person_component(source_population_identity=person_source_population_identity),
         build_watch2vec_component(enabled=watch2vec_enabled),
         build_nn_embedding_component(enabled=nn_embedding_enabled),
     )

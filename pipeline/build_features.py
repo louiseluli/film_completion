@@ -60,6 +60,7 @@ from config import (
     MOOD_KEYWORD_GROUPS,
     SENTENCE_MODEL_NAME,
     SENTENCE_MODEL_REVISION,
+    TEXT_NORMALIZE_EMBEDDINGS,
 )
 from db_migrations import apply_migrations
 from pipeline.feature_contract import build_current_contract_manifest
@@ -541,7 +542,7 @@ def _build_text_embeddings(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarr
         texts,
         batch_size=64,
         show_progress_bar=True,
-        normalize_embeddings=True,
+        normalize_embeddings=TEXT_NORMALIZE_EMBEDDINGS,
     )
 
     dim = embeddings.shape[1]

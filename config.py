@@ -98,6 +98,12 @@ SENTENCE_MODEL_REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
 # with ". ", trailing-period stripping) — bump whenever that construction
 # changes in a way that would change the embedded text for the same row.
 TEXT_INPUT_RECIPE_VERSION = "title+tagline+overview+genres@1"
+# Whether pipeline.build_features._build_text_embeddings() L2-normalizes
+# its SentenceTransformer output. This changes embedding geometry (cosine
+# vs. dot-product similarity behave identically only when normalized), so
+# a shadow build reconstructing from a frozen manifest must verify this
+# still matches the live encoder, not just model name/revision/recipe.
+TEXT_NORMALIZE_EMBEDDINGS = True
 KEYWORD_TF_IDF_MAX_FEATURES = 500  # top-N keyword terms for TF-IDF
 
 # ── Metadata vector fixed-coordinate bin definitions ──

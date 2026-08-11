@@ -338,6 +338,22 @@ def apply_feature_store_schema(conn: sqlite3.Connection) -> None:
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_feature_builds_one_active "
         "ON feature_builds(status) WHERE status = 'ACTIVE'"
     )
+    # R4-2C.1A: at most one BUILDING generation at a time, DB-enforced —
+    # a check-then-insert convention in application code is inherently
+    # racy across processes; a partial unique index makes two concurrent
+    # shadow builds (or a shadow build racing a legacy/other build)
+    # impossible at the SQLite layer itself, not merely discouraged by
+    # convention. A crashed/stale BUILDING row deliberately blocks
+    # future builds rather than being auto-reclaimed — explicit
+    # stale-build recovery is R4-2C.2 design work, not silently done here.
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_feature_builds_one_building "
+        "ON feature_builds(status) WHERE status = 'BUILDING'"
+    )
+    # R4-2C.1A: failure_reason persists WHY a build failed (source
+    # drift, validation failure, ...) — previously only held in-memory
+    # in the orchestrator's return value and lost once the process exited.
+    _safe_add_column(conn, "feature_builds", "failure_reason", "TEXT")
 
     # Taste-cluster dependency tracking: which feature-build contract the
     # stored clusters were computed against, so a future feature-contract

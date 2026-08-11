@@ -132,6 +132,16 @@ class FeatureBuildManifest:
     feature_store_contract_version: int
     builder_contract_id: str
     components: tuple[ComponentSpec, ...]
+    # R4-2C.1: optional, semantic context beyond per-component identity —
+    # currently used for the CORE build-wide row-universe identity
+    # (identity_version/sha256/row_count). Deliberately OMITTED from
+    # contract_dict()/to_json() entirely when falsy (None or {}), not
+    # merely serialized as null — a manifest built before this field
+    # existed, or one that never sets it, must fingerprint byte-for-byte
+    # identically to before this field was added. Only a manifest that
+    # actually supplies a non-empty build_context has its fingerprint
+    # affected by it.
+    build_context: dict | None = None
 
     # ── Run metadata (excluded from fingerprint()) ──
     build_id: str | None = None
@@ -139,6 +149,7 @@ class FeatureBuildManifest:
     completed_at: str | None = None
     row_count: int | None = None
     status: str | None = None  # BUILDING | COMPLETE | FAILED | ACTIVE | RETIRED
+    failure_reason: str | None = None
     git_sha: str | None = None  # best-effort only, never load-bearing
 
     def component(self, name: str) -> ComponentSpec | None:
@@ -151,7 +162,7 @@ class FeatureBuildManifest:
         """Only the fields that participate in the fingerprint, as a
         canonical (sorted-key) JSON-serializable structure. Component
         order never affects the result — components are sorted by name."""
-        return {
+        payload = {
             "manifest_format_version": self.manifest_format_version,
             "feature_store_contract_version": self.feature_store_contract_version,
             "builder_contract_id": self.builder_contract_id,
@@ -159,6 +170,9 @@ class FeatureBuildManifest:
                 c.to_dict() for c in sorted(self.components, key=lambda c: c.name)
             ],
         }
+        if self.build_context:
+            payload["build_context"] = dict(sorted(self.build_context.items()))
+        return payload
 
     def fingerprint(self) -> str:
         """Deterministic SHA-256 hex digest over the contract fields only.
@@ -173,6 +187,13 @@ class FeatureBuildManifest:
     def to_json(self) -> str:
         """Full serialization including run metadata (for persistence)."""
         payload = self.contract_dict()
+        # contract_dict() already omits build_context when falsy; the
+        # full persisted record (unlike the fingerprinted payload)
+        # always includes the run-metadata keys below, including a
+        # present-but-None build_context so a reader can tell "this
+        # manifest format supports build_context, and it happens to be
+        # empty" apart from "this older manifest predates the field" —
+        # though both currently deserialize identically via .get().
         payload.update(
             {
                 "build_id": self.build_id,
@@ -180,6 +201,7 @@ class FeatureBuildManifest:
                 "completed_at": self.completed_at,
                 "row_count": self.row_count,
                 "status": self.status,
+                "failure_reason": self.failure_reason,
                 "git_sha": self.git_sha,
             }
         )
@@ -195,11 +217,13 @@ class FeatureBuildManifest:
             components=tuple(
                 ComponentSpec.from_dict(c) for c in d.get("components", [])
             ),
+            build_context=d.get("build_context"),
             build_id=d.get("build_id"),
             created_at=d.get("created_at"),
             completed_at=d.get("completed_at"),
             row_count=d.get("row_count"),
             status=d.get("status"),
+            failure_reason=d.get("failure_reason"),
             git_sha=d.get("git_sha"),
         )
 
