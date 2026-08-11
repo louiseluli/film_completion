@@ -456,3 +456,150 @@ class TestLifecycleLock:
         finally:
             release.set()
             holder.join(timeout=10)
+
+
+# ── R3-2B.1 hotfix: IMDb "\N" null-genre sentinel (production incident) ──
+
+class TestImdbNullGenreSentinelParsing:
+    """R3-2B.1: the R3-2C production apply failed because
+    _stream_raw_genres_for_tconsts() preserved IMDb's raw "\\N" null
+    sentinel as the literal 2-character string instead of converting it
+    to None — unlike pipeline/build_database.py::read_tsv_gz(), which
+    already does this conversion for every field. Confirmed live:
+    tt31828554's raw genres field is literally "\\N"; the literal
+    string then got written verbatim into titles.genres mid-transaction
+    and broke rebuild_title_genres()'s json_each() transform ("\\N" is
+    not a valid JSON escape)."""
+
+    def test_stream_raw_genres_converts_null_sentinel_to_none(self, scratch):
+        _write_raw_titles(scratch.raw_dir, [
+            ("ttNull", None),          # writes literal \N per _write_raw_titles
+            ("ttGenre", "Drama,Sci-Fi"),
+        ])
+        path = scratch.raw_dir / "title.basics.tsv.gz"
+
+        result = rgp._stream_raw_genres_for_tconsts(path, {"ttNull", "ttGenre"})
+
+        assert result["ttNull"] is None
+        assert result["ttGenre"] == "Drama,Sci-Fi"
+
+    def test_quote_none_tsv_semantics_unaffected(self, scratch):
+        """The QUOTE_NONE reader convention itself is untouched by this
+        fix — a literal double-quote in a genre-adjacent field must
+        still be read as a plain character, not a CSV quote delimiter."""
+        raw_dir = scratch.raw_dir
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        path = raw_dir / "title.basics.tsv.gz"
+        with gzip.open(path, "wt", encoding="utf-8") as fh:
+            fh.write("tconst\ttitleType\tprimaryTitle\toriginalTitle\tisAdult\tstartYear\tendYear\truntimeMinutes\tgenres\n")
+            fh.write('ttQuote\tmovie\t"Weird" Title\t"Weird" Title\t0\t2000\t\\N\t100\tDrama\n')
+
+        result = rgp._stream_raw_genres_for_tconsts(path, {"ttQuote"})
+        assert result["ttQuote"] == "Drama"
+
+
+def _offender_scenario(scratch):
+    """Reproduces the exact R3-2C production offender: tt31828554 —
+    raw IMDb genres literally "\\N" (no genre), current (contaminated)
+    titles.genres entirely TMDB-derived, TMDB genres explaining every
+    addition."""
+    raw_rows = [("ttOffender", None)]  # \N in the raw file
+    _write_raw_titles(scratch.raw_dir, raw_rows)
+    _make_db(
+        scratch.db_path,
+        titles=[("ttOffender", "Comedy,Drama,Romance")],
+        tmdb_genres={"ttOffender": ["Comedy", "Drama", "Romance"]},
+    )
+
+
+class TestOffenderPlanningRegression:
+    def test_raw_genres_is_none_and_classification_correct(self, scratch, monkeypatch):
+        _offender_scenario(scratch)
+        monkeypatch.setattr(rgp, "RAW_DIR", str(scratch.raw_dir))
+
+        conn = sqlite3.connect(str(scratch.db_path))
+        plan = rgp.build_plan(conn)
+        conn.close()
+
+        assert plan.class_counts == {"ADDITIVE_NON_IMDB": 1}
+        candidate = plan.candidates[0]
+        assert candidate.tconst == "ttOffender"
+        assert candidate.raw_genres is None
+        assert candidate.current_genres == "Comedy,Drama,Romance"
+        assert candidate.classification == "ADDITIVE_NON_IMDB"
+        assert len(plan.repairable) == 1
+
+
+class TestOffenderCanonicalUpdateRegression:
+    def test_canonical_update_writes_sql_null_not_sentinel_string(self, scratch, monkeypatch):
+        _offender_scenario(scratch)
+        monkeypatch.setattr(rgp, "RAW_DIR", str(scratch.raw_dir))
+        conn = sqlite3.connect(str(scratch.db_path))
+        plan = rgp.build_plan(conn)
+        conn.close()
+
+        result = rgp.apply_plan(plan, db_path=str(scratch.db_path))
+        assert result["repaired"] == 1
+
+        conn = sqlite3.connect(str(scratch.db_path))
+        row = conn.execute("SELECT genres FROM titles WHERE tconst='ttOffender'").fetchone()
+        conn.close()
+        assert row[0] is None, (
+            f"expected SQL NULL, got {row[0]!r} (must not be the literal "
+            "string '\\\\N' or empty string '')"
+        )
+
+
+class TestOffenderEndToEndScratchReproduction:
+    """R3-2B.1 section 8 (mandatory): full build_plan -> apply_plan
+    reproduction of the exact production failure shape, proving the fix
+    resolves it end-to-end — canonical update, genre_mapping
+    regeneration, full title_genres rebuild, and verification all
+    succeed, and TMDB provenance is preserved in the effective layer
+    even though canonical IMDb has no genres at all for this title."""
+
+    def test_full_apply_succeeds_and_preserves_tmdb_provenance(self, scratch, monkeypatch):
+        _offender_scenario(scratch)
+        monkeypatch.setattr(rgp, "RAW_DIR", str(scratch.raw_dir))
+
+        conn = sqlite3.connect(str(scratch.db_path))
+        plan = rgp.build_plan(conn)
+        conn.close()
+
+        result = rgp.apply_plan(plan, db_path=str(scratch.db_path))  # must not raise
+        assert result["repaired"] == 1
+
+        conn = sqlite3.connect(str(scratch.db_path))
+        conn.row_factory = sqlite3.Row
+
+        genres_row = conn.execute("SELECT genres FROM titles WHERE tconst='ttOffender'").fetchone()
+        assert genres_row["genres"] is None
+
+        facets = sorted(
+            r["genre"] for r in conn.execute(
+                "SELECT genre FROM title_genres WHERE tconst='ttOffender'"
+            ).fetchall()
+        )
+        assert facets == ["Comedy", "Drama", "Romance"], (
+            "TMDB-derived effective facets must survive even though "
+            "canonical IMDb genres is NULL for this title"
+        )
+
+        mapping_count = conn.execute("SELECT COUNT(*) FROM genre_mapping").fetchone()[0]
+        assert mapping_count > 0
+        conn.close()
+
+    def test_second_dry_run_no_longer_repairable(self, scratch, monkeypatch):
+        _offender_scenario(scratch)
+        monkeypatch.setattr(rgp, "RAW_DIR", str(scratch.raw_dir))
+        conn = sqlite3.connect(str(scratch.db_path))
+        plan = rgp.build_plan(conn)
+        conn.close()
+        rgp.apply_plan(plan, db_path=str(scratch.db_path))
+
+        conn = sqlite3.connect(str(scratch.db_path))
+        plan2 = rgp.build_plan(conn)
+        conn.close()
+
+        assert plan2.class_counts == {"EXACT_RAW": 1}
+        assert plan2.repairable == []

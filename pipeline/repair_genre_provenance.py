@@ -159,7 +159,20 @@ def _raw_titles_path() -> Path:
 
 def _stream_raw_genres_for_tconsts(path: Path, tconsts: set[str]) -> dict[str, str | None]:
     """Single pass over the raw file, capturing the genres string for
-    exactly the requested tconsts."""
+    exactly the requested tconsts.
+
+    Normalizes IMDb's "\\N" null sentinel to None, matching
+    pipeline/build_database.py::read_tsv_gz()'s existing convention for
+    every canonical field. Confirmed live (R3-2C production incident):
+    without this, a genuinely genre-less IMDb title (raw field literally
+    "\\N") produced Candidate.raw_genres == "\\N" (the literal string,
+    not None) — _apply_canonical_updates() then wrote that literal
+    sentinel verbatim into titles.genres, and
+    genre_facets.rebuild_title_genres()'s bulk json_each() transform
+    choked on it ("\\N" is not a valid JSON escape), aborting the whole
+    production transaction. The canonical contract is: raw IMDb "\\N" ->
+    titles.genres NULL, never the literal string "\\N" and never "".
+    """
     result: dict[str, str | None] = {}
     if not tconsts:
         return result
@@ -168,7 +181,8 @@ def _stream_raw_genres_for_tconsts(path: Path, tconsts: set[str]) -> dict[str, s
         for row in reader:
             tc = row["tconst"]
             if tc in tconsts:
-                result[tc] = row.get("genres")
+                raw = row.get("genres")
+                result[tc] = None if raw == "\\N" else raw
     return result
 
 
