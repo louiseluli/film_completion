@@ -4,9 +4,14 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-08-10, after R3-2C final closure and this file's own
-continuity/restart-safety batch (documentation-only, adds this file
-itself).
+Last updated: 2026-08-10 23:14 -03, after the initial controller-handoff
+commit (`959e04d`) and this post-commit Git-state synchronization.
+
+**Document structure:** §§3, 4, 6, 8, 9, and 10 are the **mutable
+current-state capsule** — updated in place whenever the state they
+describe changes. §12 is the **append-only historical log** — its
+existing entries are never rewritten; new state changes get a new entry
+appended instead.
 
 ---
 
@@ -172,27 +177,38 @@ investigator should silently "fix" by pointing it at `title_genres`.
 
 ## 3. Current Git state
 
-Verified read-only at closure time (2026-08-10 22:51 -03):
+Verified read-only at last synchronization (2026-08-10 23:14 -03):
 
 ```
-HEAD: 9be79cb509b917fc0b3409f800dc581be0164e29
-Subject: fix: normalize IMDb null genres in provenance repair
+HEAD: 959e04d57d21ed3f45318963cdc615f3a217e18a
+Subject: docs: add controller handoff and project state log
 Working tree: clean
 data/ status: clean
-Ahead of origin/main: 6 commits, 0 behind
+Ahead of origin/main: 7 commits, 0 behind
 No push performed in any repair batch to date.
 ```
 
-Frozen commit chain (newest first):
+Frozen/current commit chain (newest first):
 
 | Commit | Subject |
 |---|---|
+| `959e04d` | docs: add controller handoff and project state log |
 | `9be79cb` | fix: normalize IMDb null genres in provenance repair |
 | `aac4813` | fix: preserve genre provenance and effective facets |
 | `7a8846b` | fix: preserve provenance for supplemental filmography credits |
 | `173f785` | fix: make watched CSV a safe database mirror |
 | `fb6341c` | fix: make database rebuilds preserve live user state safely |
 | `fcb6dcc` | data: mark Street Kings (tt0421073) as watched |
+
+**Self-reference note:** this file is itself tracked in Git, so its own
+commits will always advance HEAD by one. Always verify with
+`git rev-parse HEAD`. If the only difference between that live HEAD and
+the SHA recorded above is the most recent docs-only handoff-sync commit
+*and* the working tree is clean, reconcile that normally — it is not
+production drift, and does not warrant a STOP under §0.7. This leniency
+applies **only** to handoff-only synchronization commits; any other
+unexplained difference (a source, test, `data/`, or non-handoff commit)
+must still be treated as a discrepancy and reported per §0.7.
 
 ---
 
@@ -569,6 +585,20 @@ state, production DB semantics or critical counts, backup state, runtime
 safety constraints, a known incident/deviation, the next authorized
 batch, priority technical debt, or locked product/data/ML semantics
 **must** update this file as part of closing that batch.
+
+### Controller-handoff post-commit synchronization
+Controller verdict: approved maintenance correction. Reason: the initial
+continuity file necessarily captured the pre-commit HEAD (`9be79cb`, 6
+ahead) in its mutable §3 current-state capsule, since it could not know
+its own resulting SHA before being committed; after commit `959e04d`, §3
+was one commit behind the actual repository state. Change: updated only
+current Git metadata in §3 (HEAD, subject, ahead/behind count, commit
+chain) and the top-level "Last updated" line to reflect `959e04d` and
+7-ahead/0-behind; added the §3 self-reference note so future
+handoff-only synchronization commits don't trigger a false discrepancy
+STOP under §0.7; added the mutable-current-state-vs-append-only-log
+clarification. No production mutation. No code changes. Next authorized
+work remains R4-1 — Feature Store / ML Forensic Diagnostic.
 
 ---
 
