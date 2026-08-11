@@ -287,7 +287,77 @@ def _migrate_v6(conn: sqlite3.Connection) -> None:
     log.info("Migration v6 applied: title_supplemental_credits + effective_principals view")
 
 
+def apply_feature_store_schema(conn: sqlite3.Connection) -> None:
+    """Feature-build manifest/version tracking schema (R4-2A, PROPOSED).
+
+    R4-1/R4-1B (docs/CONTROLLER_HANDOFF.md) found the live feature store
+    to be a single unmanifested 2026-08-09 build with no persisted
+    version/vocabulary/dimension identity, and found that a plain
+    non-force `build_features.py` run could mutate `feature_metadata`
+    and insert dimensionally-incompatible rows before any safety check
+    ran. `feature_builds` gives every build attempt a fingerprinted
+    contract and an explicit lifecycle (BUILDING/COMPLETE/FAILED/ACTIVE/
+    RETIRED); `pipeline/feature_manifest.py`'s compatibility gate reads
+    it before any writer executes. `AT MOST ONE row may be ACTIVE at a
+    time` is enforced by the partial unique index below, not just by
+    application convention.
+
+    DELIBERATELY NOT part of `_MIGRATIONS`/`apply_migrations()` (R4-2A.1
+    controller closure gate): the authoritative production schema_version
+    chain must stay at v6 and must not silently advance the next time
+    anything that calls `apply_migrations()` (server startup,
+    `build_features.py::_ensure_schema`, `repair_supplemental_credits.py`)
+    runs — see `TestApplyMigrationsDoesNotAutoApplyFeatureStoreSchema` in
+    tests/test_db_migrations.py for the regression proof. This function
+    must be called explicitly (currently: only by tests, against
+    temporary/scratch databases). A future controller-authorized
+    migration batch decides the real version number and registers it in
+    `_MIGRATIONS` — do not assume it will be "7" when that happens.
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS feature_builds (
+            build_id      TEXT PRIMARY KEY,
+            status        TEXT NOT NULL,
+            manifest_json TEXT NOT NULL,
+            fingerprint   TEXT NOT NULL,
+            target_table  TEXT NOT NULL,
+            created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+            completed_at  TEXT,
+            row_count     INTEGER
+        )
+    """)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_feature_builds_fingerprint "
+        "ON feature_builds(fingerprint)"
+    )
+    # At most one ACTIVE build at a time: a partial unique index on a
+    # constant-valued column among matching rows enforces "no second row
+    # with status='ACTIVE' may exist", which is exactly the invariant
+    # get_active_manifest()/check_build_compatibility() depend on.
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_feature_builds_one_active "
+        "ON feature_builds(status) WHERE status = 'ACTIVE'"
+    )
+
+    # Taste-cluster dependency tracking: which feature-build contract the
+    # stored clusters were computed against, so a future feature-contract
+    # change can mark existing clusters STALE/INCOMPATIBLE instead of a
+    # new build silently implying old cluster assignments remain valid
+    # (R4-1B found the current clusters already incompatible with the
+    # live feature contract with no mechanism to detect that automatically).
+    _safe_add_column(conn, "user_taste_clusters", "feature_build_fingerprint", "TEXT")
+
+    log.info("Feature-store schema applied (PROPOSED, not yet a registered "
+             "migration): feature_builds manifest tracking, "
+             "user_taste_clusters.feature_build_fingerprint")
+
+
 # ── Migration registry ───────────────────────────────────
+#
+# NOTE: apply_feature_store_schema() (above) is intentionally NOT
+# registered here — see its docstring. The authoritative production
+# schema stays at v6 until a controller explicitly authorizes registering
+# it as a real migration.
 
 _MIGRATIONS = {
     2: _migrate_v2,

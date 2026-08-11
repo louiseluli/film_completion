@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import sqlite3
 
-from db_migrations import apply_migrations
+import pytest
+
+from db_migrations import apply_feature_store_schema, apply_migrations
 
 
 class TestMigrateV4DropsWatchedAt:
@@ -188,6 +190,10 @@ class TestMigrateV6SupplementalCredits:
         apply_migrations(conn)  # must not raise
         apply_migrations(conn)  # re-running must also not raise
         version = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+        # v6 remains the authoritative latest registered migration.
+        # R4-2A's proposed feature-store schema is deliberately NOT
+        # registered in _MIGRATIONS — see
+        # TestApplyMigrationsDoesNotAutoApplyFeatureStoreSchema below.
         assert version == 6
 
     def test_canonical_row_appears_with_imdb_credit_source(self):
@@ -265,3 +271,278 @@ class TestMigrateV6SupplementalCredits:
             "SELECT COUNT(*) FROM title_supplemental_credits WHERE tconst='tt0005'"
         ).fetchone()[0]
         assert count == 2
+
+
+class TestFeatureStoreSchemaProposed:
+    """Regression coverage for R4-2A: R4-1/R4-1B found the live feature
+    store had no persisted build manifest/version identity at all, and
+    that a plain non-force build_features.py run could mutate
+    feature_metadata before any safety check ran.
+    `apply_feature_store_schema()` adds feature_builds (fingerprinted
+    build manifests with an explicit lifecycle) and a dependency-tracking
+    column on user_taste_clusters.
+
+    R4-2A.1 controller closure: this schema is deliberately NOT part of
+    `apply_migrations()`'s automatic chain (see
+    TestApplyMigrationsDoesNotAutoApplyFeatureStoreSchema below) — every
+    test here calls `apply_feature_store_schema()` explicitly, exactly
+    matching how it may currently be invoked (nowhere in production code;
+    only by tests against temporary databases).
+    """
+
+    def _make_conn(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE titles (tconst TEXT PRIMARY KEY, genres TEXT, isWatched INTEGER DEFAULT 0)")
+        conn.execute("CREATE TABLE persons (nconst TEXT PRIMARY KEY, primaryName TEXT)")
+        conn.commit()
+        # Base schema (v2's user_taste_clusters, etc.) via the normal
+        # registered chain, then the proposed schema explicitly on top —
+        # exactly the two-step sequence a future migration batch would
+        # need to perform deliberately.
+        apply_migrations(conn)
+        apply_feature_store_schema(conn)
+        return conn
+
+    def test_creates_feature_builds_table(self):
+        conn = self._make_conn()
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(feature_builds)").fetchall()}
+        assert cols == {
+            "build_id", "status", "manifest_json", "fingerprint",
+            "target_table", "created_at", "completed_at", "row_count",
+        }
+
+    def test_adds_dependency_column_to_user_taste_clusters(self):
+        conn = self._make_conn()
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(user_taste_clusters)").fetchall()}
+        assert "feature_build_fingerprint" in cols
+
+    def test_idempotent_on_rerun(self):
+        conn = self._make_conn()
+        apply_feature_store_schema(conn)  # re-running explicitly must not raise
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(feature_builds)").fetchall()}
+        assert "build_id" in cols
+
+    def test_does_not_touch_schema_version(self):
+        """The proposed schema has no version number yet — applying it
+        must not insert a schema_version row of its own (that would be
+        exactly the "fake vNext marker" the controller warned against)."""
+        conn = self._make_conn()
+        version_before = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+        apply_feature_store_schema(conn)  # re-running again
+        version_after = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+        assert version_before == version_after == 6
+
+    def test_only_one_active_build_enforced_by_unique_index(self):
+        """The partial unique index is the real enforcement mechanism —
+        not just application convention — for "at most one ACTIVE build"."""
+        conn = self._make_conn()
+        conn.execute(
+            "INSERT INTO feature_builds (build_id, status, manifest_json, fingerprint, target_table) "
+            "VALUES ('b1', 'ACTIVE', '{}', 'fp1', 'title_features')"
+        )
+        conn.commit()
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO feature_builds (build_id, status, manifest_json, fingerprint, target_table) "
+                "VALUES ('b2', 'ACTIVE', '{}', 'fp2', 'title_features')"
+            )
+
+    def test_multiple_non_active_builds_allowed(self):
+        """Only ACTIVE is constrained to one row — BUILDING/COMPLETE/
+        FAILED/RETIRED builds may coexist freely (build history)."""
+        conn = self._make_conn()
+        for i, status in enumerate(["COMPLETE", "FAILED", "RETIRED", "BUILDING"]):
+            conn.execute(
+                "INSERT INTO feature_builds (build_id, status, manifest_json, fingerprint, target_table) "
+                "VALUES (?, ?, '{}', ?, 'title_features')",
+                (f"b{i}", status, f"fp{i}"),
+            )
+        conn.commit()  # must not raise
+        count = conn.execute("SELECT COUNT(*) FROM feature_builds").fetchone()[0]
+        assert count == 4
+
+
+class TestApplyMigrationsDoesNotAutoApplyFeatureStoreSchema:
+    """R4-2A.1 controller closure gate (the P0): a normal
+    `apply_migrations()` call — the one server startup,
+    `build_features.py::_ensure_schema`, and
+    `repair_supplemental_credits.py` all actually invoke — must NOT
+    silently create the proposed feature-store schema. Committing this
+    code and then starting the server normally against today's
+    production (schema v6) database must be a no-op for feature_builds."""
+
+    def _make_conn(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE titles (tconst TEXT PRIMARY KEY, genres TEXT, isWatched INTEGER DEFAULT 0)")
+        conn.execute("CREATE TABLE persons (nconst TEXT PRIMARY KEY, primaryName TEXT)")
+        conn.commit()
+        return conn
+
+    def test_fresh_database_stops_at_v6(self):
+        conn = self._make_conn()
+        apply_migrations(conn)
+        version = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+        assert version == 6
+
+    def test_feature_builds_table_not_created(self):
+        conn = self._make_conn()
+        apply_migrations(conn)
+        row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='feature_builds'"
+        ).fetchone()
+        assert row is None
+
+    def test_taste_clusters_dependency_column_not_added(self):
+        conn = self._make_conn()
+        apply_migrations(conn)
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(user_taste_clusters)").fetchall()}
+        assert "feature_build_fingerprint" not in cols
+
+    def test_simulated_v6_production_database_is_a_no_op(self):
+        """The closest simulation of "start the server against today's
+        real production DB": a DB already AT v6 (schema_version row
+        pre-inserted, exactly mirroring current production), then
+        apply_migrations() runs (as server.py does on every startup)."""
+        conn = self._make_conn()
+        apply_migrations(conn)  # bring to v6 first, like today's real DB
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 6
+
+        changes_before = conn.total_changes
+        apply_migrations(conn)  # the "server restarts tomorrow" call
+        changes_after = conn.total_changes
+
+        assert changes_after == changes_before, (
+            "apply_migrations() must be a complete no-op against an "
+            "already-v6 database — it must not silently create new "
+            "feature-store schema objects"
+        )
+        row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='feature_builds'"
+        ).fetchone()
+        assert row is None
+
+    def test_build_features_ensure_schema_does_not_add_feature_builds_either(self):
+        """_ensure_schema() (called at the top of build_all_features(),
+        i.e. before the R4-2A compatibility gate even runs) also calls
+        apply_migrations() — must not be a second path that reaches the
+        proposed schema."""
+        from pipeline.build_features import _ensure_schema
+        conn = self._make_conn()
+        _ensure_schema(conn)
+        row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='feature_builds'"
+        ).fetchone()
+        assert row is None
+
+
+class TestTasteClusterStaleness:
+    """R4-2A: is_taste_cluster_stale() is a pure read-only helper — not
+    wired into build_taste_clusters()'s runtime behavior in this batch,
+    only tested in isolation against scratch DBs."""
+
+    def test_is_taste_cluster_stale_is_never_called_from_build_taste_clusters(self):
+        """Static confirmation, not inference: build_taste_clusters()'s
+        own source does not reference is_taste_cluster_stale at all — no
+        auto-mark-stale-on-build side effect exists in this batch."""
+        import pathlib
+        repo_root = pathlib.Path(__file__).resolve().parent.parent
+        source = (repo_root / "features" / "taste_clusters.py").read_text()
+        build_fn_start = source.index("def build_taste_clusters(")
+        build_fn_end = source.index("\ndef ", build_fn_start + 1)
+        build_fn_body = source[build_fn_start:build_fn_end]
+        assert "is_taste_cluster_stale" not in build_fn_body
+
+    def _conn_with_migrations(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE titles (tconst TEXT PRIMARY KEY, genres TEXT, isWatched INTEGER DEFAULT 0)")
+        conn.execute("CREATE TABLE persons (nconst TEXT PRIMARY KEY, primaryName TEXT)")
+        conn.commit()
+        apply_migrations(conn)
+        apply_feature_store_schema(conn)  # explicit — see TestApplyMigrationsDoesNotAutoApplyFeatureStoreSchema
+        return conn
+
+    def test_no_clusters_is_stale(self):
+        from features.taste_clusters import is_taste_cluster_stale
+        conn = self._conn_with_migrations()
+        assert is_taste_cluster_stale(conn, "some-fingerprint") is True
+
+    def test_no_active_feature_build_is_stale(self):
+        from features.taste_clusters import is_taste_cluster_stale
+        conn = self._conn_with_migrations()
+        conn.execute(
+            "INSERT INTO user_taste_clusters (cluster_id, label, feature_build_fingerprint) "
+            "VALUES (0, 'Cluster 1', 'fp-old')"
+        )
+        conn.commit()
+        assert is_taste_cluster_stale(conn, None) is True
+
+    def test_clusters_with_no_recorded_dependency_are_stale(self):
+        """Exactly the live production case: clusters built before R4-2A
+        existed have NULL feature_build_fingerprint."""
+        from features.taste_clusters import is_taste_cluster_stale
+        conn = self._conn_with_migrations()
+        conn.execute(
+            "INSERT INTO user_taste_clusters (cluster_id, label) VALUES (0, 'Cluster 1')"
+        )
+        conn.commit()
+        assert is_taste_cluster_stale(conn, "fp-current") is True
+
+    def test_matching_fingerprint_is_not_stale(self):
+        from features.taste_clusters import is_taste_cluster_stale
+        conn = self._conn_with_migrations()
+        conn.execute(
+            "INSERT INTO user_taste_clusters (cluster_id, label, feature_build_fingerprint) "
+            "VALUES (0, 'Cluster 1', 'fp-current')"
+        )
+        conn.execute(
+            "INSERT INTO user_taste_clusters (cluster_id, label, feature_build_fingerprint) "
+            "VALUES (1, 'Cluster 2', 'fp-current')"
+        )
+        conn.commit()
+        assert is_taste_cluster_stale(conn, "fp-current") is False
+
+    def test_mismatched_fingerprint_is_stale(self):
+        from features.taste_clusters import is_taste_cluster_stale
+        conn = self._conn_with_migrations()
+        conn.execute(
+            "INSERT INTO user_taste_clusters (cluster_id, label, feature_build_fingerprint) "
+            "VALUES (0, 'Cluster 1', 'fp-old')"
+        )
+        conn.commit()
+        assert is_taste_cluster_stale(conn, "fp-new") is True
+
+    def test_pre_v7_schema_without_column_is_stale(self):
+        """A user_taste_clusters table that predates the v7 migration
+        (no feature_build_fingerprint column at all) must fail closed as
+        stale, not raise or assume compatibility."""
+        from features.taste_clusters import is_taste_cluster_stale
+        conn = sqlite3.connect(":memory:")
+        conn.execute("""
+            CREATE TABLE user_taste_clusters (
+                cluster_id INTEGER PRIMARY KEY, label TEXT, centroid BLOB, built_at TEXT
+            )
+        """)
+        conn.execute("INSERT INTO user_taste_clusters (cluster_id, label) VALUES (0, 'Cluster 1')")
+        conn.commit()
+        assert is_taste_cluster_stale(conn, "fp-current") is True
+
+    def test_is_taste_cluster_stale_performs_zero_writes(self):
+        """conn.total_changes proof, matching the same rigor applied to
+        build_current_contract_manifest — a read-only-by-name helper must
+        actually be read-only, not just documented as such."""
+        from features.taste_clusters import is_taste_cluster_stale
+        conn = self._conn_with_migrations()
+        conn.execute(
+            "INSERT INTO user_taste_clusters (cluster_id, label, feature_build_fingerprint) "
+            "VALUES (0, 'Cluster 1', 'fp-old')"
+        )
+        conn.commit()
+        before = conn.total_changes
+        is_taste_cluster_stale(conn, "fp-new")
+        is_taste_cluster_stale(conn, None)
+        is_taste_cluster_stale(conn, "fp-old")
+        after = conn.total_changes
+        assert after == before

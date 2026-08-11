@@ -17,8 +17,17 @@ All vectors are stored as float32 numpy blobs in the `title_features`
 table so the runtime recommender never touches raw enrichment data.
 
 Usage:
-    python pipeline/build_features.py                # build all
-    python pipeline/build_features.py --force        # rebuild everything
+    python pipeline/build_features.py                # build all (fails
+                                                       # closed unless the
+                                                       # active store's
+                                                       # manifest is
+                                                       # COMPLETE and
+                                                       # contract-matching
+                                                       # — see
+                                                       # pipeline/feature_manifest.py)
+    python pipeline/build_features.py --force         # RETIRED (R4-2A):
+                                                       # always raises —
+                                                       # see FeatureStoreCompatibilityError
     python pipeline/build_features.py --stats        # report coverage
     python pipeline/build_features.py --analyze      # data-quality analysis
 """
@@ -49,6 +58,11 @@ from config import (
     SENTENCE_MODEL_NAME,
 )
 from db_migrations import apply_migrations
+from pipeline.feature_contract import build_current_contract_manifest
+from pipeline.feature_manifest import (
+    FeatureStoreCompatibilityError,
+    check_build_compatibility,
+)
 
 # ── Logging ──────────────────────────────────────────────
 
@@ -1077,9 +1091,9 @@ def _build_watch2vec(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray], i
 
     # Load genres directly from `titles` (same quality pool as the genre
     # builder) rather than joining against title_features — the latter may
-    # not yet contain these titles on this very run (e.g. --force clears it
-    # first, or a title is brand new), which would silently make Watch2Vec
-    # a no-op for exactly the titles it's supposed to cover.
+    # not yet contain a brand-new title on this very run, which would
+    # silently make Watch2Vec a no-op for exactly the titles it's
+    # supposed to cover.
     rows = conn.execute("""
         SELECT t.tconst, t.genres
         FROM titles t
@@ -1173,20 +1187,43 @@ def _build_watch2vec(conn: sqlite3.Connection) -> tuple[dict[str, np.ndarray], i
 def build_all_features(conn: sqlite3.Connection, force: bool = False):
     """Build all feature vectors and store them in title_features.
 
-    If force=False, only processes titles not already in title_features.
+    SAFETY (R4-2A — see docs/CONTROLLER_HANDOFF.md's R4-1/R4-1B forensic
+    findings for the full incident): before any writer executes, this
+    function requires the active `title_features` store to have a
+    persisted, COMPLETE build manifest whose contract fingerprint matches
+    what the current builder code would produce right now
+    (`pipeline.feature_manifest.check_build_compatibility`). A
+    legacy/unmanifested store — including today's live production
+    database — always fails this check and raises
+    `FeatureStoreCompatibilityError` before `_build_genre_vectors` or any
+    other builder, before any `feature_metadata` write, and before any
+    `title_features` INSERT/DELETE.
+
+    `force=True` no longer performs a destructive in-place rebuild.
+    R4-1 found the previous `DELETE FROM title_features` ran
+    unconditionally, before any safety check — that behavior is retired
+    outright, not merely gated. A full versioned/shadow build (R4-2C) is
+    the only supported way to replace an incompatible active store.
     """
     _ensure_schema(conn)
 
     if force:
-        log.info("Force mode: clearing all existing features...")
-        conn.execute("DELETE FROM title_features")
-        conn.commit()
+        raise FeatureStoreCompatibilityError(
+            "--force no longer performs a destructive in-place rebuild of "
+            "the active title_features store. The previous behavior ran "
+            "`DELETE FROM title_features` unconditionally, before any "
+            "compatibility check — the R4-1 forensic diagnostic found "
+            "this unsafe. A full versioned/shadow build (R4-2C) is "
+            "required to safely replace an active store; that machinery "
+            "is not wired to production execution yet."
+        )
 
-    existing = set()
-    if not force:
-        existing = {r[0] for r in conn.execute("SELECT tconst FROM title_features").fetchall()}
-        if existing:
-            log.info("Skipping %d titles already in title_features (use --force to rebuild).", len(existing))
+    requested = build_current_contract_manifest(conn)
+    check_build_compatibility(conn, requested)
+
+    existing = {r[0] for r in conn.execute("SELECT tconst FROM title_features").fetchall()}
+    if existing:
+        log.info("Skipping %d titles already in title_features.", len(existing))
 
     t0 = time.time()
 
@@ -1245,8 +1282,10 @@ def build_all_features(conn: sqlite3.Connection, force: bool = False):
     all_tconsts.update(quality_vectors.keys())
     all_tconsts.update(watch2vec_vectors.keys())
 
-    if not force:
-        all_tconsts -= existing
+    # `force` is always False past the guard above (force=True raises
+    # before this point) — every reachable run is incremental, so
+    # already-covered tconsts are always excluded.
+    all_tconsts -= existing
 
     if not all_tconsts:
         log.info("No new features to store.")
@@ -1376,7 +1415,11 @@ def main():
         description="Build ML feature vectors for the recommendation engine."
     )
     parser.add_argument("--force", action="store_true",
-                        help="Rebuild all features (ignore existing)")
+                        help="RETIRED (R4-2A): no longer rebuilds features "
+                             "destructively. Always raises "
+                             "FeatureStoreCompatibilityError. A full "
+                             "versioned/shadow build (R4-2C) is required "
+                             "to replace an active store.")
     parser.add_argument("--stats", action="store_true",
                         help="Show feature coverage statistics")
     parser.add_argument("--analyze", action="store_true",

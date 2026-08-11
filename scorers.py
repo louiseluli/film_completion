@@ -191,17 +191,32 @@ class ScorerRegistry:
         query_feat: dict,
         candidate_feat: dict,
         weights: dict[str, float],
+        unavailable_components: set[str] | None = None,
     ) -> float:
         """Compute weighted similarity score ∈ [0, 1].
 
-        Weights auto-renormalize for missing components (scorer returns 0
-        when vectors are None).
+        Weights auto-renormalize for missing per-row data (scorer returns
+        0 when a vector is None for a given query/candidate pair).
+
+        `unavailable_components` (R4-2A, default None — no behavior
+        change for any current call site) is a different, coarser
+        exclusion: component NAMES a manifest has marked
+        DISABLED/UNAVAILABLE for the whole build, not just absent for one
+        row. These are skipped before the scorer ever runs, so their
+        weight is never added to `total_weight` at all — an unavailable
+        component's absence is excluded from the denominator, not
+        silently scored as 0 similarity and held against the candidate.
+        This is the fix for the R4-1 finding that a defective/collapsed
+        component (e.g. nn_embedding for 90% of the legacy store) was
+        indistinguishable from "a real vector that happens to be
+        dissimilar" — see docs/CONTROLLER_HANDOFF.md.
         """
         total_score = 0.0
         total_weight = 0.0
+        unavailable = unavailable_components or set()
 
         for name, weight in weights.items():
-            if weight <= 0 or name not in self._scorers:
+            if weight <= 0 or name not in self._scorers or name in unavailable:
                 continue
             scorer = self._scorers[name]
             s = scorer.score(query_feat, candidate_feat)
@@ -230,18 +245,26 @@ class ScorerRegistry:
         query_feat: dict,
         candidates: list[dict],
         weights: dict[str, float],
+        unavailable_components: set[str] | None = None,
     ) -> list[tuple[str, float]]:
-        """Score all candidates against query. Returns [(tconst, score)]."""
+        """Score all candidates against query. Returns [(tconst, score)].
+
+        `unavailable_components`: see `compute()`'s docstring — default
+        None preserves current behavior exactly for every existing call
+        site (recommender.py does not pass this today).
+        """
         n = len(candidates)
         if n == 0:
             return []
+
+        unavailable = unavailable_components or set()
 
         # Gather per-scorer batch scores
         scorer_scores: dict[str, list[float]] = {}
         active_weights: dict[str, float] = {}
 
         for name, weight in weights.items():
-            if weight <= 0 or name not in self._scorers:
+            if weight <= 0 or name not in self._scorers or name in unavailable:
                 continue
             scorer = self._scorers[name]
             scorer_scores[name] = scorer.batch_score(query_feat, candidates)

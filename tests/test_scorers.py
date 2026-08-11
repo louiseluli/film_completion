@@ -201,6 +201,216 @@ class TestScorerRegistry:
         assert results == []
 
 
+class TestScorerRegistryUnavailableComponents:
+    """R4-2A: `unavailable_components` distinguishes "this component is
+    disabled for the whole build" from "this component happens to score
+    0 for this candidate" — see docs/CONTROLLER_HANDOFF.md's finding that
+    watch2vec/nn_embedding's defects were invisible precisely because a
+    collapsed/defective vector was scored identically to a genuinely
+    dissimilar one. Covers test matrix item K."""
+
+    def _mixed_feat(self, *, genre_seed: int, watch2vec_orthogonal_a: bool) -> dict:
+        genre_vec = _make_feat(28, seed=genre_seed, col="genre_vector")["genre_vector"]
+        wv = np.zeros(64, dtype=np.float32)
+        wv[0 if watch2vec_orthogonal_a else 1] = 1.0
+        return {"genre_vector": genre_vec, "watch2vec": wv.tobytes()}
+
+    def test_default_none_matches_omitted_argument(self):
+        """Passing unavailable_components=None must produce byte-identical
+        results to not passing it at all — the R4-2A change must be a
+        pure opt-in addition, not a behavior change for any existing call
+        site (recommender.py never passes this parameter)."""
+        reg = ScorerRegistry()
+        a, b = _identical_pair(200, "genre_vector")
+        weights = {"genre": 1.0, "keyword": 0.0}
+        assert reg.compute(a, b, weights) == reg.compute(a, b, weights, unavailable_components=None)
+        assert reg.compute(a, b, weights) == reg.compute(a, b, weights, unavailable_components=set())
+
+    def test_unavailable_component_excluded_from_denominator(self):
+        """A component present in `weights` but marked unavailable must
+        contribute NEITHER to the numerator NOR the denominator — the
+        remaining weight(s) alone determine the score, exactly as if the
+        unavailable component were never in `weights` to begin with."""
+        reg = ScorerRegistry()
+        query = self._mixed_feat(genre_seed=42, watch2vec_orthogonal_a=True)
+        # Identical genre vector (perfect genre match), but orthogonal
+        # watch2vec (score 0 for that component specifically).
+        candidate = dict(query)
+        cand_wv = np.zeros(64, dtype=np.float32)
+        cand_wv[1] = 1.0  # orthogonal to query's watch2vec (which has a 1.0 at index 0)
+        candidate["watch2vec"] = cand_wv.tobytes()
+
+        weights = {"genre": 0.5, "watch2vec": 0.5}
+
+        # Without exclusion: watch2vec scores 0 but both blobs are
+        # present, so has_data=True -> its weight still counts in the
+        # denominator -> the 0 drags the combined score down from 1.0.
+        penalized = reg.compute(query, candidate, weights)
+        assert penalized < 0.9
+
+        # With watch2vec marked unavailable: excluded entirely -> only
+        # genre (a perfect match) determines the score -> ~1.0.
+        excluded = reg.compute(query, candidate, weights, unavailable_components={"watch2vec"})
+        assert excluded == pytest.approx(1.0, abs=0.01)
+        assert excluded > penalized
+
+    def test_unavailable_component_excluded_even_when_scorer_would_return_nonzero(self):
+        """The exclusion happens before the scorer even runs — an
+        unavailable component's weight is never added to the
+        denominator, regardless of what score it would have produced."""
+        reg = ScorerRegistry()
+        a, b = _identical_pair(200, "genre_vector")  # would score 1.0 if scored
+        weights = {"genre": 1.0}
+        # genre is the only weighted component and is marked unavailable
+        # -> nothing left to score -> 0.0, not 1.0.
+        score = reg.compute(a, b, weights, unavailable_components={"genre"})
+        assert score == 0.0
+
+    def test_batch_compute_unavailable_components_matches_compute(self):
+        reg = ScorerRegistry()
+        query = self._mixed_feat(genre_seed=1, watch2vec_orthogonal_a=True)
+        cand_wv = np.zeros(64, dtype=np.float32)
+        cand_wv[1] = 1.0
+        candidate = dict(query)
+        candidate["watch2vec"] = cand_wv.tobytes()
+        candidate["tconst"] = "tt0000001"
+
+        weights = {"genre": 0.5, "watch2vec": 0.5}
+        single = reg.compute(query, candidate, weights, unavailable_components={"watch2vec"})
+        batch = reg.batch_compute(query, [candidate], weights, unavailable_components={"watch2vec"})
+        assert batch[0][1] == pytest.approx(single, abs=1e-6)
+
+    def test_batch_compute_default_none_matches_omitted_argument(self):
+        reg = ScorerRegistry()
+        q = _make_feat(200, seed=0, col="genre_vector")
+        c = _make_feat(200, seed=1, col="genre_vector")
+        c["tconst"] = "tt0000001"
+        weights = {"genre": 1.0}
+        assert reg.batch_compute(q, [c], weights) == reg.batch_compute(
+            q, [c], weights, unavailable_components=None
+        )
+
+
+class TestLegacyScoringBackwardCompatibility:
+    """R4-2A.1 controller closure gate: prove today's legacy/unmanifested
+    store's scoring output is byte-for-byte unchanged by R4-2A, using
+    hand-computable exact expected values compared directly against the
+    real preset weights — not merely "close to 1.0" approximations.
+    `unavailable_components` is never passed (mirrors every real
+    recommender.py call site) so this exercises exactly the code path
+    that runs in production today.
+    """
+
+    _DIMS = {
+        "genre_vector": 200, "keyword_vector": 500, "text_embedding": 384,
+        "metadata_vector": 65, "mood_vector": 204, "quality_vector": 18,
+        "nn_embedding": 128, "watch2vec": 64,
+    }
+
+    def _all_identical_feat_pair(self) -> tuple[dict, dict]:
+        """Query and candidate with every component identical (cosine=1.0
+        everywhere, Jaccard=1.0 for person_set)."""
+        feat = {}
+        for col, dim in self._DIMS.items():
+            vec = np.ones(dim, dtype=np.float32)
+            vec /= np.linalg.norm(vec)
+            feat[col] = vec.tobytes()
+        feat["person_set"] = json.dumps(["nm0000001"])
+        return dict(feat), dict(feat)
+
+    def _zero_out_one_component(self, candidate: dict, col: str, dim: int) -> None:
+        """Make exactly one component orthogonal (cosine=0.0) between
+        query and candidate, leaving every other component identical."""
+        a = np.zeros(dim, dtype=np.float32)
+        a[0] = 1.0
+        b = np.zeros(dim, dtype=np.float32)
+        b[1] = 1.0
+        candidate[col] = b.tobytes()
+        return a.tobytes()
+
+    def test_all_identical_default_preset_scores_exactly_one(self):
+        reg = ScorerRegistry()
+        query, candidate = self._all_identical_feat_pair()
+        weights = get_preset("default")
+        score = reg.compute(query, candidate, weights)
+        assert score == pytest.approx(1.0, abs=1e-6)
+
+    def test_watch2vec_zero_exact_weighted_score(self):
+        """default preset: watch2vec weight = 0.10. With every other
+        component identical (score 1.0) and only watch2vec orthogonal
+        (score 0.0), the exact weighted result is 1.0 - 0.10 = 0.90 —
+        hand-computable directly from the real preset weights dict, not
+        approximated."""
+        reg = ScorerRegistry()
+        query, candidate = self._all_identical_feat_pair()
+        query["watch2vec"] = self._zero_out_one_component(candidate, "watch2vec", 64)
+        weights = get_preset("default")
+        assert weights["watch2vec"] == pytest.approx(0.10)
+
+        score = reg.compute(query, candidate, weights)  # no unavailable_components — legacy call shape
+        expected = 1.0 - weights["watch2vec"]
+        assert score == pytest.approx(expected, abs=1e-6)
+        assert score == pytest.approx(0.90, abs=1e-6)
+
+    def test_nn_embedding_zero_exact_weighted_score(self):
+        """default preset: nn weight = 0.05 -> expected 0.95, by the same
+        hand-computable arithmetic as the watch2vec case above."""
+        reg = ScorerRegistry()
+        query, candidate = self._all_identical_feat_pair()
+        query["nn_embedding"] = self._zero_out_one_component(candidate, "nn_embedding", 128)
+        weights = get_preset("default")
+        assert weights["nn"] == pytest.approx(0.05)
+
+        score = reg.compute(query, candidate, weights)
+        expected = 1.0 - weights["nn"]
+        assert score == pytest.approx(expected, abs=1e-6)
+        assert score == pytest.approx(0.95, abs=1e-6)
+
+    def test_disabled_differs_from_available_but_zero(self):
+        """The central distinction R4-2A introduces: an AVAILABLE
+        component with a genuinely dissimilar (zero-similarity) vector
+        still counts against the score (0.90, proven above) — but the
+        SAME data marked unavailable_components={"watch2vec"} excludes it
+        entirely, renormalizing to the remaining components alone (which
+        are all identical -> 1.0). These must be different numbers."""
+        reg = ScorerRegistry()
+        query, candidate = self._all_identical_feat_pair()
+        query["watch2vec"] = self._zero_out_one_component(candidate, "watch2vec", 64)
+        weights = get_preset("default")
+
+        available_but_zero = reg.compute(query, candidate, weights)
+        disabled = reg.compute(query, candidate, weights, unavailable_components={"watch2vec"})
+
+        assert available_but_zero == pytest.approx(0.90, abs=1e-6)
+        assert disabled == pytest.approx(1.0, abs=1e-6)
+        assert disabled != pytest.approx(available_but_zero, abs=1e-6)
+
+    def test_vibe_match_preset_watch2vec_weight_exact(self):
+        """Cross-check against a second preset (vibe_match: watch2vec=0.15,
+        not 0.10) to prove the arithmetic tracks whatever weight the
+        active preset actually assigns, not a hardcoded expectation."""
+        reg = ScorerRegistry()
+        query, candidate = self._all_identical_feat_pair()
+        query["watch2vec"] = self._zero_out_one_component(candidate, "watch2vec", 64)
+        weights = get_preset("vibe_match")
+        assert weights["watch2vec"] == pytest.approx(0.15)
+
+        score = reg.compute(query, candidate, weights)
+        assert score == pytest.approx(1.0 - 0.15, abs=1e-6)
+
+    def test_recommender_module_never_passes_unavailable_components(self):
+        """Static confirmation that the new opt-in parameter is dormant
+        in production: no call site in recommender.py — the only module
+        that calls ScorerRegistry.compute/batch_compute in the running
+        product — passes it. This must stay true until a manifested
+        build explicitly supplies availability state (a separate,
+        explicitly authorized future batch)."""
+        import pathlib
+        repo_root = pathlib.Path(__file__).resolve().parent.parent
+        recommender_source = (repo_root / "recommender.py").read_text()
+        assert "unavailable_components" not in recommender_source
+
+
 # ── Presets ──────────────────────────────────────────────
 
 class TestPresets:

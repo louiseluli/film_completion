@@ -146,3 +146,47 @@ def build_taste_clusters(conn: sqlite3.Connection) -> int:
 
     log.info("Taste clusters built: %d clusters for %d titles.", best_k, len(tconsts))
     return best_k
+
+
+# ── Staleness (R4-2A) ────────────────────────────────────
+#
+# Pure read-only helper — does NOT mutate user_taste_clusters/
+# user_taste_assignments, and is not called from build_taste_clusters()
+# above. R4-1B found the live clusters already incompatible with the
+# live feature contract (hardcoded 200/100/204 component dims vs. actual
+# stored 28/500/372) with no mechanism to detect that automatically; this
+# gives a future cutover (R4-2D) a way to ask the question explicitly,
+# without changing any current runtime behavior in R4-2A.
+
+def is_taste_cluster_stale(
+    conn: sqlite3.Connection, active_feature_fingerprint: str | None
+) -> bool:
+    """True if the stored cluster centroids were computed against a
+    different (or unknown) feature-build contract than
+    `active_feature_fingerprint`.
+
+    Both of the following are treated as STALE, not silently valid:
+      - no active feature build exists yet (`active_feature_fingerprint`
+        is None — legacy/unmanifested feature store);
+      - clusters exist but have no recorded dependency fingerprint at all
+        (`feature_build_fingerprint IS NULL` — e.g. every cluster built
+        before the R4-2A migration, including the live 2026-08-09 ones).
+
+    A brand-new store with no clusters yet is not "stale" in the sense
+    this function checks — it simply has nothing to compare, so callers
+    should treat "no clusters" as its own case, not call this function.
+    """
+    if active_feature_fingerprint is None:
+        return True
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT feature_build_fingerprint FROM user_taste_clusters"
+        ).fetchall()
+    except sqlite3.OperationalError:
+        # Column doesn't exist yet (pre-R4-2A schema) — no recorded
+        # dependency is knowable, so treat as stale rather than assume.
+        return True
+    if not rows:
+        return True
+    fingerprints = {r[0] for r in rows}
+    return fingerprints != {active_feature_fingerprint}
