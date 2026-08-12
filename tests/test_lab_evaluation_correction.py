@@ -100,8 +100,8 @@ class TestMultiExpand:
 
     def test_expand_all_and_collapse_all_controls_present(self):
         source = _source()
-        assert "Expand all" in source
-        assert "Collapse all" in source
+        assert "Expand all results" in source
+        assert "Collapse all results" in source
         assert "allRankingRowKeys(rankingData)" in source
 
     def test_expand_all_covers_both_current_and_shadow_rows(self):
@@ -113,6 +113,88 @@ class TestMultiExpand:
         assert 'rankingData?.shadow?.results' in body
         assert '`current:${r.tconst}`' in body
         assert '`shadow:${r.tconst}`' in body
+
+
+# ── R4-2C.2B.2C.1: bulk "Full component breakdown" controls ─────────
+#
+# The outer "Expand all"/"Collapse all" from R4-2C.2B.2B only ever
+# controlled the outer recommendation row (expandedKeys) — the nested
+# "Full component breakdown" was a plain uncontrolled native <details>
+# with zero programmatic hook, so bulk-expanding rows still left every
+# individual component list closed. Louise's live review asked for a
+# SEPARATE pair of controls for this second disclosure level.
+
+
+class TestBulkBreakdownControls:
+    def test_four_distinct_control_labels_present(self):
+        source = _source()
+        assert "Expand all results" in source
+        assert "Collapse all results" in source
+        assert "Expand all breakdowns" in source
+        assert "Collapse all breakdowns" in source
+
+    def test_breakdown_expansion_state_is_a_separate_set(self):
+        source = _source()
+        assert "const [expandedBreakdowns, setExpandedBreakdowns] = useState(() => new Set());" in source
+
+    def test_details_element_is_controlled_not_native_uncontrolled(self):
+        """The nested breakdown must be a controlled <details> (open=
+        prop driven by state, onToggle syncing manual clicks back into
+        state) — a bare uncontrolled <details> has no programmatic hook
+        for bulk expand/collapse at all."""
+        source = _source()
+        assert re.search(
+            r"<details\s+open=\{breakdownExpanded\}\s+onToggle=\{handleBreakdownToggle\}>",
+            source,
+        ), "expected a controlled <details open={...} onToggle={...}> element"
+        assert "<details>" not in source, (
+            "found a bare uncontrolled <details> — the component-breakdown "
+            "disclosure must be controlled for bulk expand/collapse to work"
+        )
+
+    def test_breakdown_toggle_handler_reads_native_open_state(self):
+        source = _source()
+        fn = re.search(r"function handleBreakdownToggle\(e\)\s*\{(.*?)\n  \}", source, re.DOTALL)
+        assert fn, "expected a handleBreakdownToggle(e) function in RankingRow"
+        body = fn.group(1)
+        assert "e.target.open" in body
+        assert "new Set(prev)" in body
+
+    def test_expand_all_breakdowns_opens_both_rows_and_breakdowns(self):
+        """§8: 'Expand all breakdowns' must ensure the outer rows are
+        open too (not just the nested breakdowns), since a closed row
+        never renders its breakdown at all."""
+        source = _source()
+        idx = source.index("Expand all breakdowns")
+        # the onClick handler is defined just above the button's label
+        handler_region = source[max(0, idx - 400):idx]
+        assert "setExpandedKeys(allKeys)" in handler_region
+        assert "setExpandedBreakdowns(allKeys)" in handler_region
+        assert "allRankingRowKeys(rankingData)" in handler_region
+
+    def test_collapse_all_breakdowns_does_not_touch_row_state(self):
+        """§8: 'Collapse all breakdowns' only clears breakdown state —
+        outer rows may remain open so score/Top-Reasons stay visible."""
+        source = _source()
+        idx = source.index("Collapse all breakdowns")
+        handler_region = source[max(0, idx - 200):idx]
+        assert "setExpandedBreakdowns(new Set())" in handler_region
+        assert "setExpandedKeys" not in handler_region
+
+    def test_breakdown_state_reset_on_new_title_selection(self):
+        source = _source()
+        reset_effect = re.search(
+            r"if \(!selectedTconst\) return;\s*\n\s*setExpandedKeys\(new Set\(\)\);\s*\n\s*setExpandedBreakdowns\(new Set\(\)\);",
+            source,
+        )
+        assert reset_effect, "expected both expansion Sets reset when selecting a new title"
+
+    def test_stable_keys_include_generation_and_tconst(self):
+        """Row/breakdown identity must be `${keyPrefix}:${result.tconst}`
+        — generation + tconst, never rank alone (ranks can legitimately
+        differ between Current and Shadow for the same title)."""
+        source = _source()
+        assert 'const key = `${keyPrefix}:${result.tconst}`;' in source
 
 
 # ── Issue C: vector diagnostics visible by default ──────────────────

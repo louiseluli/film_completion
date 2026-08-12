@@ -53,6 +53,12 @@ export default function LabFeatures() {
   // once). A Set of "current:tconst" / "shadow:tconst" keys, each toggled
   // independently.
   const [expandedKeys, setExpandedKeys] = useState(() => new Set());
+  // R4-2C.2B.2C.1: a SEPARATE Set for the nested "Full component
+  // breakdown" disclosure inside each row — independent of whether the
+  // outer row itself is expanded, so bulk controls can target either
+  // level without conflating "show the row" and "show every component
+  // line inside every row".
+  const [expandedBreakdowns, setExpandedBreakdowns] = useState(() => new Set());
 
   // R4-2C.2B.2B: this is the Advanced/Lab diagnostic page — vector
   // diagnostics (dimension/norm/zero-evidence) should be visible by
@@ -112,6 +118,7 @@ export default function LabFeatures() {
   useEffect(() => {
     if (!selectedTconst) return;
     setExpandedKeys(new Set());
+    setExpandedBreakdowns(new Set());
     setTitleLoading(true);
     getLabTitleInspector(selectedTconst, selectedBuildId || null)
       .then(setTitleData)
@@ -281,18 +288,35 @@ export default function LabFeatures() {
           <div className="flex items-start justify-between gap-4 mb-1">
             <h2 className="font-display text-lg text-fc-text">Feature Ranking Preview</h2>
             {rankingData && !rankingData.error && (
-              <div className="flex items-center gap-3 flex-shrink-0">
+              <div className="flex items-center gap-3 flex-shrink-0 flex-wrap justify-end">
                 <button
                   onClick={() => setExpandedKeys(allRankingRowKeys(rankingData))}
                   className="text-xs text-fc-text-sec/70 hover:text-fc-text-sec underline"
                 >
-                  Expand all
+                  Expand all results
                 </button>
                 <button
                   onClick={() => setExpandedKeys(new Set())}
                   className="text-xs text-fc-text-sec/70 hover:text-fc-text-sec underline"
                 >
-                  Collapse all
+                  Collapse all results
+                </button>
+                <span className="text-fc-text-sec/30">|</span>
+                <button
+                  onClick={() => {
+                    const allKeys = allRankingRowKeys(rankingData);
+                    setExpandedKeys(allKeys);
+                    setExpandedBreakdowns(allKeys);
+                  }}
+                  className="text-xs text-fc-text-sec/70 hover:text-fc-text-sec underline"
+                >
+                  Expand all breakdowns
+                </button>
+                <button
+                  onClick={() => setExpandedBreakdowns(new Set())}
+                  className="text-xs text-fc-text-sec/70 hover:text-fc-text-sec underline"
+                >
+                  Collapse all breakdowns
                 </button>
               </div>
             )}
@@ -317,6 +341,8 @@ export default function LabFeatures() {
               hasShadow={hasShadow}
               expandedKeys={expandedKeys}
               setExpandedKeys={setExpandedKeys}
+              expandedBreakdowns={expandedBreakdowns}
+              setExpandedBreakdowns={setExpandedBreakdowns}
             />
           )}
           {rankingData?.error && <p className="text-fc-red text-sm">{rankingData.error}</p>}
@@ -512,7 +538,9 @@ function allRankingRowKeys(rankingData) {
   return keys;
 }
 
-function RankingComparison({ data, hasShadow, expandedKeys, setExpandedKeys }) {
+function RankingComparison({
+  data, hasShadow, expandedKeys, setExpandedKeys, expandedBreakdowns, setExpandedBreakdowns,
+}) {
   const { current, shadow, comparison } = data;
   const comparisonByTconst = new Map((comparison?.comparisons || []).map(c => [c.tconst, c]));
 
@@ -533,6 +561,8 @@ function RankingComparison({ data, hasShadow, expandedKeys, setExpandedKeys }) {
                 hasShadow={hasShadow}
                 expandedKeys={expandedKeys}
                 setExpandedKeys={setExpandedKeys}
+                expandedBreakdowns={expandedBreakdowns}
+                setExpandedBreakdowns={setExpandedBreakdowns}
               />
             ))}
             {current?.results?.length === 0 && (
@@ -560,6 +590,8 @@ function RankingComparison({ data, hasShadow, expandedKeys, setExpandedKeys }) {
                 hasShadow={hasShadow}
                 expandedKeys={expandedKeys}
                 setExpandedKeys={setExpandedKeys}
+                expandedBreakdowns={expandedBreakdowns}
+                setExpandedBreakdowns={setExpandedBreakdowns}
               />
             ))}
             {shadow?.results?.length === 0 && (
@@ -572,14 +604,27 @@ function RankingComparison({ data, hasShadow, expandedKeys, setExpandedKeys }) {
   );
 }
 
-function RankingRow({ keyPrefix, result, delta, hasShadow, expandedKeys, setExpandedKeys }) {
+function RankingRow({
+  keyPrefix, result, delta, hasShadow, expandedKeys, setExpandedKeys,
+  expandedBreakdowns, setExpandedBreakdowns,
+}) {
   const key = `${keyPrefix}:${result.tconst}`;
   const expanded = expandedKeys.has(key);
+  const breakdownExpanded = expandedBreakdowns.has(key);
   function toggle() {
     setExpandedKeys(prev => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
+      return next;
+    });
+  }
+  function handleBreakdownToggle(e) {
+    const isOpen = e.target.open;
+    setExpandedBreakdowns(prev => {
+      const next = new Set(prev);
+      if (isOpen) next.add(key);
+      else next.delete(key);
       return next;
     });
   }
@@ -630,7 +675,7 @@ function RankingRow({ keyPrefix, result, delta, hasShadow, expandedKeys, setExpa
               </ul>
             </div>
           )}
-          <details>
+          <details open={breakdownExpanded} onToggle={handleBreakdownToggle}>
             <summary className="cursor-pointer text-fc-text-sec/70 hover:text-fc-text-sec">
               Full component breakdown
             </summary>
