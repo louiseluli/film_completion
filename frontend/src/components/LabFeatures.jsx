@@ -1,0 +1,569 @@
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import {
+  getLabFeaturePreviewStatus,
+  getLabTitleInspector,
+  getLabRankingPreview,
+  searchTitle,
+} from "../api";
+
+/**
+ * Advanced / Lab -> Feature Preview (R4-2C.2A).
+ *
+ * Read-only diagnostic surface: compares the current legacy feature
+ * store against a validated COMPLETE shadow build, side by side.
+ * Never active before any shadow generation exists — every section
+ * degrades to a clear "not available yet" state rather than an error.
+ */
+
+const CORE_ORDER = ["genre", "keyword", "text", "metadata", "mood", "quality", "person"];
+const EXCLUDED_ORDER = ["watch2vec", "nn_embedding"];
+// Two distinct key vocabularies map to these same human labels:
+// the manifest/component-diagnostics API uses "nn_embedding", while the
+// ranking breakdown (scorers.ScorerRegistry) uses the scorer registry's
+// own name "nn" for the exact same component — see scorers.NNScorer
+// (name="nn", column="nn_embedding"). Both must resolve to the SAME
+// label, and "nn" must never collide with "watch2vec"'s label (R4-2C.2A
+// browser-QA finding: it previously did, showing "Watch2Vec" twice in
+// the component breakdown — the second one was actually NN/Autoencoder).
+const COMPONENT_LABELS = {
+  genre: "Genre", keyword: "Keywords", text: "Text", metadata: "Metadata",
+  mood: "Mood", quality: "Quality", person: "People",
+  watch2vec: "Watch2Vec",
+  nn: "NN / Autoencoder", nn_embedding: "NN / Autoencoder",
+};
+
+export default function LabFeatures() {
+  const [status, setStatus] = useState(null);
+  const [statusError, setStatusError] = useState(null);
+  const [selectedBuildId, setSelectedBuildId] = useState("");
+
+  const [query, setQuery] = useState("");
+  const [searchResults, setSearchResults] = useState([]);
+  const debounceRef = useRef(null);
+
+  const [selectedTconst, setSelectedTconst] = useState(null);
+  const [titleData, setTitleData] = useState(null);
+  const [titleLoading, setTitleLoading] = useState(false);
+
+  const [rankingData, setRankingData] = useState(null);
+  const [rankingLoading, setRankingLoading] = useState(false);
+  const [expandedKey, setExpandedKey] = useState(null);
+
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
+  useEffect(() => {
+    getLabFeaturePreviewStatus()
+      .then(setStatus)
+      .catch(e => setStatusError(e.message));
+  }, []);
+
+  const doSearch = useCallback(async q => {
+    if (q.length < 2) {
+      setSearchResults([]);
+      return;
+    }
+    try {
+      const data = await searchTitle(q);
+      setSearchResults(data.results || []);
+    } catch {
+      setSearchResults([]);
+    }
+  }, []);
+
+  function handleQueryChange(e) {
+    const val = e.target.value;
+    setQuery(val);
+    clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => doSearch(val), 220);
+  }
+
+  function selectTitle(t) {
+    setSelectedTconst(t.tconst);
+    setQuery(t.primaryTitle);
+    setSearchResults([]);
+  }
+
+  useEffect(() => {
+    if (!selectedTconst) return;
+    setExpandedKey(null);
+    setTitleLoading(true);
+    getLabTitleInspector(selectedTconst, selectedBuildId || null)
+      .then(setTitleData)
+      .catch(e => setTitleData({ error: e.message }))
+      .finally(() => setTitleLoading(false));
+    setRankingLoading(true);
+    getLabRankingPreview(selectedTconst, { buildId: selectedBuildId || null, n: 8 })
+      .then(setRankingData)
+      .catch(e => setRankingData({ error: e.message }))
+      .finally(() => setRankingLoading(false));
+  }, [selectedTconst, selectedBuildId]);
+
+  const selectableBuilds = (status?.builds || []).filter(b => b.selectable);
+  const hasShadow = !!selectedBuildId;
+  const selectedBuildSummary = selectableBuilds.find(b => b.buildId === selectedBuildId)?.summary;
+
+  return (
+    <div className="animate-fade-in-up space-y-8 pb-16">
+      {/* ─── Header ─── */}
+      <div>
+        <h1 className="font-display text-3xl text-fc-text">Feature Preview</h1>
+        <p className="text-fc-text-sec mt-1 max-w-2xl">
+          Compare the current feature store with a shadow generation before anything becomes active.
+        </p>
+        <div className="mt-4 bg-fc-amber/10 border border-fc-amber/40 rounded-lg px-4 py-2.5 inline-flex flex-wrap items-center gap-2">
+          <span className="text-fc-amber font-semibold text-sm tracking-wide">PREVIEW ONLY</span>
+          <span className="text-fc-text-sec text-sm">— does not change the active recommendation system</span>
+        </div>
+      </div>
+
+      {/* ─── Section 1: Build status ─── */}
+      <section className="bg-fc-card border border-fc-border rounded-xl p-5">
+        <h2 className="font-display text-lg text-fc-text mb-3">Build status</h2>
+        {statusError && (
+          <p className="text-fc-red text-sm">Could not load feature-store status: {statusError}</p>
+        )}
+        {status && (
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div className="bg-fc-bg-sec border border-fc-border rounded-lg p-4">
+              <div className="text-xs uppercase tracking-wide text-fc-text-sec/70 mb-1">Current</div>
+              <div className="text-fc-text font-medium">{status.legacy.label}</div>
+              <div className="text-sm text-fc-text-sec mt-1">
+                {status.legacy.rowCount.toLocaleString()} titles · legacy / unmanifested
+              </div>
+            </div>
+            <div className="bg-fc-bg-sec border border-fc-border rounded-lg p-4">
+              <div className="text-xs uppercase tracking-wide text-fc-text-sec/70 mb-1">Shadow</div>
+              {selectableBuilds.length === 0 ? (
+                <>
+                  <div className="text-fc-text mt-0.5">No shadow generation exists yet.</div>
+                  <p className="text-xs text-fc-text-sec/70 mt-1.5">
+                    The current application is still using the legacy feature store. This is
+                    expected before the controlled shadow-build phase.
+                  </p>
+                </>
+              ) : (
+                <select
+                  value={selectedBuildId}
+                  onChange={e => setSelectedBuildId(e.target.value)}
+                  className="w-full bg-fc-bg border border-fc-border rounded px-2 py-1.5 text-sm text-fc-text mt-1 focus:outline-none focus:border-fc-gold/50"
+                >
+                  <option value="">— none (legacy only) —</option>
+                  {selectableBuilds.map(b => (
+                    <option key={b.buildId} value={b.buildId}>
+                      {b.buildId} · {b.rowCount?.toLocaleString()} titles · {b.createdAt}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </div>
+        )}
+        {status && status.builds.length > 0 && (
+          <details className="mt-3 text-xs text-fc-text-sec">
+            <summary className="cursor-pointer hover:text-fc-text transition-colors">
+              Build history ({status.builds.length})
+            </summary>
+            <ul className="mt-2 space-y-1">
+              {status.builds.map(b => (
+                <li key={b.buildId}>
+                  <span className="font-mono">{b.buildId}</span> — {b.status}
+                  {b.failureReason ? `: ${b.failureReason}` : ""}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </section>
+
+      {/* ─── Section 2: Feature health ─── */}
+      {status && (
+        <section className="bg-fc-card border border-fc-border rounded-xl p-5">
+          <h2 className="font-display text-lg text-fc-text mb-3">Feature health</h2>
+          <FeatureHealthTable
+            legacy={status.legacy}
+            shadowSummary={selectedBuildSummary}
+            hasShadow={hasShadow}
+          />
+          <p className="text-xs text-fc-text-sec/70 mt-3">
+            Taste-cluster redesign is a later phase and is not part of this preview.
+          </p>
+        </section>
+      )}
+
+      {/* ─── Section 3: Movie inspector ─── */}
+      <section className="bg-fc-card border border-fc-border rounded-xl p-5">
+        <h2 className="font-display text-lg text-fc-text mb-3">Movie inspector</h2>
+        <div className="relative max-w-md">
+          <input
+            type="text"
+            value={query}
+            onChange={handleQueryChange}
+            placeholder="Search a movie…"
+            aria-label="Search a movie to inspect"
+            className="w-full bg-fc-bg-sec border border-fc-border rounded-lg px-4 py-2.5
+                       text-fc-text placeholder:text-fc-text-sec/50
+                       focus:outline-none focus:border-fc-gold/50 transition-colors"
+          />
+          {searchResults.length > 0 && (
+            <ul className="absolute z-40 left-0 right-0 mt-1 bg-fc-card border border-fc-border rounded-lg shadow-xl max-h-72 overflow-auto">
+              {searchResults.map(t => (
+                <li
+                  key={t.tconst}
+                  onClick={() => selectTitle(t)}
+                  className="px-4 py-2 text-sm cursor-pointer hover:bg-fc-card-hover border-b border-fc-border/30 last:border-b-0"
+                >
+                  <span className="text-fc-text">{t.primaryTitle}</span>
+                  <span className="text-fc-text-sec/60 ml-2">{t.startYear || ""}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {!selectedTconst && (
+          <p className="text-sm text-fc-text-sec/60 mt-4">
+            Search for a movie you know well to see how its features compare.
+          </p>
+        )}
+
+        {selectedTconst && (
+          <div className="mt-5">
+            {titleLoading && <p className="text-fc-text-sec text-sm">Loading…</p>}
+            {titleData && !titleData.error && (
+              <TitleInspectorCard data={titleData} hasShadow={hasShadow} showAdvanced={showAdvanced} />
+            )}
+            {titleData?.error && <p className="text-fc-red text-sm">{titleData.error}</p>}
+          </div>
+        )}
+      </section>
+
+      {/* ─── Section 4: Feature Ranking Preview ─── */}
+      {selectedTconst && (
+        <section className="bg-fc-card border border-fc-border rounded-xl p-5">
+          <h2 className="font-display text-lg text-fc-text mb-1">Feature Ranking Preview</h2>
+          <p className="text-xs text-fc-text-sec/70 mb-4 max-w-2xl">
+            Title Similarity — an A/B diagnostic for feature representations, using the same
+            scoring machinery as the title-detail "similar titles" list. This is <strong>not</strong>{" "}
+            the full Home recommendation feed (no diversity re-rank, no popularity de-bias, no
+            themed sections).
+          </p>
+          {rankingLoading && <p className="text-fc-text-sec text-sm">Computing…</p>}
+          {rankingData && !rankingData.error && (
+            <RankingComparison
+              data={rankingData}
+              hasShadow={hasShadow}
+              expandedKey={expandedKey}
+              setExpandedKey={setExpandedKey}
+            />
+          )}
+          {rankingData?.error && <p className="text-fc-red text-sm">{rankingData.error}</p>}
+        </section>
+      )}
+
+      {/* ─── Section 5: Advanced details toggle ─── */}
+      {(titleData || rankingData) && (
+        <div className="flex items-center justify-between">
+          <button
+            onClick={() => setShowAdvanced(s => !s)}
+            className="text-xs text-fc-text-sec/70 hover:text-fc-text-sec underline"
+          >
+            {showAdvanced ? "Hide" : "Show"} advanced details
+          </button>
+          {showAdvanced && selectedBuildSummary && (
+            <span className="text-xs text-fc-text-sec/60 font-mono">
+              build={selectedBuildId} · contract={selectedBuildSummary.builderContractId} · fp={selectedBuildSummary.fingerprintShort}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Feature health matrix ───
+
+function FeatureHealthTable({ legacy, shadowSummary, hasShadow }) {
+  const rows = [...CORE_ORDER, ...EXCLUDED_ORDER];
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="text-left text-fc-text-sec/70 text-xs uppercase tracking-wide">
+            <th className="pb-2 pr-4 font-medium">Component</th>
+            <th className="pb-2 pr-4 font-medium">Current</th>
+            <th className="pb-2 font-medium">Shadow</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(name => {
+            const legacyComp = legacy.components[name];
+            const shadowComp = shadowSummary?.components?.[name];
+            const isExcludedComponent = name === "watch2vec" || name === "nn_embedding";
+            return (
+              <tr key={name} className="border-t border-fc-border/40">
+                <td className="py-2 pr-4 text-fc-text">{COMPONENT_LABELS[name]}</td>
+                <td className="py-2 pr-4">
+                  {legacyComp?.available ? (
+                    <span className="text-fc-green">
+                      ✓{legacyComp.dimension ? ` ${legacyComp.dimension}d` : ""}
+                    </span>
+                  ) : (
+                    <span className="text-fc-text-sec/50">—</span>
+                  )}
+                </td>
+                <td className="py-2">
+                  {!hasShadow ? (
+                    <span className="text-fc-text-sec/50">—</span>
+                  ) : isExcludedComponent ? (
+                    <span className="text-fc-text-sec/70 italic text-xs">
+                      Excluded from this core shadow generation
+                    </span>
+                  ) : shadowComp?.available ? (
+                    <span className="text-fc-green">
+                      ✓{shadowComp.dimension ? ` ${shadowComp.dimension}d` : ""}
+                    </span>
+                  ) : (
+                    <span className="text-fc-text-sec/50">—</span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ─── Movie inspector ───
+
+function TitleInspectorCard({ data, hasShadow, showAdvanced }) {
+  const { movie, current, shadow, shadowError } = data;
+  return (
+    <div>
+      <div className="flex items-center gap-4 mb-4">
+        {movie?.posterUrl ? (
+          <img src={movie.posterUrl} alt="" className="w-16 h-24 object-cover rounded flex-shrink-0" />
+        ) : (
+          <div className="w-16 h-24 bg-fc-bg-sec rounded flex items-center justify-center text-2xl flex-shrink-0">
+            🎬
+          </div>
+        )}
+        <div className="min-w-0">
+          <div className="font-display text-lg text-fc-text truncate">{movie?.primaryTitle}</div>
+          <div className="text-sm text-fc-text-sec">
+            {movie?.startYear} · {movie?.titleType}
+            {movie?.isWatched && <span className="ml-2 text-fc-green">Watched</span>}
+          </div>
+          {movie?.genres?.length > 0 && (
+            <div className="flex flex-wrap gap-1 mt-1">
+              {movie.genres.map(g => (
+                <span
+                  key={g}
+                  className="text-[10px] bg-fc-bg-sec border border-fc-border rounded px-1.5 py-0.5 text-fc-text-sec"
+                >
+                  {g}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="grid sm:grid-cols-2 gap-4">
+        <ComponentDiagnosticsColumn title="Current (legacy)" components={current?.components} showAdvanced={showAdvanced} />
+        {hasShadow ? (
+          shadowError ? (
+            <div className="bg-fc-bg-sec border border-fc-border rounded-lg p-3 text-sm text-fc-text-sec self-start">
+              {shadowError}
+            </div>
+          ) : shadow ? (
+            <ComponentDiagnosticsColumn title="Shadow" components={shadow.components} showAdvanced={showAdvanced} />
+          ) : (
+            <div className="bg-fc-bg-sec border border-fc-border rounded-lg p-3 text-sm text-fc-text-sec self-start">
+              Available after shadow build.
+            </div>
+          )
+        ) : (
+          <div className="bg-fc-bg-sec border border-fc-border rounded-lg p-3 text-sm text-fc-text-sec/70 italic self-start">
+            Build a validated shadow generation to compare.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ComponentDiagnosticsColumn({ title, components, showAdvanced }) {
+  if (!components) return null;
+  return (
+    <div className="bg-fc-bg-sec border border-fc-border rounded-lg p-3">
+      <div className="text-xs uppercase tracking-wide text-fc-text-sec/70 mb-2">{title}</div>
+      <ul className="space-y-1 text-sm">
+        {[...CORE_ORDER, ...EXCLUDED_ORDER].map(name => {
+          const c = components[name];
+          if (!c) return null;
+          return (
+            <li key={name} className="flex justify-between items-baseline gap-2">
+              <span className="text-fc-text-sec">{COMPONENT_LABELS[name]}</span>
+              <span className="text-right">
+                {c.available === false && c.reason === "excluded_from_this_shadow_generation" ? (
+                  <span className="text-fc-text-sec/60 italic text-xs">excluded from this build</span>
+                ) : c.available ? (
+                  name === "person" ? (
+                    <span className="text-fc-text">{c.count} people</span>
+                  ) : (
+                    <span className="text-fc-text">
+                      {c.dimension != null ? `${c.dimension}d` : ""}
+                      {c.isZero && <span className="text-fc-amber/80 text-xs ml-1">zero evidence</span>}
+                      {showAdvanced && c.l2Norm != null && (
+                        <span className="text-fc-text-sec/50 text-xs ml-1">‖v‖={c.l2Norm}</span>
+                      )}
+                    </span>
+                  )
+                ) : (
+                  <span className="text-fc-text-sec/50">no evidence</span>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+// ─── Feature Ranking Preview ───
+
+function RankingComparison({ data, hasShadow, expandedKey, setExpandedKey }) {
+  const { current, shadow, comparison } = data;
+  const comparisonByTconst = new Map((comparison?.comparisons || []).map(c => [c.tconst, c]));
+
+  return (
+    <div className="grid sm:grid-cols-2 gap-4">
+      <div>
+        <div className="text-xs uppercase tracking-wide text-fc-text-sec/70 mb-2">Current</div>
+        {current?.available === false ? (
+          <p className="text-sm text-fc-text-sec/70">{current.reason}</p>
+        ) : (
+          <ol className="space-y-1">
+            {(current?.results || []).map(r => (
+              <RankingRow
+                key={r.tconst}
+                keyPrefix="current"
+                result={r}
+                delta={comparisonByTconst.get(r.tconst)}
+                hasShadow={hasShadow}
+                expandedKey={expandedKey}
+                setExpandedKey={setExpandedKey}
+              />
+            ))}
+            {current?.results?.length === 0 && (
+              <li className="text-sm text-fc-text-sec/60">No unwatched candidates found.</li>
+            )}
+          </ol>
+        )}
+      </div>
+      <div>
+        <div className="text-xs uppercase tracking-wide text-fc-text-sec/70 mb-2">Shadow</div>
+        {!hasShadow ? (
+          <p className="text-sm text-fc-text-sec/70 italic">
+            Build a validated shadow generation to compare.
+          </p>
+        ) : shadow?.available === false ? (
+          <p className="text-sm text-fc-text-sec/70">{shadow.reason}</p>
+        ) : (
+          <ol className="space-y-1">
+            {(shadow?.results || []).map(r => (
+              <RankingRow
+                key={r.tconst}
+                keyPrefix="shadow"
+                result={r}
+                delta={comparisonByTconst.get(r.tconst)}
+                hasShadow={hasShadow}
+                expandedKey={expandedKey}
+                setExpandedKey={setExpandedKey}
+              />
+            ))}
+            {shadow?.results?.length === 0 && (
+              <li className="text-sm text-fc-text-sec/60">No unwatched candidates found.</li>
+            )}
+          </ol>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RankingRow({ keyPrefix, result, delta, hasShadow, expandedKey, setExpandedKey }) {
+  const key = `${keyPrefix}:${result.tconst}`;
+  const expanded = expandedKey === key;
+  return (
+    <li className="border border-fc-border/40 rounded-lg overflow-hidden">
+      <button
+        onClick={() => setExpandedKey(k => (k === key ? null : key))}
+        className="w-full text-left px-3 py-2 flex items-center justify-between gap-2 hover:bg-fc-card-hover transition-colors"
+      >
+        <span className="flex items-center gap-2 min-w-0">
+          <span className="text-fc-text-sec/50 text-xs w-5 flex-shrink-0">#{result.rank}</span>
+          <span className="text-fc-text text-sm truncate">
+            {result.title?.primaryTitle || result.tconst}
+          </span>
+        </span>
+        <span className="flex items-center gap-2 flex-shrink-0">
+          {delta?.status === "new_in_shadow_top_n" && keyPrefix === "shadow" && (
+            <span className="text-fc-green text-xs">new</span>
+          )}
+          {delta?.status === "dropped_from_shadow_top_n" && keyPrefix === "current" && hasShadow && (
+            <span className="text-fc-text-sec/60 text-xs">dropped</span>
+          )}
+          {delta?.status === "moved" && delta.delta != null && (
+            <span className={`text-xs ${delta.delta > 0 ? "text-fc-green" : "text-fc-red"}`}>
+              {delta.delta > 0 ? "↑" : "↓"}
+              {Math.abs(delta.delta)}
+            </span>
+          )}
+          <span className="text-fc-text-sec/60 text-xs">{expanded ? "▲" : "▼"}</span>
+        </span>
+      </button>
+      {expanded && (
+        <div className="px-3 py-2 bg-fc-bg-sec border-t border-fc-border/40 text-xs space-y-2">
+          <div className="text-fc-text-sec">
+            ranking score: <span className="text-fc-text">{result.score}</span>{" "}
+            <span className="text-fc-text-sec/50">
+              (scores from different feature generations are not calibrated and should not be
+              compared as percentages)
+            </span>
+          </div>
+          {result.topReasons?.length > 0 && (
+            <div>
+              <div className="text-fc-text-sec/70 uppercase tracking-wide mb-1">Top reasons</div>
+              <ul className="list-disc list-inside text-fc-text">
+                {result.topReasons.map(r => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <details>
+            <summary className="cursor-pointer text-fc-text-sec/70 hover:text-fc-text-sec">
+              Full component breakdown
+            </summary>
+            <ul className="mt-1 space-y-0.5">
+              {result.breakdown.map(e => (
+                <li key={e.name} className="flex justify-between">
+                  <span className="text-fc-text-sec">{COMPONENT_LABELS[e.name] || e.name}</span>
+                  <span className="text-fc-text-sec/80">
+                    {e.available === false
+                      ? "excluded from build"
+                      : `sim ${e.similarity} · contributed ${e.contribution}`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </div>
+      )}
+    </li>
+  );
+}

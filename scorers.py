@@ -240,6 +240,65 @@ class ScorerRegistry:
             return 0.0
         return total_score / total_weight
 
+    def compute_breakdown(
+        self,
+        query_feat: dict,
+        candidate_feat: dict,
+        weights: dict[str, float],
+        unavailable_components: set[str] | None = None,
+    ) -> list[dict]:
+        """Same computation as `compute()`, but returns a per-component
+        breakdown instead of only the combined score — for deterministic
+        "why this result" explanation UIs (R4-2C.2A). Mirrors `compute()`'s
+        exact branching (same `has_data` check, same weight accumulation)
+        so `sum(e["contribution"] for e in result)` equals what
+        `compute()` would return for the same inputs. Never called by the
+        production scoring path — `compute()`/`batch_compute()` are
+        unchanged by this addition."""
+        unavailable = unavailable_components or set()
+        entries: list[dict] = []
+        total_weight = 0.0
+
+        for name, weight in weights.items():
+            if weight <= 0 or name not in self._scorers:
+                continue
+            if name in unavailable:
+                entries.append({
+                    "name": name, "available": False,
+                    "reason": "unavailable_for_build",
+                    "similarity": None, "weight": weight, "countedInScore": False,
+                })
+                continue
+            scorer = self._scorers[name]
+            s = scorer.score(query_feat, candidate_feat)
+            counted = False
+            if s > 0:
+                total_weight += weight
+                counted = True
+            else:
+                has_data = True
+                if isinstance(scorer, BaseVectorScorer):
+                    q_blob = query_feat.get(scorer.col)
+                    c_blob = candidate_feat.get(scorer.col)
+                    if q_blob is None or c_blob is None:
+                        has_data = False
+                if has_data:
+                    total_weight += weight
+                    counted = True
+            entries.append({
+                "name": name, "available": True, "similarity": round(s, 4),
+                "weight": weight, "countedInScore": counted,
+            })
+
+        for e in entries:
+            if e["available"] and e["countedInScore"] and total_weight > 0:
+                e["effectiveWeight"] = round(e["weight"] / total_weight, 4)
+                e["contribution"] = round((e["similarity"] * e["weight"]) / total_weight, 4)
+            else:
+                e["effectiveWeight"] = 0.0
+                e["contribution"] = 0.0
+        return entries
+
     def batch_compute(
         self,
         query_feat: dict,

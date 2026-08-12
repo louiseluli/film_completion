@@ -30,8 +30,19 @@ from pydantic import BaseModel
 from config import DB_PATH, MOOD_KEYWORD_GROUPS, TMDB_IMAGE_BASE, USER_CSV_PATH
 from db_lifecycle import shared_database_access
 from db_migrations import apply_migrations
+from pipeline.feature_lab import (
+    LabBuildNotAvailableError,
+    compare_rankings,
+    describe_title_components,
+    get_legacy_store_summary,
+    get_shadow_store_summary,
+    list_shadow_builds,
+    rank_title_similarity,
+    resolve_legacy_target,
+    resolve_shadow_target,
+)
 from presets import list_presets
-from recommender import get_personalised_recommendations, get_similar
+from recommender import _load_title_info, get_personalised_recommendations, get_similar
 from watched_csv import (
     ImportConflictError,
     MalformedCsvError,
@@ -92,6 +103,29 @@ def get_db():
     conn = sqlite3.connect(DB_PATH)
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA busy_timeout = 30000")
+    conn.row_factory = sqlite3.Row
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+@contextmanager
+def get_lab_db():
+    """Context manager for the /api/lab/... (R4-2C.2A.1) read-only
+    surface. Unlike `get_db()`, this never executes `PRAGMA
+    journal_mode = WAL` (a write-capable statement — it can touch the
+    DB file's header/mode bits) or any other write-capable setup.
+
+    Opened via the SQLite URI `mode=ro` flag — genuinely read-only at
+    the OS/SQLite level, not merely "a connection I promise not to
+    write with" — plus `PRAGMA query_only=ON` as an explicit second
+    belt: any write attempt through this connection raises
+    `sqlite3.OperationalError` before it could ever reach the file.
+    No migrations, no schema installers, no write initialization of
+    any kind happen on this path."""
+    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+    conn.execute("PRAGMA query_only=ON")
     conn.row_factory = sqlite3.Row
     try:
         yield conn
@@ -2722,3 +2756,124 @@ def save_note(tconst: str, body: NoteRequest) -> dict:
         )
         conn.commit()
     return {"tconst": tconst, "note": body.note.strip()}
+
+
+# ─────────────────────────────────────────────────────────
+# Lab (read-only) — R4-2C.2A Feature Preview
+#
+# Every handler in this section is READ ONLY: no conn.commit() anywhere
+# below. Never installs the feature-store schema, never creates a shadow
+# table, never runs a shadow build, never marks anything ACTIVE. The
+# browser only ever supplies a `build_id`; table names are always
+# resolved server-side via pipeline.feature_lab's validated
+# FeatureStoreTarget helpers, never accepted as raw request text.
+# ─────────────────────────────────────────────────────────
+
+@app.get("/api/lab/feature-preview/status")
+def lab_feature_preview_status() -> dict:
+    """Current legacy store summary + (if a feature-store schema has
+    ever been installed) the list of shadow builds. Returns a normal,
+    useful response — never a 500/stack-trace — when no feature_builds
+    table exists yet, which is production's current, expected state."""
+    with get_lab_db() as conn:
+        legacy = get_legacy_store_summary(conn)
+        builds = list_shadow_builds(conn)
+        schema_installed = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='feature_builds'"
+        ).fetchone() is not None
+
+        enriched_builds = []
+        for b in builds:
+            summary = None
+            if b["selectable"]:
+                try:
+                    _, manifest = resolve_shadow_target(conn, b["buildId"])
+                    summary = get_shadow_store_summary(manifest, b)
+                except LabBuildNotAvailableError:
+                    summary = None
+            enriched_builds.append({**b, "summary": summary})
+
+    return {
+        "legacy": legacy,
+        "featureStoreSchemaInstalled": schema_installed,
+        "builds": enriched_builds,
+    }
+
+
+@app.get("/api/lab/feature-preview/title/{tconst}")
+def lab_feature_preview_title(tconst: str, build_id: str | None = Query(None)) -> dict:
+    """Per-component feature diagnostics for one title: current legacy
+    store always, plus a validated COMPLETE shadow build if `build_id`
+    is supplied and resolves. An invalid/not-yet-COMPLETE/unknown
+    `build_id` returns a `shadowError` string, not a 500."""
+    with get_lab_db() as conn:
+        title_row = conn.execute("SELECT tconst FROM titles WHERE tconst = ?", (tconst,)).fetchone()
+        if not title_row:
+            raise HTTPException(404, f"Title {tconst} not found.")
+
+        movie = _load_title_info(conn, [tconst]).get(tconst)
+        current = describe_title_components(conn, tconst, target=resolve_legacy_target(), manifest=None)
+
+        shadow = None
+        shadow_error = None
+        if build_id:
+            try:
+                target, manifest = resolve_shadow_target(conn, build_id)
+                shadow = describe_title_components(conn, tconst, target=target, manifest=manifest)
+            except (LabBuildNotAvailableError, ValueError) as exc:
+                shadow_error = str(exc)
+
+    return {
+        "tconst": tconst,
+        "movie": movie,
+        "current": current,
+        "shadow": shadow,
+        "shadowError": shadow_error,
+    }
+
+
+@app.get("/api/lab/feature-preview/ranking")
+def lab_feature_preview_ranking(
+    tconst: str = Query(...),
+    build_id: str | None = Query(None),
+    n: int = Query(10, ge=1, le=25),
+    preset: str = Query("default"),
+) -> dict:
+    """Title Similarity Feature Ranking Preview: current legacy ranking
+    always, plus a shadow-store ranking + rank-delta comparison if
+    `build_id` resolves to a validated COMPLETE build. This is an A/B
+    diagnostic for feature representations using the same scorer
+    machinery as `/api/title/{tconst}/similar` — explicitly NOT the full
+    Home recommendation feed (no MMR re-rank, no popularity de-bias, no
+    themed sections)."""
+    with get_lab_db() as conn:
+        title_row = conn.execute("SELECT tconst FROM titles WHERE tconst = ?", (tconst,)).fetchone()
+        if not title_row:
+            raise HTTPException(404, f"Title {tconst} not found.")
+
+        current = rank_title_similarity(
+            conn, tconst, target=resolve_legacy_target(), manifest=None, n=n, preset=preset,
+        )
+
+        shadow = None
+        shadow_error = None
+        comparison = None
+        if build_id:
+            try:
+                target, manifest = resolve_shadow_target(conn, build_id)
+                shadow = rank_title_similarity(
+                    conn, tconst, target=target, manifest=manifest, n=n, preset=preset,
+                )
+                if current.get("available") and shadow.get("available"):
+                    comparison = compare_rankings(current["results"], shadow["results"])
+            except (LabBuildNotAvailableError, ValueError) as exc:
+                shadow_error = str(exc)
+
+    return {
+        "tconst": tconst,
+        "preset": preset,
+        "current": current,
+        "shadow": shadow,
+        "shadowError": shadow_error,
+        "comparison": comparison,
+    }

@@ -218,3 +218,20 @@ export function discover(filters = {}) {
 export function searchKeywords(q, signal) {
   return request(`${BASE}/keywords/search?q=${encodeURIComponent(q)}`, { signal });
 }
+
+// ─── Lab / Feature Preview (read-only, R4-2C.2A) ───
+
+export function getLabFeaturePreviewStatus() {
+  return request(`${BASE}/lab/feature-preview/status`);
+}
+
+export function getLabTitleInspector(tconst, buildId = null) {
+  const params = buildId ? `?build_id=${encodeURIComponent(buildId)}` : "";
+  return request(`${BASE}/lab/feature-preview/title/${tconst}${params}`);
+}
+
+export function getLabRankingPreview(tconst, { buildId = null, n = 10, preset = "default" } = {}) {
+  const params = new URLSearchParams({ tconst, n, preset });
+  if (buildId) params.set("build_id", buildId);
+  return request(`${BASE}/lab/feature-preview/ranking?${params}`);
+}

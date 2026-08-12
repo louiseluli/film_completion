@@ -1,0 +1,437 @@
+"""
+pipeline/feature_lab.py — read-only support code for the Lab / Feature
+Preview UI (R4-2C.2A).
+
+Every function in this module is READ ONLY: no `INSERT`/`UPDATE`/
+`DELETE`/`CREATE`/`DROP`/`ALTER`, no `conn.commit()`. It never installs
+the feature-store schema, never creates a shadow table, never runs a
+shadow build, and never marks anything ACTIVE. It exists purely to let
+`/api/lab/...` describe the CURRENT legacy `title_features` store and,
+once one exists, a validated COMPLETE shadow build — side by side,
+without ever touching which table normal production code reads.
+
+Two explicit READ targets, never a swap:
+  - `resolve_legacy_target()`      -> FeatureStoreTarget.active()
+  - `resolve_shadow_target(...)`   -> a validated COMPLETE build's target
+
+Ranking reuses `recommender.py`'s existing candidate-preselection +
+feature-loading functions (parameterized by table name, R4-2C.2A) and
+`scorers.registry` (including the new `compute_breakdown()` — see
+scorers.py) — no second similarity formula.
+"""
+from __future__ import annotations
+
+import sqlite3
+
+import numpy as np
+
+from pipeline.feature_manifest import ComponentAvailability, FeatureBuildManifest
+from pipeline.feature_store_target import FeatureStoreTarget
+
+# ── Errors ───────────────────────────────────────────────────────────
+
+
+class LabBuildNotAvailableError(Exception):
+    """A requested shadow build_id does not resolve to a usable,
+    validated COMPLETE build with an existing target table."""
+
+
+# ── Shared helpers ───────────────────────────────────────────────────
+
+
+def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+        ).fetchone()
+        is not None
+    )
+
+
+# component name (as used in FeatureBuildManifest/legacy summary) ->
+# (scorer registry name, title_features BLOB column). "person" has no
+# BLOB column (JSON list in person_set) and is handled separately.
+_COMPONENT_TABLE = {
+    "genre": ("genre", "genre_vector"),
+    "keyword": ("keyword", "keyword_vector"),
+    "text": ("text", "text_embedding"),
+    "metadata": ("metadata", "metadata_vector"),
+    "mood": ("mood", "mood_vector"),
+    "quality": ("quality", "quality_vector"),
+    "watch2vec": ("watch2vec", "watch2vec"),
+    "nn_embedding": ("nn", "nn_embedding"),
+}
+# CORE order Louise should see components in (matches R4-2C's own
+# component ordering; watch2vec/nn_embedding last since they're the two
+# structurally-excluded-from-shadow components).
+COMPONENT_DISPLAY_ORDER = (
+    "genre", "keyword", "text", "metadata", "mood", "quality", "person",
+    "watch2vec", "nn_embedding",
+)
+
+
+# ── Store targets ────────────────────────────────────────────────────
+
+
+def resolve_legacy_target() -> FeatureStoreTarget:
+    return FeatureStoreTarget.active()
+
+
+def resolve_shadow_target(
+    conn: sqlite3.Connection, build_id: str,
+) -> tuple[FeatureStoreTarget, FeatureBuildManifest]:
+    """Validates `build_id`, requires a COMPLETE `feature_builds` row,
+    requires its target table to actually exist. Never accepts a raw
+    table name — the browser only ever supplies `build_id`."""
+    target = FeatureStoreTarget.shadow(build_id)  # raises ValueError on unsafe build_id
+
+    if not _table_exists(conn, "feature_builds"):
+        raise LabBuildNotAvailableError("no shadow generation exists yet")
+
+    row = conn.execute(
+        "SELECT status, manifest_json, target_table FROM feature_builds WHERE build_id = ?",
+        (build_id,),
+    ).fetchone()
+    if row is None:
+        raise LabBuildNotAvailableError(f"no build with build_id {build_id!r}")
+    if row["status"] != "COMPLETE":
+        raise LabBuildNotAvailableError(
+            f"build {build_id!r} is {row['status']}, not COMPLETE — only COMPLETE "
+            f"builds are selectable for preview"
+        )
+    if row["target_table"] != target.table_name:
+        raise LabBuildNotAvailableError(
+            f"build {build_id!r} target_table {row['target_table']!r} does not match "
+            f"the expected {target.table_name!r} — refusing to guess"
+        )
+    if not _table_exists(conn, target.table_name):
+        raise LabBuildNotAvailableError(
+            f"build {build_id!r} is COMPLETE but its table {target.table_name!r} is missing"
+        )
+    manifest = FeatureBuildManifest.from_json(row["manifest_json"])
+    return target, manifest
+
+
+# ── Status / build listing ───────────────────────────────────────────
+
+
+def list_shadow_builds(conn: sqlite3.Connection) -> list[dict]:
+    """READ ONLY. `[]` if `feature_builds` doesn't exist (today's normal
+    production state) — never auto-installs the schema to check."""
+    if not _table_exists(conn, "feature_builds"):
+        return []
+    rows = conn.execute(
+        "SELECT build_id, status, target_table, created_at, completed_at, "
+        "row_count, fingerprint, failure_reason FROM feature_builds "
+        "ORDER BY created_at DESC"
+    ).fetchall()
+    builds = []
+    for r in rows:
+        fingerprint = r["fingerprint"] or ""
+        builds.append({
+            "buildId": r["build_id"],
+            "status": r["status"],
+            "targetTable": r["target_table"],
+            "createdAt": r["created_at"],
+            "completedAt": r["completed_at"],
+            "rowCount": r["row_count"],
+            "fingerprintShort": fingerprint[:12],
+            "fingerprint": fingerprint,
+            "failureReason": r["failure_reason"],
+            "selectable": r["status"] == "COMPLETE",
+        })
+    return builds
+
+
+def get_legacy_store_summary(conn: sqlite3.Connection) -> dict:
+    """READ ONLY. Describes the CURRENT active `title_features` store as
+    it actually is: unmanifested, dimensions OBSERVED from stored BLOBs
+    (never a fabricated coordinate contract), one cheap `LIMIT 1`
+    existence probe per component rather than a full-table `COUNT`."""
+    row_count = conn.execute("SELECT COUNT(*) FROM title_features").fetchone()[0]
+    # A real MIN/MAX(built_at) requires a full-table scan (no index on
+    # built_at) — measured 17s against the live 1.6M-row production
+    # table. One sampled value is sufficient here: docs/
+    # CONTROLLER_HANDOFF.md §4 already established this is a single
+    # one-shot build timestamp shared by every row, never incrementally
+    # updated, so a genuine min != max range is not expected to exist.
+    built_at_sample = conn.execute(
+        "SELECT built_at FROM title_features LIMIT 1"
+    ).fetchone()
+    built_at_value = built_at_sample[0] if built_at_sample else None
+
+    components = {}
+    for name, (_, col) in _COMPONENT_TABLE.items():
+        sample = conn.execute(
+            f"SELECT {col} FROM title_features WHERE {col} IS NOT NULL LIMIT 1"
+        ).fetchone()
+        if sample is None or sample[0] is None:
+            components[name] = {"available": False, "dimension": None}
+        else:
+            components[name] = {
+                "available": True,
+                "dimension": len(sample[0]) // 4,  # stored float32
+            }
+    person_sample = conn.execute(
+        "SELECT 1 FROM title_features WHERE person_set IS NOT NULL AND person_set != '[]' LIMIT 1"
+    ).fetchone()
+    components["person"] = {"available": person_sample is not None, "dimension": None}
+
+    return {
+        "label": "Legacy / Active",
+        "tableName": "title_features",
+        "manifested": False,
+        "rowCount": row_count,
+        "builtAtSample": built_at_value,
+        "components": components,
+    }
+
+
+def get_shadow_store_summary(manifest: FeatureBuildManifest, build_row: dict) -> dict:
+    """Describes a validated COMPLETE shadow build using its own
+    manifest as the coordinate authority — never observed-from-BLOB
+    guessing like the legacy summary above."""
+    components = {}
+    for name in _COMPONENT_TABLE:
+        spec = manifest.component(name)
+        if spec is None:
+            components[name] = {"available": False, "dimension": None}
+            continue
+        components[name] = {
+            "available": spec.availability == ComponentAvailability.ENABLED,
+            "dimension": spec.expected_dim,
+            "disabled": spec.availability == ComponentAvailability.DISABLED,
+        }
+    person_spec = manifest.component("person")
+    components["person"] = {
+        "available": person_spec is not None and person_spec.availability == ComponentAvailability.ENABLED,
+        "dimension": None,
+    }
+    return {
+        "label": f"Shadow build {build_row['buildId']}",
+        "tableName": build_row["targetTable"],
+        "manifested": True,
+        "rowCount": build_row["rowCount"],
+        "builtAtRange": {"min": build_row["createdAt"], "max": build_row["completedAt"]},
+        "components": components,
+        "builderContractId": manifest.builder_contract_id,
+        "fingerprintShort": build_row["fingerprintShort"],
+    }
+
+
+# ── Title inspector ──────────────────────────────────────────────────
+
+
+def describe_title_components(
+    conn: sqlite3.Connection,
+    tconst: str,
+    *,
+    target: FeatureStoreTarget,
+    manifest: FeatureBuildManifest | None,
+) -> dict | None:
+    """READ ONLY. Per-component diagnostics for one title in one store.
+    `manifest=None` means the legacy/unmanifested store: dimensions are
+    OBSERVED from the stored BLOB, dtype assumed float32 (the only dtype
+    the legacy builder ever wrote), never a fabricated coordinate
+    vocabulary. `manifest` present (a shadow build) uses it as the
+    authority for availability/dimension/dtype, independent of what
+    happens to be stored for this one row."""
+    row = conn.execute(
+        f"""SELECT genre_vector, keyword_vector, text_embedding, metadata_vector,
+                   person_set, mood_vector, quality_vector, watch2vec, nn_embedding
+            FROM {target.table_name} WHERE tconst = ?""",
+        (tconst,),
+    ).fetchone()
+    if row is None:
+        return None
+
+    components = {}
+    for name, (_, col) in _COMPONENT_TABLE.items():
+        spec = manifest.component(name) if manifest is not None else None
+        if spec is not None and spec.availability != ComponentAvailability.ENABLED:
+            components[name] = {
+                "manifested": True,
+                "available": False,
+                "reason": "excluded_from_this_shadow_generation",
+                "expectedDimension": spec.expected_dim,
+            }
+            continue
+
+        blob = row[col]
+        dtype = np.dtype(spec.dtype) if spec is not None else np.dtype("float32")
+        entry: dict = {
+            "manifested": manifest is not None,
+            "expectedDimension": spec.expected_dim if spec is not None else None,
+            "dtype": str(dtype),
+        }
+        if blob is None:
+            entry.update({"available": False, "stored": False})
+        else:
+            arr = np.frombuffer(blob, dtype=dtype)
+            entry.update({
+                "available": True,
+                "stored": True,
+                "dimension": len(arr),
+                "isZero": bool(np.all(arr == 0)),
+                "isFinite": bool(np.all(np.isfinite(arr))),
+                "l2Norm": round(float(np.linalg.norm(arr)), 4),
+            })
+        components[name] = entry
+
+    ps_raw = row["person_set"]
+    if ps_raw:
+        import json
+        try:
+            persons = json.loads(ps_raw)
+        except (TypeError, ValueError):
+            persons = []
+    else:
+        persons = []
+    components["person"] = {
+        "manifested": manifest is not None,
+        "available": bool(persons),
+        "stored": ps_raw is not None,
+        "count": len(persons),
+    }
+
+    return {"tconst": tconst, "components": components}
+
+
+# ── Feature ranking preview ──────────────────────────────────────────
+
+# R4-2C.2A.1 (controller closure): "Top Reasons" copy must not overclaim
+# what these representations actually are. Per docs/CONTROLLER_HANDOFF.md
+# §8 P0.D/P0.E: watch2vec is deterministic genre co-occurrence +
+# TruncatedSVD — NOT a learned watch-behavior/viewing-pattern embedding;
+# nn_embedding is an autoencoder over genre+keyword+metadata — also not
+# a behavioral model. Neither is trained on chronological watch history.
+# This dict is explicit-by-key (never inferred from array position, rank,
+# or the frontend's separate technical display label — see
+# tests/test_lab_explanations.py) and is the ONLY place these phrases
+# live; the Advanced-details technical names ("Watch2Vec", "NN /
+# Autoencoder") are a completely separate, intentionally neutral label
+# set in frontend/src/components/LabFeatures.jsx and are unaffected.
+_COMPONENT_LABELS = {
+    "genre": "Similar genres", "keyword": "Similar keywords",
+    "text": "Strong text similarity", "metadata": "Similar metadata",
+    "mood": "Similar mood and tone", "quality": "Comparable quality signals",
+    "person": "Shared people signal",
+    "nn": "Similar autoencoder representation",
+    "watch2vec": "Similar genre-co-occurrence representation",
+}
+
+
+def unavailable_scorer_components_for(manifest: FeatureBuildManifest | None) -> set[str]:
+    """Scorer-name set of components a manifest marks non-ENABLED for
+    the whole build (DISABLED/UNAVAILABLE) — empty for the legacy
+    (unmanifested) store, which has no such build-wide gate."""
+    if manifest is None:
+        return set()
+    unavailable = set()
+    for component_name, (scorer_name, _) in _COMPONENT_TABLE.items():
+        spec = manifest.component(component_name)
+        if spec is not None and spec.availability != ComponentAvailability.ENABLED:
+            unavailable.add(scorer_name)
+    return unavailable
+
+
+def _top_reasons(breakdown: list[dict], limit: int = 3) -> list[str]:
+    positive = [
+        e for e in breakdown
+        if e.get("available") and e.get("countedInScore") and (e.get("similarity") or 0) > 0.15
+    ]
+    positive.sort(key=lambda e: e["contribution"], reverse=True)
+    return [_COMPONENT_LABELS.get(e["name"], e["name"]) for e in positive[:limit]]
+
+
+def rank_title_similarity(
+    conn: sqlite3.Connection,
+    tconst: str,
+    *,
+    target: FeatureStoreTarget,
+    manifest: FeatureBuildManifest | None,
+    n: int = 10,
+    preset: str = "default",
+    candidate_limit: int = 2000,
+) -> dict:
+    """READ ONLY. Title Similarity preview: reuses recommender.py's
+    existing candidate-preselection + feature-loading (parameterized by
+    table name) and scorers.registry — the SAME machinery
+    `/api/title/{tconst}/similar` uses, just pointed at an explicit
+    store and with build-wide unavailable components (watch2vec/
+    nn_embedding for a CORE shadow build) excluded from the weight
+    renormalization rather than scored as zero. This is a similarity
+    A/B diagnostic, not the full Home recommendation feed (no MMR
+    diversity re-rank, no popularity de-bias, no themed sections)."""
+    from presets import get_preset
+    from recommender import _find_unwatched_candidates, _load_features_for, _load_title_info
+    from scorers import registry
+
+    weights = get_preset(preset)
+    unavailable = unavailable_scorer_components_for(manifest)
+
+    query_features = _load_features_for(conn, [tconst], feature_table=target.table_name)
+    if tconst not in query_features:
+        return {"available": False, "reason": "no_features_for_this_title_in_this_store", "results": []}
+    query_feat = query_features[tconst]
+
+    candidate_tconsts = _find_unwatched_candidates(
+        conn, tconst, limit=candidate_limit, feature_table=target.table_name,
+    )
+    if not candidate_tconsts:
+        return {"available": True, "results": []}
+
+    candidate_features = _load_features_for(conn, candidate_tconsts, feature_table=target.table_name)
+    valid = [t for t in candidate_tconsts if t in candidate_features]
+    if not valid:
+        return {"available": True, "results": []}
+    cand_list = [candidate_features[t] for t in valid]
+    for i, t in enumerate(valid):
+        cand_list[i]["tconst"] = t
+
+    scored = registry.batch_compute(query_feat, cand_list, weights, unavailable_components=unavailable)
+    scored = [(t, s) for t, s in scored if s > 0.01]
+    scored.sort(key=lambda x: x[1], reverse=True)
+    top = scored[:n]
+
+    title_info = _load_title_info(conn, [t for t, _ in top])
+    results = []
+    for rank, (t, score) in enumerate(top, start=1):
+        breakdown = registry.compute_breakdown(
+            query_feat, candidate_features[t], weights, unavailable_components=unavailable,
+        )
+        results.append({
+            "rank": rank,
+            "tconst": t,
+            "score": round(score, 4),
+            "title": title_info.get(t),
+            "breakdown": breakdown,
+            "topReasons": _top_reasons(breakdown),
+        })
+    return {"available": True, "results": results}
+
+
+def compare_rankings(current_results: list[dict], shadow_results: list[dict]) -> dict:
+    """Computes rank deltas / new / dropped classification between two
+    ranked result lists (by tconst). Rank/order is the primary
+    comparison — deliberately never emits a pseudo-calibrated percentage."""
+    current_rank = {r["tconst"]: r["rank"] for r in current_results}
+    shadow_rank = {r["tconst"]: r["rank"] for r in shadow_results}
+    all_tconsts = set(current_rank) | set(shadow_rank)
+
+    comparisons = []
+    for t in all_tconsts:
+        c_rank = current_rank.get(t)
+        s_rank = shadow_rank.get(t)
+        if c_rank is not None and s_rank is not None:
+            status, delta = "unchanged" if c_rank == s_rank else "moved", c_rank - s_rank
+        elif s_rank is not None:
+            status, delta = "new_in_shadow_top_n", None
+        else:
+            status, delta = "dropped_from_shadow_top_n", None
+        comparisons.append({
+            "tconst": t, "currentRank": c_rank, "shadowRank": s_rank,
+            "status": status, "delta": delta,
+        })
+    comparisons.sort(key=lambda c: (c["shadowRank"] is None, c["shadowRank"], c["currentRank"] or 999999))
+    return {"comparisons": comparisons}

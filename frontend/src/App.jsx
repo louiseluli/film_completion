@@ -14,6 +14,7 @@ import AddWatched from "./components/AddWatched";
 import BrowsePage from "./components/BrowsePage";
 import DiscoverPage from "./components/DiscoverPage";
 import MovieSearcher from "./components/MovieSearcher";
+import LabFeatures from "./components/LabFeatures";
 
 export default function App() {
   return (
@@ -70,6 +71,16 @@ export default function App() {
               >
                 Movie Searcher
               </NavLink>
+              <span className="w-px h-4 bg-fc-border" aria-hidden="true" />
+              <NavLink
+                to="/lab/features"
+                title="Advanced / Lab — diagnostic tools, not part of normal use"
+                className={({ isActive }) =>
+                  `transition-colors text-xs uppercase tracking-wide ${isActive ? "text-fc-gold font-medium" : "text-fc-text-sec/50 hover:text-fc-text-sec"}`
+                }
+              >
+                Lab
+              </NavLink>
             </div>
           </div>
         </nav>
@@ -85,6 +96,7 @@ export default function App() {
             <Route path="/browse" element={<BrowsePage />} />
             <Route path="/recommendations" element={<DiscoverPage />} />
             <Route path="/search" element={<MovieSearcher />} />
+            <Route path="/lab/features" element={<LabFeatures />} />
             <Route
               path="*"
               element={

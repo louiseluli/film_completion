@@ -25,6 +25,7 @@ import json
 import logging
 import math
 import random
+import re
 import sqlite3
 import time
 
@@ -59,13 +60,28 @@ _scorer_registry = ScorerRegistry()
 _MOVIE_TYPES = ("movie", "tvMovie", "tvMiniSeries", "tvSeries")
 
 
-def _load_features_for(conn: sqlite3.Connection, tconsts: list[str] | set[str]) -> dict[str, dict]:
+_SAFE_TABLE_NAME_RE = re.compile(r"^[A-Za-z0-9_]+$")
+
+
+def _load_features_for(
+    conn: sqlite3.Connection,
+    tconsts: list[str] | set[str],
+    feature_table: str = "title_features",
+) -> dict[str, dict]:
     """Load feature vectors for a specific set of tconsts.
+
+    `feature_table` (R4-2C.2A, default "title_features" — every existing
+    call site is unaffected): the table to read from. Callers must only
+    ever pass an already-validated name (e.g. a `FeatureStoreTarget`'s
+    `.table_name` — never raw request text); the regex check here is
+    defense-in-depth, not the primary safety gate.
 
     Returns: {tconst: {genre_vector: np.array, keyword_vector: ..., ...}}
     """
     if not tconsts:
         return {}
+    if not _SAFE_TABLE_NAME_RE.match(feature_table):
+        raise ValueError(f"unsafe feature_table name: {feature_table!r}")
 
     target_list = list(tconsts)
     features: dict[str, dict] = {}
@@ -77,7 +93,7 @@ def _load_features_for(conn: sqlite3.Connection, tconsts: list[str] | set[str]) 
             SELECT tconst, genre_vector, keyword_vector, text_embedding,
                    metadata_vector, person_set,
                    mood_vector, quality_vector, nn_embedding, watch2vec
-            FROM title_features
+            FROM {feature_table}
             WHERE tconst IN ({placeholders})
         """, batch).fetchall()
 
@@ -101,23 +117,30 @@ def _find_unwatched_candidates(
     conn: sqlite3.Connection,
     query_tconst: str,
     limit: int = 5000,
+    feature_table: str = "title_features",
 ) -> list[str]:
     """Find unwatched candidate movies pre-filtered by genre overlap + quality.
 
     Uses SQL to narrow the 3M+ feature pool down to a manageable set
     of candidates (~1-5K) that share genres with the query title and
     have decent ratings. Only candidates with existing features are returned.
+
+    `feature_table` (R4-2C.2A, default "title_features" — every existing
+    call site is unaffected): see `_load_features_for`'s docstring —
+    same safety contract (validated name only, regex is defense-in-depth).
     """
+    if not _SAFE_TABLE_NAME_RE.match(feature_table):
+        raise ValueError(f"unsafe feature_table name: {feature_table!r}")
     title_exists = conn.execute(
         "SELECT 1 FROM titles WHERE tconst = ?", (query_tconst,)
     ).fetchone()
     if not title_exists:
         # Fallback: top-rated unwatched movies with features
-        rows = conn.execute("""
+        rows = conn.execute(f"""
             SELECT t.tconst
             FROM titles t
             JOIN ratings r ON r.tconst = t.tconst
-            JOIN title_features tf ON tf.tconst = t.tconst
+            JOIN {feature_table} tf ON tf.tconst = t.tconst
             WHERE t.isWatched = 0
               AND t.tconst != ?
               AND t.titleType IN ('movie', 'tvMovie', 'tvMiniSeries', 'tvSeries')
@@ -170,7 +193,7 @@ def _find_unwatched_candidates(
         SELECT t.tconst
         FROM titles t
         JOIN ratings r ON r.tconst = t.tconst
-        JOIN title_features tf ON tf.tconst = t.tconst
+        JOIN {feature_table} tf ON tf.tconst = t.tconst
         WHERE t.isWatched = 0
           AND t.tconst != ?
           AND t.titleType IN ('movie', 'tvMovie', 'tvMiniSeries', 'tvSeries')
