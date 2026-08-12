@@ -548,6 +548,14 @@ function RankingComparison({
     <div className="grid sm:grid-cols-2 gap-4">
       <div>
         <div className="text-xs uppercase tracking-wide text-fc-text-sec/70 mb-2">Current</div>
+        {/* R4-2C.2B.2C.2B §16: Current's evidence below is reconstructed
+            from present-day source rows, not a frozen legacy manifest —
+            the legacy build has no snapshot proving these are the exact
+            values that produced its stored vectors. One caveat here
+            covers every row below rather than repeating it per-row. */}
+        <p className="text-[11px] text-fc-text-sec/50 italic mb-2">
+          Current source evidence (legacy build is unmanifested — shown values are today's source rows, not a proven historical snapshot)
+        </p>
         {current?.available === false ? (
           <p className="text-sm text-fc-text-sec/70">{current.reason}</p>
         ) : (
@@ -604,6 +612,149 @@ function RankingComparison({
   );
 }
 
+// R4-2C.2B.2C.2: real per-component evidence — replaces a bare
+// "sim 0.xx" number with the actual stored data a component matched
+// (or truthfully didn't match) on. Never fabricates term-level
+// attribution for components that aren't honestly decomposable
+// (text/mood/quality/legacy) — those show a disclosure note instead.
+function ComponentEvidence({ entry, textEvidence }) {
+  const ev = entry.evidence;
+  if (entry.name === "genre" && ev) {
+    // R4-2C.2B.2C.2B: shared canonical genres are computed from actual
+    // COORDINATE overlap, not source provenance — TMDB/Wikidata
+    // crosswalk entries turn on the SAME canonical coordinate an IMDb
+    // genre would, so two titles can share a coordinate through
+    // different sources (e.g. seed's "Musical" from Wikidata
+    // enrichment, candidate's "Musical" from IMDb itself — still a
+    // real shared coordinate). Legacy (Current) is IMDb-only by
+    // construction, so it never shows per-source breakdown or the
+    // QID/TF-IDF layers below — those don't exist in its 28d vector.
+    if (ev.representation === "legacy") {
+      return (
+        <div className="text-fc-text-sec/70 mt-0.5">
+          {ev.sharedCanonicalGenres.length > 0 ? (
+            <>Shared canonical: {ev.sharedCanonicalGenres.join(", ")}</>
+          ) : (
+            <>No shared canonical genre — candidate: {ev.candidateCanonicalGenres.join(", ") || "none stored"}</>
+          )}
+        </div>
+      );
+    }
+    const fmtCoords = coords => coords.map(c => `${c.genre} [${c.sources.join("+")}]`).join(", ") || "none";
+    return (
+      <div className="text-fc-text-sec/70 mt-0.5">
+        <div>
+          {ev.sharedCanonicalGenres.length > 0 ? (
+            <>Shared canonical coordinates: {ev.sharedCanonicalGenres.join(", ")}</>
+          ) : (
+            <>No shared canonical coordinate</>
+          )}
+        </div>
+        <div className="text-fc-text-sec/50">
+          Seed: {fmtCoords(ev.seedCanonicalCoordinates)} — Candidate: {fmtCoords(ev.candidateCanonicalCoordinates)}
+        </div>
+        <div className="mt-0.5">
+          {ev.sharedWikidataGenres.length > 0 ? (
+            <>Shared Wikidata subgenres: {ev.sharedWikidataGenres.map(w => w.label).join(", ")}</>
+          ) : (
+            <>No shared Wikidata subgenre — seed: {ev.seedWikidataGenres.map(w => w.label).join(", ") || "none"}; candidate: {ev.candidateWikidataGenres.map(w => w.label).join(", ") || "none"}</>
+          )}
+        </div>
+        {(ev.seedWikidataLabelText || ev.candidateWikidataLabelText) && (
+          <div className="mt-0.5 italic">
+            Wikidata genre-label text input (TF-IDF layer, inputs shown — not reconstructed per-term contribution): seed "{ev.seedWikidataLabelText || "—"}", candidate "{ev.candidateWikidataLabelText || "—"}"
+          </div>
+        )}
+      </div>
+    );
+  }
+  if (entry.name === "keyword" && ev) {
+    return (
+      <div className="text-fc-text-sec/70 mt-0.5">
+        {!ev.hasEvidence ? (
+          "No shared keyword evidence in this representation (no TMDB keyword data for one or both titles)"
+        ) : ev.sharedKeywords.length > 0 ? (
+          <>Shared: {ev.sharedKeywords.join(", ")}</>
+        ) : (
+          <>No shared keyword evidence — candidate keywords: {ev.candidateKeywords.slice(0, 8).join(", ") || "none"}</>
+        )}
+      </div>
+    );
+  }
+  if (entry.name === "metadata" && ev) {
+    const fmt = f => `${f.country?.join("/") || "?"} · ${f.language || "?"} · ${f.year || "?"}${f.runtimeMinutes ? ` · ${f.runtimeMinutes}min` : ""}`;
+    return (
+      <div className="text-fc-text-sec/70 mt-0.5">
+        Seed: {fmt(ev.seed)} — Candidate: {fmt(ev.candidate)}
+      </div>
+    );
+  }
+  if (entry.name === "quality" && ev) {
+    // R4-2C.2B.2C.2B: the 18d quality_vector's exact coordinates are
+    // IMDb rating/votes, composite, RT, Metacritic, log(TMDB VOTE
+    // COUNT) — not TMDB's average rating — 5 named-ceremony win/nom
+    // flags, has_awards, and critical_consensus (RT-or-MC presence,
+    // not a real score). TMDB average rating and total award-row
+    // counts beyond the 5 named ceremonies are useful but were never
+    // encoded — shown separately so neither implies causality it
+    // doesn't have. `null`/`n/a` means the source has no data (never
+    // a fabricated 0).
+    const fmtEncoded = f => {
+      const flags = f.encoded.ceremonyFlags;
+      const flagText = flags
+        ? Object.entries(flags).map(([name, flag]) => `${name}: ${flag.win ? "win" : flag.nomination ? "nom" : "—"}`).join(", ")
+        : "n/a";
+      return (
+        `IMDb ${f.encoded.imdbRating ?? "n/a"}${f.encoded.imdbVotes != null ? ` (${f.encoded.imdbVotes} votes)` : ""}` +
+        ` · Composite ${f.encoded.compositeRating ?? "n/a"}` +
+        ` · RT ${f.encoded.rottenTomatoes != null ? `${f.encoded.rottenTomatoes}%` : "n/a"}` +
+        ` · Metacritic ${f.encoded.metacritic ?? "n/a"}` +
+        ` · TMDB vote volume ${f.encoded.tmdbVoteCount ?? "n/a"}` +
+        ` · Award flags [${flagText}]` +
+        ` · RT/Metacritic evidence present: ${f.encoded.criticalConsensus ? "yes" : "no"}`
+      );
+    };
+    const fmtContext = f => (
+      `TMDB average ${f.context.tmdbRating ?? "n/a"}` +
+      ` · total award rows ${f.context.totalAwardWinRows ?? "n/a"} win / ${f.context.totalAwardNominationRows ?? "n/a"} nomination`
+    );
+    return (
+      <div className="text-fc-text-sec/70 mt-0.5">
+        <div className="font-medium">Encoded quality evidence</div>
+        <div>Seed: {fmtEncoded(ev.seed)}</div>
+        <div>Candidate: {fmtEncoded(ev.candidate)}</div>
+        <div className="font-medium mt-1">Additional context — not directly encoded in this quality vector</div>
+        <div>Seed: {fmtContext(ev.seed)}</div>
+        <div>Candidate: {fmtContext(ev.candidate)}</div>
+      </div>
+    );
+  }
+  if (entry.name === "person" && ev) {
+    return (
+      <div className="text-fc-text-sec/70 mt-0.5">
+        {ev.sharedPeople.length > 0
+          ? <>Shared: {ev.sharedPeople.map(p => `${p.name} (${p.category})`).join(", ")}</>
+          : "No shared people evidence."}
+      </div>
+    );
+  }
+  if (entry.name === "text" && textEvidence) {
+    return (
+      <div className="text-fc-text-sec/70 mt-0.5">
+        {textEvidence.hasSourceText ? (
+          <>embedding similarity over: title + "{textEvidence.tagline || textEvidence.overview?.slice(0, 140)}" + genres</>
+        ) : (
+          "embedding similarity — no tagline/overview source text for this title; input was title + genres only"
+        )}
+      </div>
+    );
+  }
+  if (entry.evidenceNote) {
+    return <div className="text-fc-text-sec/50 italic mt-0.5">{entry.evidenceNote}</div>;
+  }
+  return null;
+}
+
 function RankingRow({
   keyPrefix, result, delta, hasShadow, expandedKeys, setExpandedKeys,
   expandedBreakdowns, setExpandedBreakdowns,
@@ -628,33 +779,53 @@ function RankingRow({
       return next;
     });
   }
+  const title = result.title || {};
+  const identityBits = [title.startYear, title.titleType].filter(Boolean).join(" · ");
+  const countryBits = (title.originCountry || []).join(", ");
   return (
     <li className="border border-fc-border/40 rounded-lg overflow-hidden">
       <button
         onClick={toggle}
-        className="w-full text-left px-3 py-2 flex items-center justify-between gap-2 hover:bg-fc-card-hover transition-colors"
+        className="w-full text-left px-3 py-2 hover:bg-fc-card-hover transition-colors"
       >
-        <span className="flex items-center gap-2 min-w-0">
-          <span className="text-fc-text-sec/50 text-xs w-5 flex-shrink-0">#{result.rank}</span>
-          <span className="text-fc-text text-sm truncate">
-            {result.title?.primaryTitle || result.tconst}
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2 min-w-0">
+            <span className="text-fc-text-sec/50 text-xs w-5 flex-shrink-0">#{result.rank}</span>
+            {/* R4-2C.2B.2C.2: title links to the existing /title/:tconst
+                route (opens in a new tab so the Lab comparison state is
+                never lost) — a user must be able to inspect an unfamiliar
+                recommendation, not guess which same-named film it is. */}
+            <a
+              href={`/title/${result.tconst}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={e => e.stopPropagation()}
+              className="text-fc-text text-sm truncate hover:text-fc-gold hover:underline"
+            >
+              {title.primaryTitle || result.tconst}
+            </a>
           </span>
-        </span>
-        <span className="flex items-center gap-2 flex-shrink-0">
-          {delta?.status === "new_in_shadow_top_n" && keyPrefix === "shadow" && (
-            <span className="text-fc-green text-xs">new</span>
-          )}
-          {delta?.status === "dropped_from_shadow_top_n" && keyPrefix === "current" && hasShadow && (
-            <span className="text-fc-text-sec/60 text-xs">dropped</span>
-          )}
-          {delta?.status === "moved" && delta.delta != null && (
-            <span className={`text-xs ${delta.delta > 0 ? "text-fc-green" : "text-fc-red"}`}>
-              {delta.delta > 0 ? "↑" : "↓"}
-              {Math.abs(delta.delta)}
-            </span>
-          )}
-          <span className="text-fc-text-sec/60 text-xs">{expanded ? "▲" : "▼"}</span>
-        </span>
+          <span className="flex items-center gap-2 flex-shrink-0">
+            {delta?.status === "new_in_shadow_top_n" && keyPrefix === "shadow" && (
+              <span className="text-fc-green text-xs">new</span>
+            )}
+            {delta?.status === "dropped_from_shadow_top_n" && keyPrefix === "current" && hasShadow && (
+              <span className="text-fc-text-sec/60 text-xs">dropped</span>
+            )}
+            {delta?.status === "moved" && delta.delta != null && (
+              <span className={`text-xs ${delta.delta > 0 ? "text-fc-green" : "text-fc-red"}`}>
+                {delta.delta > 0 ? "↑" : "↓"}
+                {Math.abs(delta.delta)}
+              </span>
+            )}
+            <span className="text-fc-text-sec/60 text-xs">{expanded ? "▲" : "▼"}</span>
+          </span>
+        </div>
+        <div className="pl-7 text-[11px] text-fc-text-sec/70 truncate">
+          {identityBits}
+          {countryBits ? ` · ${countryBits}` : ""}
+          {title.genres?.length ? ` · ${title.genres.join(", ")}` : ""}
+        </div>
       </button>
       {expanded && (
         <div className="px-3 py-2 bg-fc-bg-sec border-t border-fc-border/40 text-xs space-y-2">
@@ -679,15 +850,18 @@ function RankingRow({
             <summary className="cursor-pointer text-fc-text-sec/70 hover:text-fc-text-sec">
               Full component breakdown
             </summary>
-            <ul className="mt-1 space-y-0.5">
+            <ul className="mt-1 space-y-1.5">
               {result.breakdown.map(e => (
-                <li key={e.name} className="flex justify-between">
-                  <span className="text-fc-text-sec">{COMPONENT_LABELS[e.name] || e.name}</span>
-                  <span className="text-fc-text-sec/80">
-                    {e.available === false
-                      ? "excluded from build"
-                      : `sim ${e.similarity} · contributed ${e.contribution}`}
-                  </span>
+                <li key={e.name} className="border-t border-fc-border/20 pt-1 first:border-t-0 first:pt-0">
+                  <div className="flex justify-between">
+                    <span className="text-fc-text-sec">{COMPONENT_LABELS[e.name] || e.name}</span>
+                    <span className="text-fc-text-sec/80">
+                      {e.available === false
+                        ? "excluded from build"
+                        : `sim ${e.similarity} · contributed ${e.contribution}`}
+                    </span>
+                  </div>
+                  <ComponentEvidence entry={e} textEvidence={result.textEvidence} />
                 </li>
               ))}
             </ul>

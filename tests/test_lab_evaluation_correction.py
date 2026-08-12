@@ -244,3 +244,131 @@ class TestOriginalTitleDisplay:
         source = _source()
         assert source.count("!== t.primaryTitle") >= 1
         assert source.count("!== movie.primaryTitle") >= 1
+
+
+# ── R4-2C.2B.2C.2: recommendation identity + evidence layer ─────────
+#
+# Louise could not identify "The Hunt" from the ranking row alone, and
+# could not see WHY a component matched beyond a bare "sim 0.xx"
+# label — this made judging Current vs. Shadow a memory test rather
+# than an evidence-based one.
+
+
+class TestRecommendationClickability:
+    def test_title_is_a_link_to_existing_title_detail_route(self):
+        """Reuses the existing /title/:tconst route (frontend/src/App.jsx)
+        — no redundant detail architecture — opened in a new tab so the
+        Lab's comparison state is never lost."""
+        source = _source()
+        assert 'href={`/title/${result.tconst}`}' in source
+        assert 'target="_blank"' in source
+        assert 'rel="noopener noreferrer"' in source
+
+    def test_title_click_does_not_also_toggle_the_row(self):
+        source = _source()
+        assert "onClick={e => e.stopPropagation()}" in source
+
+    def test_row_shows_year_type_country_genres(self):
+        source = _source()
+        assert "identityBits" in source
+        assert "title.startYear" in source
+        assert "title.titleType" in source
+        assert "title.originCountry" in source
+        assert "title.genres" in source
+
+
+class TestComponentEvidenceRendering:
+    def test_component_evidence_component_exists(self):
+        source = _source()
+        assert "function ComponentEvidence(" in source
+
+    def test_genre_evidence_shows_shared_canonical_list(self):
+        source = _source()
+        assert "ev.sharedCanonicalGenres" in source
+
+    def test_genre_evidence_legacy_branch_returns_early_before_shadow_only_keys(self):
+        """R4-2C.2B.2C.2B: the UI must never imply Shadow-only genre
+        evidence (coordinate provenance, Wikidata QID layer) explained
+        a Current score. Legacy must return from a dedicated early
+        branch, structurally incapable of reaching the
+        seedCanonicalCoordinates/seedWikidataGenres rendering below it."""
+        source = _source()
+        assert 'ev.representation === "legacy"' in source
+        legacy_branch = re.search(
+            r'if \(ev\.representation === "legacy"\) \{(.*?)\n    \}', source, re.DOTALL,
+        )
+        assert legacy_branch, "expected a dedicated legacy early-return branch"
+        assert "seedCanonicalCoordinates" not in legacy_branch.group(1)
+        assert "seedWikidataGenres" not in legacy_branch.group(1)
+
+    def test_genre_evidence_shadow_shows_coordinate_provenance_and_qid_layer(self):
+        """R4-2C.2B.2C.2B: Shadow's genre evidence shows canonical
+        coordinates WITH their source(s) — never requiring matching
+        provenance for the shared-coordinate list — plus the separate
+        Wikidata QID subgenre layer."""
+        source = _source()
+        assert "ev.seedCanonicalCoordinates" in source
+        assert "ev.sharedWikidataGenres" in source
+        assert "c.sources.join" in source
+
+    def test_quality_evidence_renders_real_source_values(self):
+        """R4-2C.2B.2C.2B: quality is decomposable (unlike watch2vec/nn)
+        — must render real IMDb/RT/Metacritic/ceremony-flag values, not
+        fall through to a generic disclosure note."""
+        source = _source()
+        assert 'entry.name === "quality"' in source
+        assert "f.encoded.imdbRating" in source
+        assert "f.encoded.rottenTomatoes" in source
+
+    def test_quality_evidence_separates_encoded_from_context(self):
+        """R4-2C.2B.2C.2B: TMDB average rating and total award-row
+        counts were never encoded into the 18d vector — must render
+        under a distinct "context" section, never merged with encoded
+        evidence, so the UI doesn't imply causality the vector lacks."""
+        source = _source()
+        assert "Encoded quality evidence" in source
+        assert "not directly encoded" in source
+        assert "f.context.tmdbRating" in source
+
+    def test_critical_consensus_label_not_shown_to_user(self):
+        """R4-2C.2B.2C.2C: coordinate 17 is verified to mean only "RT or
+        Metacritic evidence is present" — it is NOT a critic-agreement
+        score. "Critical consensus yes/no" implies the opposite, so
+        that exact human-facing wording must never appear (the internal
+        `criticalConsensus` field name is fine — only the rendered
+        label changes)."""
+        source = _source()
+        assert "Critical consensus yes" not in source
+        assert "Critical consensus no" not in source
+        assert "RT/Metacritic evidence present" in source
+
+    def test_text_evidence_fallback_wording_includes_title(self):
+        """R4-2C.2B.2C.2A: the honest wording is 'title + genres only',
+        not bare 'genres only' — title is always part of the frozen
+        embedding input recipe even when tagline/overview are absent."""
+        source = _source()
+        assert "this title, genres only" not in source, (
+            "found the old wording that omits title from the input description"
+        )
+        assert "title + genres only" in source
+
+    def test_keyword_evidence_discloses_zero_data_case(self):
+        source = _source()
+        assert "No shared keyword evidence in this representation" in source
+
+    def test_metadata_evidence_shows_seed_and_candidate(self):
+        source = _source()
+        assert "ev.seed" in source
+        assert "ev.candidate" in source
+
+    def test_people_evidence_shows_shared_or_disclosure(self):
+        source = _source()
+        assert "No shared people evidence." in source
+
+    def test_legacy_components_use_disclosure_note_not_fabricated_evidence(self):
+        source = _source()
+        assert "entry.evidenceNote" in source
+
+    def test_breakdown_passes_entry_and_text_evidence_to_component(self):
+        source = _source()
+        assert "<ComponentEvidence entry={e} textEvidence={result.textEvidence} />" in source

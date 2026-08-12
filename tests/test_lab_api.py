@@ -39,8 +39,9 @@ def _seed_test_db(db_path: str) -> None:
         );
         CREATE TABLE title_keywords (tconst TEXT, keyword_id INTEGER, keyword TEXT, PRIMARY KEY (tconst, keyword_id));
         CREATE TABLE title_enrichment (
-            tconst TEXT PRIMARY KEY, poster_path TEXT, overview TEXT,
-            composite_rating REAL, original_language TEXT, tmdb_vote_average REAL
+            tconst TEXT PRIMARY KEY, poster_path TEXT, overview TEXT, tagline TEXT,
+            composite_rating REAL, original_language TEXT, origin_country TEXT,
+            collection_id INTEGER, tmdb_vote_average REAL, tmdb_vote_count INTEGER
         );
         CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT);
         INSERT INTO schema_version (version, applied_at) VALUES (2, datetime('now'));
@@ -49,6 +50,24 @@ def _seed_test_db(db_path: str) -> None:
         CREATE TABLE persons (nconst TEXT PRIMARY KEY, primaryName TEXT, birthYear INTEGER, deathYear INTEGER, primaryProfession TEXT);
         CREATE TABLE person_enrichment (nconst TEXT PRIMARY KEY, tmdb_id INTEGER, profile_path TEXT, filmography_completed INTEGER DEFAULT 0);
         CREATE TABLE principals (tconst TEXT, ordering INTEGER, nconst TEXT, category TEXT, job TEXT, characters TEXT, PRIMARY KEY (tconst, ordering));
+        CREATE TABLE title_supplemental_credits (
+            tconst TEXT NOT NULL, nconst TEXT NOT NULL, category TEXT, job TEXT,
+            characters TEXT, source TEXT, source_title_id TEXT,
+            source_credit_id TEXT, source_order INTEGER
+        );
+        CREATE VIEW effective_principals AS
+        SELECT p.tconst, p.nconst, p.ordering, p.category, p.job, p.characters,
+               'imdb' AS credit_source, NULL AS source_title_id,
+               NULL AS source_credit_id, NULL AS source_order
+        FROM principals p
+        UNION ALL
+        SELECT sc.tconst, sc.nconst, NULL AS ordering, sc.category, sc.job, sc.characters,
+               sc.source AS credit_source, sc.source_title_id, sc.source_credit_id, sc.source_order
+        FROM title_supplemental_credits sc
+        WHERE NOT EXISTS (
+            SELECT 1 FROM principals p2
+            WHERE p2.tconst = sc.tconst AND p2.nconst = sc.nconst AND p2.category = sc.category
+        );
     """)
 
     titles = [

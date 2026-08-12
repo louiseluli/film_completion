@@ -121,10 +121,13 @@ def in_memory_db() -> sqlite3.Connection:
             imdb_rating REAL,
             tmdb_rating REAL,
             tmdb_vote_average REAL,
+            tmdb_vote_count INTEGER,
             rt_rating REAL,
             metacritic_rating REAL,
             composite_rating REAL,
             original_language TEXT,
+            origin_country TEXT,
+            collection_id INTEGER,
             tagline TEXT,
             overview TEXT,
             poster_path TEXT,
@@ -150,6 +153,29 @@ def in_memory_db() -> sqlite3.Connection:
             job TEXT,
             characters TEXT,
             PRIMARY KEY (tconst, ordering)
+        );
+
+        CREATE TABLE title_supplemental_credits (
+            tconst TEXT NOT NULL, nconst TEXT NOT NULL, category TEXT, job TEXT,
+            characters TEXT, source TEXT, source_title_id TEXT,
+            source_credit_id TEXT, source_order INTEGER
+        );
+
+        -- Mirrors db_migrations.py's v6 effective_principals view exactly
+        -- (canonical IMDb rows always win; supplemental rows only fill a
+        -- gap the canonical table doesn't already cover).
+        CREATE VIEW effective_principals AS
+        SELECT p.tconst, p.nconst, p.ordering, p.category, p.job, p.characters,
+               'imdb' AS credit_source, NULL AS source_title_id,
+               NULL AS source_credit_id, NULL AS source_order
+        FROM principals p
+        UNION ALL
+        SELECT sc.tconst, sc.nconst, NULL AS ordering, sc.category, sc.job, sc.characters,
+               sc.source AS credit_source, sc.source_title_id, sc.source_credit_id, sc.source_order
+        FROM title_supplemental_credits sc
+        WHERE NOT EXISTS (
+            SELECT 1 FROM principals p2
+            WHERE p2.tconst = sc.tconst AND p2.nconst = sc.nconst AND p2.category = sc.category
         );
 
         CREATE TABLE title_genres (

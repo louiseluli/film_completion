@@ -22,6 +22,7 @@ scorers.py) — no second similarity formula.
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 
 import numpy as np
@@ -345,6 +346,394 @@ def _top_reasons(breakdown: list[dict], limit: int = 3) -> list[str]:
     return [_COMPONENT_LABELS.get(e["name"], e["name"]) for e in positive[:limit]]
 
 
+# ── R4-2C.2B.2C.2: real per-component evidence ──────────────────────
+#
+# Louise's human review found "Similar genres"/"Strong text similarity"
+# labels alone are not enough to judge a recommendation — she cannot
+# tell WHY two titles matched without seeing the actual shared data.
+# Every function below reads real stored fields for the seed/candidate
+# pair (never reverse-engineers claims from vector coordinates) and is
+# explicit about what it truthfully cannot decompose (mood, quality,
+# and the two legacy components are disclosed as vector-level/opaque
+# rather than given a fabricated term-level explanation).
+
+_MAX_EVIDENCE_TERMS = 15
+
+
+def _genre_evidence(conn: sqlite3.Connection, seed_tconst: str, candidate_tconst: str, *, is_legacy: bool) -> dict:
+    """Genre evidence, provenance-aware and STORE-SPECIFIC.
+
+    R4-2C.2B.2C.2A's first correction modeled Shadow's genre evidence
+    as "IMDb canonical genres" plus a detached "enriched facets minus
+    canonical" set — but that isn't how `_build_genre_vectors` actually
+    works. TMDB and Wikidata genre_mapping crosswalk entries turn ON
+    the SAME canonical coordinates IMDb genres do (e.g. Wikidata's
+    "musical film" QID can map to the canonical "Musical" coordinate
+    exactly like IMDb's own "Musical" tag would) — so two titles can
+    share a canonical coordinate even when they reached it through
+    different sources. Subtracting canonical from effective genres
+    before comparing (R4-2C.2B.2C.2A's approach) could therefore hide
+    a real, scorer-relevant coordinate overlap — R4-2C.2B.2C.2B fixes
+    this: `sharedCanonicalGenres` is computed from actual coordinate
+    membership (which source doesn't matter for whether the scorer
+    sees an overlap), and per-title coordinate lists additionally
+    disclose (never require-match-on) provenance for transparency.
+
+    Legacy (Current) `genre_vector` is IMDb canonical ONLY — confirmed
+    via the stored build's own log (docs/CONTROLLER_HANDOFF.md §8
+    P0.B: `canonical=28, wikidata_qid=0, tfidf=0`) — so Current's
+    evidence never computes or shows TMDB/Wikidata provenance at all;
+    doing so would misrepresent what that vector actually encodes.
+
+    Shadow additionally exposes the Wikidata-QID layer (exact rows
+    from `title_wikidata_genres`) and, for the Wikidata-label TF-IDF
+    layer, the raw label text that layer was fit on — disclosed as
+    INPUT text, not as reconstructed per-term contribution, since this
+    function does not decode the frozen TF-IDF vocabulary/weights.
+
+    `GENRE_ALIAS` (config.py) normalizes raw IMDb spellings (e.g.
+    "Sci-Fi" -> "Science Fiction") before comparing — without this,
+    every canonical genre with a different display spelling would be
+    wrongly treated as a distinct coordinate.
+    """
+    from config import GENRE_ALIAS
+
+    def imdb_canonical_for(tconst):
+        r = conn.execute("SELECT genres FROM titles WHERE tconst = ?", (tconst,)).fetchone()
+        if not r or not r[0]:
+            return set()
+        return {GENRE_ALIAS.get(g.strip(), g.strip()) for g in r[0].split(",") if g.strip()}
+
+    if is_legacy:
+        seed_canonical = sorted(imdb_canonical_for(seed_tconst))
+        candidate_canonical = sorted(imdb_canonical_for(candidate_tconst))
+        return {
+            "representation": "legacy",
+            "seedCanonicalGenres": seed_canonical,
+            "candidateCanonicalGenres": candidate_canonical,
+            "sharedCanonicalGenres": sorted(set(seed_canonical) & set(candidate_canonical)),
+        }
+
+    def canonical_coordinates_for(tconst):
+        """genre -> set of sources ("IMDb"/"TMDB"/"Wikidata") that turn
+        that canonical coordinate on for this title, reconstructed from
+        the same tables/crosswalk `_build_genre_vectors` reads."""
+        sources: dict[str, set[str]] = {}
+        for g in imdb_canonical_for(tconst):
+            sources.setdefault(g, set()).add("IMDb")
+
+        e = conn.execute(
+            "SELECT tmdb_genres FROM title_enrichment WHERE tconst = ?", (tconst,)
+        ).fetchone()
+        if e and e[0] and _table_exists(conn, "genre_mapping"):
+            try:
+                names = json.loads(e[0])
+            except (TypeError, ValueError):
+                names = []
+            if names:
+                placeholders = ",".join("?" * len(names))
+                for row in conn.execute(
+                    f"SELECT canonical_name FROM genre_mapping "
+                    f"WHERE source = 'tmdb' AND source_label IN ({placeholders})",
+                    names,
+                ).fetchall():
+                    sources.setdefault(row[0], set()).add("TMDB")
+
+        wd_rows = (
+            conn.execute(
+                "SELECT genre_qid, genre_label FROM title_wikidata_genres WHERE tconst = ?", (tconst,)
+            ).fetchall()
+            if _table_exists(conn, "title_wikidata_genres")
+            else []
+        )
+        if wd_rows and _table_exists(conn, "genre_mapping"):
+            qids = [r[0] for r in wd_rows]
+            placeholders = ",".join("?" * len(qids))
+            canon_by_qid = {
+                r[0]: r[1] for r in conn.execute(
+                    f"SELECT source_id, canonical_name FROM genre_mapping "
+                    f"WHERE source = 'wikidata' AND source_id IN ({placeholders})",
+                    qids,
+                ).fetchall()
+            }
+            for qid in qids:
+                canon = canon_by_qid.get(qid)
+                if canon:
+                    sources.setdefault(canon, set()).add("Wikidata")
+        return sources, wd_rows
+
+    def coord_list(sources: dict[str, set[str]]) -> list[dict]:
+        return [
+            {"genre": genre, "sources": sorted(srcs)}
+            for genre, srcs in sorted(sources.items())
+        ]
+
+    seed_sources, seed_wd_rows = canonical_coordinates_for(seed_tconst)
+    candidate_sources, candidate_wd_rows = canonical_coordinates_for(candidate_tconst)
+    shared_canonical = sorted(set(seed_sources) & set(candidate_sources))
+
+    seed_wd = sorted({(r[0], r[1]) for r in seed_wd_rows})
+    candidate_wd = sorted({(r[0], r[1]) for r in candidate_wd_rows})
+    shared_wd = sorted(set(seed_wd) & set(candidate_wd))
+
+    def wd_list(pairs):
+        return [{"qid": qid, "label": label} for qid, label in pairs]
+
+    return {
+        "representation": "shadow",
+        "seedCanonicalCoordinates": coord_list(seed_sources),
+        "candidateCanonicalCoordinates": coord_list(candidate_sources),
+        "sharedCanonicalGenres": shared_canonical,
+        "seedWikidataGenres": wd_list(seed_wd),
+        "candidateWikidataGenres": wd_list(candidate_wd),
+        "sharedWikidataGenres": wd_list(shared_wd),
+        # Disclosure-only, per §6: the raw label text the Wikidata-label
+        # TF-IDF layer was fit on for each title — not a reconstructed
+        # per-term contribution (this function doesn't decode the
+        # frozen TF-IDF vocabulary/weights).
+        "seedWikidataLabelText": " ".join(label for _, label in seed_wd if label) or None,
+        "candidateWikidataLabelText": " ".join(label for _, label in candidate_wd if label) or None,
+    }
+
+
+def _keyword_evidence(conn: sqlite3.Connection, seed_tconst: str, candidate_tconst: str) -> dict:
+    """TMDB keywords — the exact source `_build_keyword_vectors` fits
+    its TF-IDF vocabulary from. Coverage is sparse across the catalog
+    (see R4-2C.2B.2C.2 diagnostic: only ~2,382 of 12.3M titles have any
+    TMDB enrichment at all) — a `hasEvidence: false` result here is a
+    truthful data-availability fact, not a scoring bug."""
+    def keywords_for(tconst):
+        return sorted({r[0] for r in conn.execute(
+            "SELECT keyword FROM title_keywords WHERE tconst = ?", (tconst,)
+        ).fetchall()})
+
+    seed_kw = keywords_for(seed_tconst)
+    candidate_kw = keywords_for(candidate_tconst)
+    shared = sorted(set(seed_kw) & set(candidate_kw))
+    return {
+        "seedKeywords": seed_kw[:_MAX_EVIDENCE_TERMS],
+        "candidateKeywords": candidate_kw[:_MAX_EVIDENCE_TERMS],
+        "sharedKeywords": shared,
+        "hasEvidence": bool(seed_kw or candidate_kw),
+    }
+
+
+def _text_evidence(conn: sqlite3.Connection, tconst: str) -> dict:
+    """The exact input recipe `TEXT_INPUT_RECIPE_VERSION =
+    'title+tagline+overview+genres@1'` embeds — shown so a human can
+    see what the embedding actually saw, without claiming any
+    individual word caused the cosine similarity (embeddings are not
+    honestly decomposable to word-level attribution)."""
+    row = conn.execute(
+        "SELECT overview, tagline FROM title_enrichment WHERE tconst = ?", (tconst,)
+    ).fetchone()
+    genres = sorted(r[0] for r in conn.execute(
+        "SELECT genre FROM title_genres WHERE tconst = ?", (tconst,)
+    ).fetchall())
+    overview = row["overview"] if row else None
+    tagline = row["tagline"] if row else None
+    return {
+        "tagline": tagline or None,
+        "overview": overview or None,
+        "genres": genres,
+        "hasSourceText": bool(overview or tagline),
+    }
+
+
+def _metadata_evidence(conn: sqlite3.Connection, seed_tconst: str, candidate_tconst: str) -> dict:
+    """Only the fields the metadata_vector contract actually encodes
+    (pipeline/build_features.py's `_build_metadata_vectors`: decade,
+    runtime bucket, original_language, origin_country, has_collection,
+    composite_rating bucket) — never an opaque cosine number standing
+    alone."""
+    def fields_for(tconst):
+        t = conn.execute(
+            "SELECT startYear, runtimeMinutes FROM titles WHERE tconst = ?", (tconst,)
+        ).fetchone()
+        e = conn.execute(
+            "SELECT origin_country, original_language, collection_id, composite_rating "
+            "FROM title_enrichment WHERE tconst = ?", (tconst,)
+        ).fetchone()
+        country = None
+        if e and e["origin_country"]:
+            try:
+                country = json.loads(e["origin_country"])
+            except (TypeError, ValueError):
+                country = None
+        return {
+            "year": t["startYear"] if t else None,
+            "runtimeMinutes": t["runtimeMinutes"] if t else None,
+            "country": country,
+            "language": e["original_language"] if e else None,
+            "inCollection": bool(e and e["collection_id"]),
+            "compositeRating": e["composite_rating"] if e else None,
+        }
+
+    return {"seed": fields_for(seed_tconst), "candidate": fields_for(candidate_tconst)}
+
+
+def _people_evidence(conn: sqlite3.Connection, seed_tconst: str, candidate_tconst: str) -> dict:
+    """Effective (canonical-wins) credits — same precedence as the
+    title-detail page's cast list."""
+    def people_for(tconst):
+        rows = conn.execute(
+            """SELECT p.nconst, p.category, n.primaryName
+               FROM effective_principals p JOIN persons n ON p.nconst = n.nconst
+               WHERE p.tconst = ?""",
+            (tconst,),
+        ).fetchall()
+        return {(r["nconst"], r["category"]): r["primaryName"] for r in rows}
+
+    seed_people = people_for(seed_tconst)
+    candidate_people = people_for(candidate_tconst)
+    shared_keys = set(seed_people) & set(candidate_people)
+    shared = sorted(
+        ({"name": seed_people[k], "category": k[1]} for k in shared_keys),
+        key=lambda d: (d["category"], d["name"]),
+    )
+    return {"sharedPeople": shared}
+
+
+def _quality_evidence(conn: sqlite3.Connection, seed_tconst: str, candidate_tconst: str) -> dict:
+    """quality_vector (18d) IS decomposable — but R4-2C.2B.2C.2B found
+    the FIRST decomposition (R4-2C.2B.2C.2A) conflated two different
+    things: values that actually occupy one of the 18 coordinates
+    (`_build_quality_vectors`'s exact, source-verified layout:
+    0 composite/10, 1 imdb/10, 2 log(imdb_votes), 3 rt/100,
+    4 metacritic/100, 5 log(tmdb_votes) — NOT tmdb_vote_average,
+    6-10 win flags / 11-15 nomination flags for AWARD_CEREMONY_NAMES's
+    5 named ceremonies specifically, 16 has_awards across ALL
+    ceremonies, 17 critical_consensus = RT-or-MC PRESENCE, not a
+    real score) versus merely useful context that never became a
+    coordinate (TMDB's own average rating; total award row counts
+    beyond the 5 named ceremonies). Presenting the latter as if it
+    were encoded evidence implies a causality the vector doesn't
+    have — so this returns two clearly separated blocks per title."""
+    from config import AWARD_CEREMONY_NAMES
+
+    def parsed_percent(raw: str) -> float | None:
+        # Same scale-normalization as _build_quality_vectors: prefer a
+        # literal "%" reading, else rescale an "N/D" reading onto 0-100
+        # — never trust a bare number's scale.
+        raw = str(raw or "")
+        try:
+            if "%" in raw:
+                return float(raw.replace("%", ""))
+            if "/" in raw:
+                num, denom = raw.split("/")
+                return float(num) / float(denom) * 100.0
+            return float(raw)
+        except (ValueError, TypeError, ZeroDivisionError):
+            return None
+
+    def review_score_for(tconst, source_like: str) -> float | None:
+        if not _table_exists(conn, "title_review_scores"):
+            return None
+        rows = conn.execute(
+            "SELECT score FROM title_review_scores WHERE tconst = ? AND LOWER(source_name) LIKE ?",
+            (tconst, f"%{source_like}%"),
+        ).fetchall()
+        for row in rows:
+            val = parsed_percent(row["score"])
+            if val is not None:
+                return val
+        return None
+
+    def award_detail_for(tconst) -> dict | None:
+        # None = the whole source table is absent (distinct from "table
+        # exists, this title just has no rows" -> real False/0 values).
+        if not _table_exists(conn, "title_awards"):
+            return None
+        rows = conn.execute(
+            "SELECT result, ceremony_label FROM title_awards WHERE tconst = ?", (tconst,)
+        ).fetchall()
+        wins = {(r["ceremony_label"] or "") for r in rows if r["result"] in ("won", "win")}
+        noms = {(r["ceremony_label"] or "") for r in rows if r["result"] in ("nominated", "nomination")}
+        ceremony_flags = {
+            ceremony: {
+                "win": any(ceremony.lower() in w.lower() for w in wins),
+                "nomination": any(ceremony.lower() in n.lower() for n in noms),
+            }
+            for ceremony in AWARD_CEREMONY_NAMES[:5]
+        }
+        return {
+            "ceremonyFlags": ceremony_flags,
+            "hasAwards": bool(wins or noms),
+            "totalWinRows": len(wins),
+            "totalNominationRows": len(noms),
+        }
+
+    def fields_for(tconst):
+        r = conn.execute(
+            "SELECT averageRating, numVotes FROM ratings WHERE tconst = ?", (tconst,)
+        ).fetchone()
+        e = conn.execute(
+            "SELECT tmdb_vote_average, tmdb_vote_count, composite_rating FROM title_enrichment WHERE tconst = ?",
+            (tconst,),
+        ).fetchone()
+        rt = review_score_for(tconst, "tomato")
+        mc = review_score_for(tconst, "metacritic")
+        awards = award_detail_for(tconst)
+        return {
+            "encoded": {
+                "imdbRating": r["averageRating"] if r else None,
+                "imdbVotes": r["numVotes"] if r else None,
+                "compositeRating": e["composite_rating"] if e else None,
+                "rottenTomatoes": rt,
+                "metacritic": mc,
+                "tmdbVoteCount": e["tmdb_vote_count"] if e else None,
+                "ceremonyFlags": awards["ceremonyFlags"] if awards else None,
+                "hasAwards": awards["hasAwards"] if awards else None,
+                "criticalConsensus": rt is not None or mc is not None,
+            },
+            "context": {
+                "tmdbRating": e["tmdb_vote_average"] if e else None,
+                "totalAwardWinRows": awards["totalWinRows"] if awards else None,
+                "totalAwardNominationRows": awards["totalNominationRows"] if awards else None,
+            },
+        }
+
+    return {"seed": fields_for(seed_tconst), "candidate": fields_for(candidate_tconst)}
+
+
+_LEGACY_COMPONENT_NOTES = {
+    "watch2vec": "historical genre-co-occurrence representation (TruncatedSVD) — not a viewing-behavior signal",
+    "nn": "historical autoencoder representation over genre+keyword+metadata — not a viewing-behavior signal",
+}
+
+_MOOD_NOTE = (
+    "vector-level only (TF-IDF over mood-keyword-group cross-terms + genre); "
+    "not truthfully decomposable to individual shared terms here"
+)
+
+
+def _component_evidence(
+    conn: sqlite3.Connection, name: str, seed_tconst: str, candidate_tconst: str, *, is_legacy: bool
+) -> dict | None:
+    """Dispatch to the right evidence builder for one breakdown entry.
+    Returns None for components with no honest evidence decomposition
+    beyond a disclosure note (mood, legacy components) — the note
+    itself lives in `_LEGACY_COMPONENT_NOTES`/`_MOOD_NOTE` and is
+    attached directly by the caller.
+
+    `is_legacy` is required for genre because Current's 28-dim
+    genre_vector encodes ONLY IMDb canonical genres, while Shadow's
+    genre representation also includes Wikidata/TMDB-derived enriched
+    facets — the evidence must never present an enriched facet as
+    having explained a Current score."""
+    if name == "genre":
+        return _genre_evidence(conn, seed_tconst, candidate_tconst, is_legacy=is_legacy)
+    if name == "keyword":
+        return _keyword_evidence(conn, seed_tconst, candidate_tconst)
+    if name == "metadata":
+        return _metadata_evidence(conn, seed_tconst, candidate_tconst)
+    if name == "person":
+        return _people_evidence(conn, seed_tconst, candidate_tconst)
+    if name == "quality":
+        return _quality_evidence(conn, seed_tconst, candidate_tconst)
+    return None
+
+
 # ── R4-2C.2B.2B: deterministic, paired candidate universe ──────────────
 #
 # recommender._find_unwatched_candidates() deliberately uses
@@ -559,18 +948,45 @@ def rank_title_similarity(
     top = scored[:n]
 
     title_info = _load_title_info(conn, [t for t, _ in top])
+    # R4-2C.2B.2C.2: Lab-only supplement — origin_country isn't part of
+    # the shared recommender._load_title_info() payload every normal-app
+    # call site relies on; fetched separately here rather than widening
+    # that shared function's contract for a Lab-only need.
+    country_rows = conn.execute(
+        f"SELECT tconst, origin_country FROM title_enrichment WHERE tconst IN "
+        f"({','.join('?' * len(top))})",
+        [t for t, _ in top],
+    ).fetchall() if top else []
+    country_by_tconst = {}
+    for r in country_rows:
+        try:
+            country_by_tconst[r["tconst"]] = json.loads(r["origin_country"]) if r["origin_country"] else None
+        except (TypeError, ValueError):
+            country_by_tconst[r["tconst"]] = None
+
     results = []
     for rank, (t, score) in enumerate(top, start=1):
         breakdown = registry.compute_breakdown(
             query_feat, candidate_features[t], weights, unavailable_components=unavailable,
         )
+        for entry in breakdown:
+            evidence = _component_evidence(conn, entry["name"], tconst, t, is_legacy=target.is_active)
+            if evidence is not None:
+                entry["evidence"] = evidence
+            elif entry["name"] == "mood":
+                entry["evidenceNote"] = _MOOD_NOTE
+            elif entry["name"] in _LEGACY_COMPONENT_NOTES:
+                entry["evidenceNote"] = _LEGACY_COMPONENT_NOTES[entry["name"]]
+        candidate_title = dict(title_info.get(t) or {})
+        candidate_title["originCountry"] = country_by_tconst.get(t)
         results.append({
             "rank": rank,
             "tconst": t,
             "score": round(score, 4),
-            "title": title_info.get(t),
+            "title": candidate_title,
             "breakdown": breakdown,
             "topReasons": _top_reasons(breakdown),
+            "textEvidence": _text_evidence(conn, t),
         })
     return {"available": True, "results": results, "candidateUniverse": candidate_universe_meta}
 

@@ -7,6 +7,7 @@ and never the real production DB_PATH.
 """
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from pipeline.feature_lab import (
@@ -24,6 +25,14 @@ from pipeline.feature_lab import (
     resolve_legacy_target,
     resolve_shadow_target,
     unavailable_scorer_components_for,
+)
+from pipeline.feature_lab import (
+    _genre_evidence,
+    _keyword_evidence,
+    _metadata_evidence,
+    _people_evidence,
+    _quality_evidence,
+    _text_evidence,
 )
 
 _SCRATCH_DB_PATH = "/private/tmp/claude-501/-Users-louisesfer-Documents-Programming-film-completion/5f13083a-4dba-4774-af8d-9dbc8cd66acb/scratchpad/2c2a_feature_lab_test.db"
@@ -113,10 +122,79 @@ def _conn_with_real_shadow_build(build_id="lab_test_build"):
     conn = tsb._full_core_conn()
     conn.executescript("""
         CREATE TABLE title_genres (tconst TEXT NOT NULL, genre TEXT NOT NULL, PRIMARY KEY (tconst, genre));
+        CREATE TABLE title_awards (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, tconst TEXT NOT NULL, award_qid TEXT,
+            award_label TEXT, result TEXT, ceremony_qid TEXT, ceremony_label TEXT, year TEXT
+        );
+        CREATE TABLE title_review_scores (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, tconst TEXT NOT NULL, source_qid TEXT,
+            source_name TEXT, score TEXT, score_normalized REAL, review_count INTEGER,
+            determination_qid TEXT, retrieved_at TEXT
+        );
     """)
     conn.executemany(
         "INSERT INTO title_genres VALUES (?,?)",
         [("tt1", "Drama"), ("tt2", "Comedy")],
+    )
+    # R4-2C.2B.2C.2B §7/§8: two synthetic titles proving genre
+    # coordinate-sharing survives DIFFERENT provenance — tt_wd_musical
+    # reaches the canonical "Musical" coordinate only via a Wikidata
+    # QID -> canonical_name crosswalk (genre_mapping), tt_imdb_musical
+    # reaches the SAME coordinate directly from raw IMDb genres. The
+    # scorer only sees the coordinate, not its source, so these two
+    # must share "Musical" — the exact bug R4-2C.2B.2C.2A's
+    # canonical-minus-effective model got wrong.
+    conn.execute(
+        "INSERT INTO genre_mapping (source, source_id, source_label, canonical_name) "
+        "VALUES ('wikidata', 'Q999001', 'musical film', 'Musical')"
+    )
+    conn.execute(
+        "INSERT INTO titles (tconst, genres, isWatched, titleType, startYear, primaryTitle) "
+        "VALUES ('tt_wd_musical', 'Drama', 0, 'movie', 2001, 'WD Musical Seed')"
+    )
+    conn.execute(
+        "INSERT INTO title_enrichment (tconst, overview, tagline, original_language, origin_country) "
+        "VALUES ('tt_wd_musical', 'A musical wikidata story.', 'TagWD', 'en', '[\"US\"]')"
+    )
+    conn.execute(
+        "INSERT INTO title_wikidata_genres (tconst, genre_qid, genre_label) "
+        "VALUES ('tt_wd_musical', 'Q999001', 'musical film')"
+    )
+    conn.execute(
+        "INSERT INTO titles (tconst, genres, isWatched, titleType, startYear, primaryTitle) "
+        "VALUES ('tt_imdb_musical', 'Comedy,Musical', 0, 'movie', 2002, 'IMDb Musical Candidate')"
+    )
+    conn.execute(
+        "INSERT INTO title_enrichment (tconst, overview, tagline, original_language, origin_country) "
+        "VALUES ('tt_imdb_musical', 'A musical imdb story.', 'TagIM', 'en', '[\"US\"]')"
+    )
+    # Real decomposable Quality evidence for tt1: a win at a NAMED
+    # ceremony (Academy Awards), a nomination at a different named
+    # ceremony (Golden Globe), and a win at an unnamed ceremony (only
+    # 5 ceremonies are individually encoded — see AWARD_CEREMONY_NAMES)
+    # — this distinguishes the encoded per-ceremony flags from the
+    # context-only total row counts. tt2 deliberately carries none of
+    # this, so _quality_evidence's null/unavailable semantics have a
+    # real case to prove too.
+    conn.execute(
+        "INSERT INTO title_awards (tconst, award_qid, award_label, result, ceremony_label) "
+        "VALUES ('tt1', 'Q1', 'Best Picture', 'won', 'Academy Awards')"
+    )
+    conn.execute(
+        "INSERT INTO title_awards (tconst, award_qid, award_label, result, ceremony_label) "
+        "VALUES ('tt1', 'Q2', 'Best Director', 'nominated', 'Golden Globe')"
+    )
+    conn.execute(
+        "INSERT INTO title_awards (tconst, award_qid, award_label, result, ceremony_label) "
+        "VALUES ('tt1', 'Q3', 'Best Indie', 'won', 'Indie Spirit Awards')"
+    )
+    conn.execute(
+        "INSERT INTO title_review_scores (tconst, source_qid, source_name, score) "
+        "VALUES ('tt1', 'Q105584', 'Rotten Tomatoes', '85%')"
+    )
+    conn.execute(
+        "INSERT INTO title_review_scores (tconst, source_qid, source_name, score) "
+        "VALUES ('tt1', 'Q1520014', 'Metacritic', '70/100')"
     )
     conn.commit()
 
@@ -755,3 +833,246 @@ class TestNormalRecommenderCandidatesStayStochastic:
         source = inspect.getsource(feature_lab_module)
         assert "import random" not in source
         assert "from random import" not in source
+
+
+# ── R4-2C.2B.2C.2: real per-component evidence ──────────────────────
+#
+# tt1 (Drama; keywords heist/revenge/murder; overview "A dramatic
+# story."; en/US; principal nm001) vs tt2 (Comedy; keywords
+# heist/comedy_duo; overview "A comedic story."; fr/FR; principal
+# nm002) — from _conn_with_real_shadow_build()'s fixture. "heist" is
+# deliberately shared by both so sharedKeywords has a real non-empty
+# case to prove, alongside the more common zero-evidence case.
+
+
+class TestComponentEvidence:
+    def test_genre_evidence_legacy_is_canonical_only(self):
+        """Current's 28-dim genre_vector encodes ONLY IMDb canonical
+        genres — legacy evidence must never carry enriched-facet keys
+        at all, so the UI cannot accidentally render them."""
+        conn = _conn_with_real_shadow_build()
+        ev = _genre_evidence(conn, "tt1", "tt2", is_legacy=True)
+        assert ev["representation"] == "legacy"
+        assert ev["seedCanonicalGenres"] == ["Drama"]
+        assert ev["candidateCanonicalGenres"] == ["Comedy"]
+        assert ev["sharedCanonicalGenres"] == []
+        assert "seedEnrichedFacets" not in ev
+        assert "candidateEnrichedFacets" not in ev
+        assert "sharedEnrichedFacets" not in ev
+
+    def test_genre_evidence_legacy_identical_title_fully_shared(self):
+        conn = _conn_with_real_shadow_build()
+        ev = _genre_evidence(conn, "tt1", "tt1", is_legacy=True)
+        assert ev["sharedCanonicalGenres"] == ["Drama"]
+
+    def test_genre_evidence_shadow_has_no_canonical_overlap_when_none_exists(self):
+        conn = _conn_with_real_shadow_build()
+        ev = _genre_evidence(conn, "tt1", "tt2", is_legacy=False)
+        assert ev["representation"] == "shadow"
+        assert ev["sharedCanonicalGenres"] == []
+        assert {"genre": "Drama", "sources": ["IMDb"]} in ev["seedCanonicalCoordinates"]
+        assert {"genre": "Comedy", "sources": ["IMDb"]} in ev["candidateCanonicalCoordinates"]
+
+    def test_genre_evidence_shadow_shares_canonical_coordinate_across_different_provenance(self):
+        """R4-2C.2B.2C.2B blocker: tt_wd_musical reaches canonical
+        "Musical" only via a Wikidata QID -> canonical_name crosswalk;
+        tt_imdb_musical reaches the SAME coordinate directly from raw
+        IMDb genres. The scorer only sees coordinate overlap, not
+        provenance — so these two MUST share "Musical" despite
+        different sources, which is exactly what R4-2C.2B.2C.2A's
+        canonical-minus-effective model got wrong (it would have shown
+        this as "no shared enriched facets")."""
+        conn = _conn_with_real_shadow_build()
+        ev = _genre_evidence(conn, "tt_wd_musical", "tt_imdb_musical", is_legacy=False)
+        assert "Musical" in ev["sharedCanonicalGenres"]
+        seed_musical = next(c for c in ev["seedCanonicalCoordinates"] if c["genre"] == "Musical")
+        candidate_musical = next(c for c in ev["candidateCanonicalCoordinates"] if c["genre"] == "Musical")
+        assert seed_musical["sources"] == ["Wikidata"]
+        assert candidate_musical["sources"] == ["IMDb"]
+
+    def test_genre_evidence_shadow_coordinate_sharing_agrees_with_decoded_stored_vector(self):
+        """§8: the explanation must agree with the actual stored Shadow
+        genre_vector, not merely with the source rows in isolation —
+        decode the real BLOB via the frozen contract's canonical_vocab
+        and confirm the "Musical" coordinate is genuinely non-zero for
+        both titles at the same index."""
+        from pipeline.feature_contract import GenreEncoderContract
+
+        conn = _conn_with_real_shadow_build()
+        target, manifest = resolve_shadow_target(conn, "lab_test_build")
+        contract = GenreEncoderContract.from_component_spec(manifest.component("genre"))
+        musical_idx = contract.canonical_vocab.index("Musical")
+
+        def decoded_canonical_nonzero(tconst):
+            blob = conn.execute(
+                f"SELECT genre_vector FROM {target.table_name} WHERE tconst = ?", (tconst,)
+            ).fetchone()[0]
+            arr = np.frombuffer(blob, dtype=np.float32)
+            return bool(arr[musical_idx] != 0.0)
+
+        assert decoded_canonical_nonzero("tt_wd_musical") is True
+        assert decoded_canonical_nonzero("tt_imdb_musical") is True
+
+        ev = _genre_evidence(conn, "tt_wd_musical", "tt_imdb_musical", is_legacy=False)
+        assert "Musical" in ev["sharedCanonicalGenres"]
+
+    def test_genre_evidence_shadow_includes_wikidata_qid_layer(self):
+        conn = _conn_with_real_shadow_build()
+        ev = _genre_evidence(conn, "tt_wd_musical", "tt_imdb_musical", is_legacy=False)
+        assert {"qid": "Q999001", "label": "musical film"} in ev["seedWikidataGenres"]
+        assert ev["candidateWikidataGenres"] == []
+        assert ev["sharedWikidataGenres"] == []
+        assert ev["seedWikidataLabelText"] == "musical film"
+        assert ev["candidateWikidataLabelText"] is None
+
+    def test_genre_evidence_legacy_never_carries_qid_or_coordinate_keys(self):
+        """Current's evidence must not leak any Shadow-only key —
+        provenance breakdown and the Wikidata QID/TF-IDF layers don't
+        exist in the legacy 28d vector at all."""
+        conn = _conn_with_real_shadow_build()
+        ev = _genre_evidence(conn, "tt_wd_musical", "tt_imdb_musical", is_legacy=True)
+        for key in (
+            "seedCanonicalCoordinates", "candidateCanonicalCoordinates",
+            "seedWikidataGenres", "candidateWikidataGenres", "sharedWikidataGenres",
+            "seedWikidataLabelText", "candidateWikidataLabelText",
+        ):
+            assert key not in ev
+
+    def test_keyword_evidence_real_shared_term(self):
+        """The one genuinely meaningful case: a keyword that actually
+        exists on BOTH titles must appear in sharedKeywords — never a
+        fabricated theme label."""
+        conn = _conn_with_real_shadow_build()
+        ev = _keyword_evidence(conn, "tt1", "tt2")
+        assert "heist" in ev["sharedKeywords"]
+        assert ev["hasEvidence"] is True
+
+    def test_keyword_evidence_no_data_is_disclosed(self):
+        conn = _conn_with_real_shadow_build()
+        ev = _keyword_evidence(conn, "tt_quality_only", "tt_quality_only")
+        assert ev["hasEvidence"] is False
+        assert ev["sharedKeywords"] == []
+
+    def test_metadata_evidence_uses_only_encoded_fields(self):
+        conn = _conn_with_real_shadow_build()
+        ev = _metadata_evidence(conn, "tt1", "tt2")
+        assert ev["seed"]["country"] == ["US"]
+        assert ev["seed"]["language"] == "en"
+        assert ev["candidate"]["country"] == ["FR"]
+        assert ev["candidate"]["language"] == "fr"
+
+    def test_people_evidence_no_shared_people(self):
+        conn = _conn_with_real_shadow_build()
+        ev = _people_evidence(conn, "tt1", "tt2")
+        assert ev["sharedPeople"] == []
+
+    def test_people_evidence_shared_person_found(self):
+        conn = _conn_with_real_shadow_build()
+        ev = _people_evidence(conn, "tt1", "tt1")
+        assert len(ev["sharedPeople"]) == 1
+        assert ev["sharedPeople"][0]["name"] == "Test Actor One"
+        assert ev["sharedPeople"][0]["category"] == "actor"
+
+    def test_quality_evidence_encoded_decomposes_real_source_values(self):
+        """Quality IS decomposable (unlike watch2vec/nn) — real IMDb/
+        RT/Metacritic/ceremony-flag values must be shown as ENCODED
+        evidence, not a generic disclosure note. tt1 has a named-
+        ceremony win (Academy Awards), a named-ceremony nomination
+        (Golden Globe), and an unnamed-ceremony win (Indie Spirit)."""
+        conn = _conn_with_real_shadow_build()
+        ev = _quality_evidence(conn, "tt1", "tt2")
+        seed = ev["seed"]["encoded"]
+        assert seed["imdbRating"] == 7.5
+        assert seed["imdbVotes"] == 1000
+        assert seed["rottenTomatoes"] == 85.0
+        assert seed["metacritic"] == 70.0
+        assert seed["hasAwards"] is True
+        assert seed["ceremonyFlags"]["Academy Awards"] == {"win": True, "nomination": False}
+        assert seed["ceremonyFlags"]["Golden Globe"] == {"win": False, "nomination": True}
+        assert seed["ceremonyFlags"]["BAFTA"] == {"win": False, "nomination": False}
+        assert seed["criticalConsensus"] is True
+
+    def test_quality_evidence_context_is_separate_from_encoded(self):
+        """R4-2C.2B.2C.2B: TMDB average rating and total award-row
+        counts beyond the 5 named ceremonies were never encoded into
+        the 18d vector — they must appear only under "context", never
+        merged into the encoded block. tt1's 3rd award row (Indie
+        Spirit, a win) counts toward context.totalAwardWinRows but has
+        no corresponding named-ceremony flag."""
+        conn = _conn_with_real_shadow_build()
+        ev = _quality_evidence(conn, "tt1", "tt2")
+        context = ev["seed"]["context"]
+        assert context["totalAwardWinRows"] == 2  # Academy Awards + Indie Spirit
+        assert context["totalAwardNominationRows"] == 1  # Golden Globe
+        assert "imdbRating" not in context
+        assert "ceremonyFlags" not in context
+
+    def test_quality_evidence_uses_null_not_fabricated_zero_for_absent_sources(self):
+        """tt2 has an IMDb rating but no RT/Metacritic/award rows at all
+        — those must be None (unavailable), never a fabricated 0,
+        since a real score of 0 is a different claim from no data."""
+        conn = _conn_with_real_shadow_build()
+        ev = _quality_evidence(conn, "tt1", "tt2")
+        candidate = ev["candidate"]["encoded"]
+        assert candidate["imdbRating"] == 6.0
+        assert candidate["rottenTomatoes"] is None
+        assert candidate["metacritic"] is None
+        assert candidate["hasAwards"] is False
+        assert candidate["ceremonyFlags"]["Academy Awards"] == {"win": False, "nomination": False}
+        assert candidate["criticalConsensus"] is False
+        assert ev["candidate"]["context"]["totalAwardWinRows"] == 0
+
+    def test_quality_evidence_tmdb_average_is_context_not_encoded(self):
+        """The 18d vector's coordinate 5 is log(tmdb_vote_count), NOT
+        tmdb_vote_average — the average must never appear under
+        "encoded", only under "context"."""
+        conn = _conn_with_real_shadow_build()
+        conn.execute("UPDATE title_enrichment SET tmdb_vote_average = 9.1, tmdb_vote_count = 500 WHERE tconst = 'tt1'")
+        conn.commit()
+        ev = _quality_evidence(conn, "tt1", "tt2")
+        assert ev["seed"]["encoded"]["tmdbVoteCount"] == 500
+        assert "tmdbRating" not in ev["seed"]["encoded"]
+        assert ev["seed"]["context"]["tmdbRating"] == 9.1
+
+    def test_text_evidence_has_source_text(self):
+        conn = _conn_with_real_shadow_build()
+        ev = _text_evidence(conn, "tt1")
+        assert ev["hasSourceText"] is True
+        assert ev["overview"] == "A dramatic story."
+        assert ev["tagline"] == "Tag1"
+        assert "Drama" in ev["genres"]
+
+    def test_text_evidence_no_source_text_disclosed(self):
+        conn = _conn_with_real_shadow_build()
+        ev = _text_evidence(conn, "tt_quality_only")
+        assert ev["hasSourceText"] is False
+
+    def test_ranking_results_carry_evidence_and_no_writes(self):
+        """End-to-end: rank_title_similarity's results actually attach
+        evidence (or an evidenceNote) to every available breakdown
+        entry, and never mutates the DB."""
+        conn = _conn_with_real_shadow_build()
+        shadow_target, manifest = resolve_shadow_target(conn, "lab_test_build")
+        before = conn.total_changes
+        result = rank_title_similarity(conn, "tt1", target=shadow_target, manifest=manifest, n=5)
+        assert conn.total_changes == before
+        for r in result["results"]:
+            assert "textEvidence" in r
+            assert "originCountry" in r["title"]
+            for entry in r["breakdown"]:
+                if entry.get("available") is not False:
+                    assert "evidence" in entry or "evidenceNote" in entry, (
+                        f"component {entry['name']!r} has neither real evidence nor a disclosure note"
+                    )
+
+    def test_evidence_never_fabricates_unavailable_component_data(self):
+        """A build-wide-unavailable component (watch2vec/nn on the
+        shadow generation) must not carry fabricated genre/keyword-style
+        evidence — only its legacy disclosure note."""
+        conn = _conn_with_real_shadow_build()
+        shadow_target, manifest = resolve_shadow_target(conn, "lab_test_build")
+        result = rank_title_similarity(conn, "tt1", target=shadow_target, manifest=manifest, n=5)
+        for r in result["results"]:
+            for entry in r["breakdown"]:
+                if entry["name"] in ("watch2vec", "nn") and entry.get("available") is False:
+                    assert "evidence" not in entry
