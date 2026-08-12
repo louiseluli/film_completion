@@ -4,10 +4,10 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-08-12, after R4-2C.2B.1 (first controlled
-production CORE shadow-build attempt — FAILED safely) and
-R4-2C.2B.1A (proven root-cause fix, implementation commit `c6822d8`)
-and this handoff sync.
+Last updated: 2026-08-12, after R4-2C.2B.1R (second controlled
+production CORE shadow-build attempt — COMPLETE, using the
+R4-2C.2B.1A row-factory fix, implementation commit `c6822d8`) and
+this handoff sync.
 
 **Document structure:** §§3, 4, 6, 8, 9, and 10 are the **mutable
 current-state capsule** — updated in place whenever the state they
@@ -433,7 +433,121 @@ this filesystem.
   These are gates for this specific procedure, not universal product
   constants.
 
-**Server:** OFF. **Wikidata long-running batch:** PAUSED.
+**R4-2C.2B.1R production state change (2026-08-12) — current, supersedes
+the FAILED-only snapshot above:**
+
+The second controlled production CORE shadow-build attempt reached
+**COMPLETE**, reusing the schema installed by R4-2C.2B.1 (not
+reinstalled) and the R4-2C.2B.1A row-factory fix (`c6822d8`). The first
+FAILED row was left untouched — `feature_builds` now legitimately
+contains two rows:
+
+```
+build_id                      status
+core_20260812_b017dce6        FAILED
+core_20260812_b017dce6_r2     COMPLETE
+```
+
+`ACTIVE = 0`, `BUILDING = 0` — no cutover, no active-store change.
+`title_features` (legacy) remains the live store throughout, unchanged
+at 1,636,327 rows. Do not say "no production shadow generation exists"
+going forward — a validated `COMPLETE` shadow now exists, side by side
+with the still-live legacy store, readable only via the separate
+`/api/lab/...` namespace.
+
+**Successful shadow build — validated contract:**
+
+```
+build_id:      core_20260812_b017dce6_r2
+target table:  title_features_shadow_core_20260812_b017dce6_r2
+status:        COMPLETE
+row_count:     1,636,331
+fingerprint:   b017dce60b7ceb14bd075747b9e0ae4f92431e33b94d7b1aa3afb77eaad3fce8
+row universe:  1,636,331 / 08cd94ebed4f17bcb4b6d69872558474a123d2a560021b9e4f1b0f27db1a4c1f
+builder:       core-shadow-build@1
+source drift:  NONE
+```
+
+Shadow component dimensions (all enabled components populated for all
+1,636,331 rows; watch2vec/nn_embedding **excluded**, not zero-filled —
+100% NULL by design, not a defect):
+
+| Component | Legacy (`title_features`) | Shadow (`_r2`) |
+|---|---|---|
+| genre | 28 | 340 |
+| keyword | 500 | 500 |
+| text | 384 | 384 |
+| metadata | 65 | 65 |
+| mood | 372 | 372 |
+| quality | 18 | 18 |
+| person | JSON set | JSON set |
+| watch2vec | 64 | DISABLED (NULL) |
+| nn_embedding | 128 | DISABLED (NULL) |
+
+A larger genre dimension is a **representation change**, not by itself
+an established quality improvement — see R4-2C.2B.2's Lab review for
+human evaluation; do not describe the dimension growth alone as
+"better."
+
+**Row-factory fix proven under the real production caller shape:** the
+retry harness used an ordinary `sqlite3.connect()` connection with no
+caller-side `row_factory` set (deliberately, to avoid hiding the fix by
+configuring around it). `conn.row_factory` was `None` before the call,
+was set internally to `sqlite3.Row` by `build_core_shadow_features()`
+during orchestration, and was `None` again immediately after the call
+returned — the exact contract established in §8 "R4-2C.2B.1A
+row-factory fix," now confirmed in production, not just in tests.
+
+**Build operational evidence (2026-08-12):** runtime ≈14m24s (08:46:02Z
+apply launch → 09:00:26Z build-process exit). Peak RSS ≈3.14 GiB. Peak
+WAL ≈12.61 GiB. Minimum free filesystem space during the build ≈42.39
+GiB — the 40 GiB hard disk gate held, but only narrowly (≈2.4 GiB of
+headroom at the low point), which retroactively justifies the
+controller's decision to raise the gate from the investigator's
+originally proposed 23 GiB. Main `data/film_completion.db` grew from
+36,904,665,088 to 50,360,569,856 bytes (≈+12.53 GiB) as the shadow
+table persisted. `PRAGMA wal_checkpoint(TRUNCATE)` returned `(0, 0, 0)`
+(`busy=0`); WAL and SHM sidecars were fully absent afterward; final
+`PRAGMA quick_check` = `ok`.
+
+**Protected-state proof, pre-retry vs. post-retry (read-only,
+deterministic):** `watched` (2,347, hash-matched), `user_tags`,
+`user_notes`, `feature_metadata` (3 rows), `schema_version` (6),
+`titles`/`principals`/`title_supplemental_credits`/`title_genres`/
+`title_enrichment`/`title_wikidata_genres` canonical counts, and legacy
+`title_features` (row count, full sorted tconst-universe hash, and the
+same deterministic 5,000-tconst full-BLOB-content sample reused from
+the first attempt) were all byte-for-byte identical before and after
+the retry. The only change was the expected additive lifecycle change
+in `feature_builds` (gained the `_r2` COMPLETE row) — not corruption.
+
+**Second rollback clone (2026-08-12):**
+`scratchpad/r4_2c_2b_build/pre_retry_557e271.db`, an APFS copy-on-write
+clone of the production DB taken immediately before the retry (logical
+size 36,904,665,088 bytes, matched source exactly at creation time,
+`PRAGMA quick_check = ok`). Both this clone and the original
+`pre_shadow_e3e2969.db` (§6) are retained — **do not delete either**
+without separate controller authorization.
+
+**Operational deviation — HTTP HEAD request despite locally-cached
+pinned model:** during the successful text-feature build stage, loading
+the pinned `sentence-transformers/all-MiniLM-L6-v2` (revision
+`1110a243fdf4706b3f48f1d95db1a4f5529b4d41`, confirmed present in the
+local HuggingFace cache before the build via `scan_cache_dir()`) still
+caused the SentenceTransformers/HuggingFace tooling to issue an HTTP
+`HEAD` request for `adapter_config.json` (received `404`), plus two
+further metadata `GET` requests that returned `200`. No evidence in the
+build log indicates model-weight download or any application/user data
+upload — these were metadata/existence checks only. This does **not**
+change the pinned model identity or its proven local availability.
+Recorded as an operational finding, not a defect: a future controlled
+production model build should use a tested offline-mode configuration
+(e.g. `HF_HUB_OFFLINE=1`) so a cache hit cannot still trigger a network
+call. No source change made in this docs-only batch — see §7 Deviation
+J.
+
+**Server:** OFF (until §11 of R4-2C.2B.2 starts it for the read-only Lab
+review). **Wikidata long-running batch:** PAUSED.
 
 **Current ML feature-store state** (verified read-only, R4-1/R4-1B,
 2026-08-11 — see §5 for the full diagnostic):
@@ -599,6 +713,21 @@ build attempt. It is a near-instant, low-cost local rollback point
 backup. It remains retained — **do not delete** without separate
 controller authorization.
 
+**R4-2C.2B.1R rollback clone (2026-08-12):** a second same-volume APFS
+copy-on-write clone, `scratchpad/r4_2c_2b_build/pre_retry_557e271.db`,
+was taken immediately before the second (retry) shadow-build attempt,
+representing the production DB immediately after the first FAILED
+attempt but before the successful `_r2` build.
+
+```
+logical size at creation: 36,904,665,088 bytes (~34.4 GiB)
+verification: PRAGMA quick_check = ok
+```
+
+Both this clone and the original `pre_shadow_e3e2969.db` above are
+retained side by side — **do not delete either** without separate
+controller authorization.
+
 ---
 
 ## 7. Known incidents and deviations
@@ -616,6 +745,7 @@ Recorded neutrally; not erased when resolved.
 | G | R3-2C final-closure recommendation smoke test used a bare `/tmp/rec_smoke_out.txt` file instead of the project scratchpad, violating the no-bare-`/tmp` operational discipline | File was removed immediately after use; it was only a temporary HTTP-response body, no DB/repo integrity impact. **This item was missing from the original R3-2C closure report and is recorded here as the durable audit correction.** |
 | H | **Deviation H** (R4-2A.2 scratchpad-path policy) — a disposable repro script was created at bare `/tmp/repro_check.py` (instead of the project scratchpad) to reproduce the required-identity compatibility question; it failed on import (a `PYTHONPATH` issue) and was removed immediately | No repository or production DB mutation of any kind — the script never successfully ran. Minor scratchpad-policy deviation only, **not a production or integrity incident**; the actual reproduction that informed the fix was done in-process against scratch/in-memory SQLite. |
 | I | **Deviation I** (R4-2C.1 commit-timing) — the R4-2C.1 implementation commit `fcc6d2f` was created by the investigator immediately after the R4-2C.1C closure report (774/774 tests, both final blockers closed, working-tree scope exactly matching the reviewed set) but **before** the controller's next message contained the explicit commit-authorization sentence. | **ACCEPTED, no history rewrite.** The controller verified the commit's scope/SHA/parent/evidence matched the reviewed R4-2C.1C implementation exactly (post-commit verification in R4-2C.2A §0) and elected not to amend/rebase/reset/force-push. Recorded as a procedural note, not an integrity incident — no production or repository-safety impact. Future commits still require explicit authorization before, not after. |
+| J | **Deviation J** (R4-2C.2B.1R network HEAD request despite locally-cached pinned model) — during the successful retry's text-feature build stage, loading the pinned `sentence-transformers/all-MiniLM-L6-v2` (revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`, confirmed present in the local HuggingFace cache before the build) still triggered an HTTP `HEAD` request for `adapter_config.json` (404) plus two metadata `GET` requests (200) to huggingface.co. | **No repository or production DB impact.** No evidence of model-weight download or application/user data upload — metadata/existence checks only. Pinned model identity and proven local availability unchanged. Recorded as an operational finding for future controlled model builds: use a tested offline-mode configuration (e.g. `HF_HUB_OFFLINE=1`) so a cache hit cannot still trigger a network call. No source change made in the docs-only batch that recorded this. |
 
 ---
 
@@ -1209,56 +1339,47 @@ correctness first.
 ## 9. Next authorized work
 
 ```
-NEXT BATCH:      R4-2C.2B.1R — Second controlled production CORE
-                 shadow-build attempt (retry)
-STATUS:          NOT STARTED, NOT AUTHORIZED BY THIS DOCS BATCH
-Prerequisites already satisfied, subject to live recheck at retry time:
-                 - row-factory defect root-caused, fixed, and committed
-                   (`c6822d8`, see §8 "R4-2C.2B.1A row-factory fix");
-                 - semantic/coordinate contract reverified unchanged
-                   post-fix (§8);
-                 - rollback clone retained (§4/§6);
-                 - explicit feature-store schema already installed in
-                   production (§4) — do NOT reinstall it;
-                 - first FAILED build row (`core_20260812_b017dce6`)
-                   retained (§4) — do NOT delete or reuse this build_id;
-                 - 836/836 tests passing.
-SCOPE (expected, not yet authorized — a future controller order scopes
-the real retry batch):
-                 - preflight production safety (schema/process/DB-handle
-                   checks, matching every prior production-mutation
-                   batch's discipline);
-                 - reassert the same fingerprint/row-universe identity
-                   before apply;
-                 - a NEW build_id (proposed: `core_20260812_b017dce6_r2`
-                   — never reuse a failed build_id);
-                 - the same 40 GiB hard disk gate and macOS
-                   free+inactive/swap-free memory gate (§4) used for the
-                   first attempt;
-                 - the same APFS rollback clone retained from the first
-                   attempt — no new clone required unless the controller
-                   specifies otherwise;
-                 - ONE controlled CORE shadow generation
-                   (build_core_shadow_features against production, with
-                   the fixed code) — no automatic retry-on-failure;
-                 - no active-store replacement — title_features stays
-                   the live store throughout;
-                 - no watch2vec build, no nn/autoencoder build, no
-                   taste-cluster build;
-                 - runtime/disk/WAL/RSS measurement during the real
-                   build;
-                 - full automated validation (the streamed
-                   pre-activation checks R4-2C.1 already built);
-                 - Lab-side legacy-vs-shadow visual comparison, only
-                   after a COMPLETE result — no server/UI until the
-                   automated validation and protected-state proof pass;
-                 - Louise review of the populated Shadow column.
-PRODUCTION FEATURE MUTATION: NOT AUTHORIZED.
-PRODUCTION SCHEMA RE-INSTALL: NOT APPLICABLE — schema already installed;
-                 do not reinstall.
-R4-2C.2B.1R requires a NEW, separate controller authorization after this
-handoff sync — documenting the expected scope above does NOT authorize
-any of it.
+NEXT BATCH:      R4-2C.2B.2 — Read-only Lab shadow review (Louise
+                 visual/manual comparison, Current vs. Shadow)
+STATUS:          AUTHORIZED BY THE SAME CONTROLLER ORDER THAT AUTHORIZED
+                 THIS DOCS SYNC — begins immediately after this commit,
+                 per that order's own sequencing (docs sync first, then
+                 review). Not a separate future authorization.
+Prerequisites satisfied:
+                 - R4-2C.2B.1R reached COMPLETE (`core_20260812_b017dce6_r2`,
+                   1,636,331 rows, fingerprint-matched, see §4);
+                 - first FAILED row retained untouched (§4);
+                 - ACTIVE=0, BUILDING=0 — no cutover;
+                 - protected state proven unchanged (§4);
+                 - both rollback clones retained (§4/§6).
+SCOPE (this same order, §11-29):
+                 - start backend loopback-only (127.0.0.1, no autoreload);
+                 - start frontend loopback-only (verify no LAN binding —
+                   do NOT adopt DANGEROUSLY_DISABLE_HOST_CHECK as a
+                   standard command, see §8 R4-2C.2A dev-server note);
+                 - genuine browser navigation of `/lab/features`
+                   (Playwright, since no VS Code-embedded browser tool
+                   exists in this environment);
+                 - visual build-status and feature-health comparison
+                   (Current/legacy vs. Shadow/`_r2`);
+                 - Casablanca (`tt0034583`) inspector + Title Similarity
+                   ranking comparison + explanation breakdown;
+                 - the four historically-missing-from-legacy titles
+                   (`tt10375624`, `tt16431404`, `tt17490712`,
+                   `tt31828554`) — presence/absence in legacy vs. shadow,
+                   and `tt31828554`'s zero-genre-vector-vs-unavailable
+                   semantic distinction;
+                 - five additional representative watched-title anchors
+                   for Louise's own comparison;
+                 - browser console/network check (GET-only Lab traffic);
+                 - read-only DB mtime/size proof across the whole review;
+                 - screenshots + comparison JSON saved to gitignored
+                   scratchpad only.
+PRODUCTION FEATURE MUTATION: NOT AUTHORIZED — review is read-only
+                 throughout; no ACTIVE transition, no cutover, no
+                 feature_build status change.
+NEXT AFTER THIS: R4-2D (activation/cutover) requires a SEPARATE,
+                 explicit controller decision after Louise's review.
 ```
 
 **R4-1 + R4-1B (diagnostic), R4-2A (safety/manifest architecture, commit
@@ -1277,9 +1398,10 @@ R4-2C.2B.1  First real production CORE shadow-build attempt —
             FAILED SAFELY (schema install succeeded, row-factory
             defect during build; no shadow persisted, no cutover)
 R4-2C.2B.1A Root-cause fix: row_factory normalization                   — DONE (c6822d8)
-R4-2C.2B.1R Second production CORE shadow-build attempt (retry) —
-            requires SEPARATE controller authorization (next
-            prospective phase)
+R4-2C.2B.1R Second production CORE shadow-build attempt (retry)         — DONE, COMPLETE
+            (core_20260812_b017dce6_r2, 1,636,331 rows, no cutover)
+R4-2C.2B.2  Read-only Lab shadow review (Louise visual/manual
+            comparison) — in progress, this same batch
 R4-2D     Activation / controlled cutover — requires BOTH automated
           validation AND Louise's UI/manual review to pass
 R4-3      watch2vec investigation/redesign
@@ -1288,17 +1410,18 @@ R4-5      taste-cluster redesign
 R4-6      Recommendation-quality validation / semantics
 ```
 
-**R4-2C.2B.1R, when separately authorized, must NOT**: replace the
-active store — `title_features` stays live throughout; reuse or delete
-the first FAILED build row (`core_20260812_b017dce6`); reinstall the
-feature-store schema (already installed); build watch2vec, the
-autoencoder/nn_embedding, or taste clusters; mark any build ACTIVE;
-change runtime feature source for normal `/api/recommendations` or any
-other existing endpoint. All Lab/preview surfaces live under a separate
-`/api/lab/...` namespace and read `title_features` (legacy) or a
-validated `COMPLETE` shadow target side-by-side — never by renaming
-tables, flipping an active-table pointer, or monkeypatching production
-recommender globals.
+**R4-2C.2B.2 (the read-only Lab review now in progress) must NOT**:
+replace the active store — `title_features` stays live throughout;
+reuse or delete either build row (`core_20260812_b017dce6` FAILED or
+`core_20260812_b017dce6_r2` COMPLETE); reinstall the feature-store
+schema (already installed); build watch2vec, the autoencoder/
+nn_embedding, or taste clusters; mark any build ACTIVE; change runtime
+feature source for normal `/api/recommendations` or any other existing
+endpoint; delete either rollback clone. All Lab/preview surfaces live
+under a separate `/api/lab/...` namespace and read `title_features`
+(legacy) or the validated `COMPLETE` shadow target side-by-side — never
+by renaming tables, flipping an active-table pointer, or monkeypatching
+production recommender globals.
 
 **R4-2C must NOT re-litigate or redesign R4-2B's frozen coordinate
 contracts** — genre/keyword/mood/metadata/text coordinate semantics are
@@ -1311,19 +1434,23 @@ validate the shadow generation before anything becomes active?"
 
 No `build_features` invocation against production — plain or `--force`
 — until real source identities are implemented for the remaining
-deferred components, a shadow build exists, and a cutover is separately
-authorized (see §4/§8/§10). The explicit-only feature-store schema
-install (`apply_feature_store_schema`) has now happened once, under
-separate R4-2C.2B.1 authorization — it remains unregistered from
-`apply_migrations()` (production `schema_version` stays 6) and must
-**not** be reinstalled; do not conflate "schema already installed" with
-"registered/automatic." No taste-cluster rebuild. No watch2vec/
+deferred components and a cutover is separately authorized (see
+§4/§8/§10). A validated `COMPLETE` shadow build now exists
+(`core_20260812_b017dce6_r2`) but this is **not** a cutover — activation
+is R4-2D, a separate future authorization. The explicit-only
+feature-store schema install (`apply_feature_store_schema`) has now
+happened once, under R4-2C.2B.1 authorization — it remains unregistered
+from `apply_migrations()` (production `schema_version` stays 6) and must
+**not** be reinstalled. No taste-cluster rebuild. No watch2vec/
 autoencoder rebuild. No Wikidata resume. No CSV import/restore as part
 of R4 work (§8's P2 CSV item is unrelated backlog, not an R4
-dependency). No production shadow-build retry until a controller
-separately authorizes R4-2C.2B.1R. Do not delete or reuse the first
-FAILED build row (`core_20260812_b017dce6`). Server not needed unless a
-controller later authorizes a read-only smoke test.
+dependency). No further shadow-build retry/attempt without a separate
+controller authorization — `core_20260812_b017dce6_r2` already reached
+COMPLETE and should not be regenerated. Do not delete or reuse either
+build row (`core_20260812_b017dce6` FAILED, `core_20260812_b017dce6_r2`
+COMPLETE). The server may be started for the read-only Lab review this
+same order authorizes (§11-13), loopback-only, not left running
+unattended afterward.
 
 ---
 
@@ -1344,16 +1471,16 @@ Unless a future controller order explicitly authorizes it, do **not**:
   was installed once under explicit R4-2C.2B.1 authorization and remains
   unregistered from `apply_migrations()` (production `schema_version`
   stays 6); do not install it again
-- **retry the production shadow build (R4-2C.2B.1R)** without a
-  separate, explicit controller authorization — R4-2C.2B.1A's
-  row-factory fix is committed/frozen (`c6822d8`), which was the
-  prerequisite for *considering* a retry, but does not itself authorize
-  one; the retry needs its own explicit order
-- **delete or reuse the first FAILED shadow-build row**
-  (`core_20260812_b017dce6` in `feature_builds`) — it is a durable audit
-  record; a retry must use a new, never-before-used `build_id`
-- **delete the R4-2C.2B.1 rollback clone**
-  (`scratchpad/r4_2c_2b_build/pre_shadow_e3e2969.db`) without separate
+- **run another production shadow-build attempt** without a separate,
+  explicit controller authorization — `core_20260812_b017dce6_r2`
+  already reached COMPLETE (§4); do not regenerate or duplicate it
+- **delete or reuse either shadow-build row**
+  (`core_20260812_b017dce6` FAILED, `core_20260812_b017dce6_r2`
+  COMPLETE, both in `feature_builds`) — they are durable audit records;
+  any future attempt must use a new, never-before-used `build_id`
+- **delete either rollback clone**
+  (`scratchpad/r4_2c_2b_build/pre_shadow_e3e2969.db` or
+  `scratchpad/r4_2c_2b_build/pre_retry_557e271.db`) without separate
   controller authorization
 - **add a feature-source query parameter (or any other mechanism) to an
   existing production recommendation endpoint** that could let a caller
@@ -1910,6 +2037,58 @@ AUTHORIZED by this handoff sync**; requires a separate, explicit
 controller order. The retry must use a new `build_id` (never reuse
 `core_20260812_b017dce6`), must not reinstall the schema, and must not
 delete the first `FAILED` row.
+
+### R4-2C.2B.1R — successful production CORE shadow generation
+Controller verdict: **PASS / COMPLETE.**
+
+The second controlled production CORE shadow-build attempt reached
+COMPLETE: `build_id = core_20260812_b017dce6_r2`,
+`target_table = title_features_shadow_core_20260812_b017dce6_r2`,
+1,636,331 rows, fingerprint
+`b017dce60b7ceb14bd075747b9e0ae4f92431e33b94d7b1aa3afb77eaad3fce8`
+(exact match to the frozen contract). The first attempt's row
+(`core_20260812_b017dce6`) remains FAILED, untouched. `ACTIVE = 0`,
+`BUILDING = 0` — no cutover occurred; `title_features` (legacy)
+remained the live store throughout, unchanged at 1,636,327 rows. Genre
+is now 340 dimensions in the shadow (vs. 28 legacy); keyword/text/
+metadata/mood/quality/person dimensions match legacy; watch2vec and
+nn_embedding are excluded (100% NULL by design, not zero-filled) per
+the frozen R4-2C.1 decision. Source drift: NONE.
+
+The retry reused the schema already installed by R4-2C.2B.1 (no
+reinstall) and the R4-2C.2B.1A row-factory fix (`c6822d8`), and
+confirmed the fix under the exact real production caller shape: an
+ordinary connection with no caller-side `row_factory`, which
+`build_core_shadow_features()` internally set to `sqlite3.Row` during
+orchestration and correctly restored to `None` after return.
+
+Protected-state proof (watched, tags, notes, `feature_metadata`,
+canonical counts, legacy `title_features` row count/hash, and the same
+deterministic 5,000-tconst BLOB sample reused from the first attempt)
+was byte-for-byte identical before and after the retry — the only
+change was the expected additive `feature_builds` row. `PRAGMA
+wal_checkpoint(TRUNCATE)` returned `(0, 0, 0)`; final `quick_check =
+ok`.
+
+Operational metrics: runtime ≈14m24s, peak RSS ≈3.14 GiB, peak WAL
+≈12.61 GiB, minimum free disk ≈42.39 GiB during the build (the 40 GiB
+gate held with only ≈2.4 GiB headroom — retroactively validating the
+controller's decision to raise the gate above the investigator's
+originally proposed 23 GiB). Main DB grew ≈+12.53 GiB as the shadow
+table persisted. A second APFS rollback clone
+(`pre_retry_557e271.db`) was taken before the retry; both this clone
+and the original `pre_shadow_e3e2969.db` are retained. One operational
+deviation recorded (Deviation J, §7): a network HTTP HEAD/GET request
+occurred during text-model loading despite the pinned model being
+locally cached — metadata-only, no weight download or data upload, no
+change to pinned model identity; future controlled builds should force
+tested offline mode.
+
+Next authorized work: **R4-2C.2B.2 — read-only Lab shadow review**
+(Louise's visual/manual Current-vs-Shadow comparison, see §9) —
+authorized by the same controller order that authorized this docs
+sync, beginning immediately after this commit. Activation (R4-2D)
+remains a separate, not-yet-authorized future decision.
 
 ---
 
