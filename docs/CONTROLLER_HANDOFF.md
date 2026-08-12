@@ -4,8 +4,9 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-08-11, after R4-2C.1 (shadow feature-generation
-machinery, implementation commit `fcc6d2f`) and this handoff sync.
+Last updated: 2026-08-12, after R4-2C.2A (Visual Feature Lab +
+read-only preview API, implementation commit `1a95438`) and this
+handoff sync.
 
 **Document structure:** §§3, 4, 6, 8, 9, and 10 are the **mutable
 current-state capsule** — updated in place whenever the state they
@@ -212,41 +213,45 @@ recommendation quality. This follows the same evidence discipline as the
 ## 3. Current Git state
 
 **Implementation baseline** (the last commit that changed source/test
-code — treat this as the frozen R4-2C.1 implementation point, independent
+code — treat this as the frozen R4-2C.2A implementation point, independent
 of how many handoff-only commits sit on top of it):
 
 ```
-fcc6d2fd3283f963ad90ef64c239d29fa207538d
-feat: shadow feature-generation machinery (R4-2C.1)
+1a954387974603353df130ddc8e047e8bc0c80ee
+feat: add read-only feature preview lab
 ```
 
 **Handoff docs HEAD:** this file's own commit sits directly on top of the
-implementation baseline above (parent = `fcc6d2f`). Its exact SHA is
+implementation baseline above (parent = `1a95438`). Its exact SHA is
 deliberately **not** written here — recover it with `git rev-parse HEAD`
 after commit; do not treat an unrecorded current SHA as a discrepancy.
 
 Verified read-only immediately before this handoff-sync commit
-(2026-08-11):
+(2026-08-12):
 
 ```
-HEAD (pre-commit): fcc6d2fd3283f963ad90ef64c239d29fa207538d
-HEAD^ (pre-commit): 0ef9e170712625c09722e3ae8d775cae4130acbd
+HEAD (pre-commit): 1a954387974603353df130ddc8e047e8bc0c80ee
+HEAD^ (pre-commit): 70eb19dd88d85d82610a6f26ac42c5ae158739a2
 Working tree: clean
 data/ status: clean
-Ahead of origin/main: 14 commits, 0 behind (pre-commit)
+Ahead of origin/main: 16 commits, 0 behind (pre-commit)
 No push performed in any repair batch to date.
 No DB handles (lsof data/film_completion.db*): none.
 ```
 
-See §7 Deviation I for a procedural note on how `fcc6d2f` was created
-(commit timing relative to explicit authorization) — accepted, no
-history rewrite.
+See §7 Deviation I for a procedural note on how the R4-2C.1 commit
+(`fcc6d2f`) was created (commit timing relative to explicit
+authorization) — accepted, no history rewrite. R4-2C.2A's own commit
+(`1a95438`) was created only after explicit controller commit
+authorization — no deviation to record for this batch.
 
 Frozen/current commit chain below the implementation baseline (newest
 first — does not include this handoff-sync commit itself, by design):
 
 | Commit | Subject |
 |---|---|
+| `1a95438` | feat: add read-only feature preview lab |
+| `70eb19d` | docs: sync handoff after R4-2C.1 |
 | `fcc6d2f` | feat: shadow feature-generation machinery (R4-2C.1) |
 | `0ef9e17` | docs: sync handoff after R4-2B |
 | `46a6ae2` | fix: freeze deterministic feature encoder contracts |
@@ -313,6 +318,23 @@ the `schema_version` table, not `PRAGMA user_version`.
 
 SQLite health: final post-checkpoint `PRAGMA quick_check` = `ok`. WAL:
 successfully checkpointed and truncated to 0 bytes during R3-2C closure.
+
+**R4-2C.2A closure verification** (2026-08-12, read-only, via the new
+`get_lab_db()` `mode=ro`/`query_only=ON` connection — only these
+specific metrics rechecked at this timestamp, not a full re-audit of
+every row above):
+
+```
+schema_version:            6
+titles:                    12,295,320
+title_features:            1,636,327
+feature_builds:             ABSENT
+title_features_shadow_*:    ABSENT
+```
+
+No production feature-store schema installation occurred. No
+production shadow generation exists yet. No activation/cutover
+occurred. Server: OFF after the R4-2C.2A visual review concluded.
 
 **Server:** OFF. **Wikidata long-running batch:** PAUSED.
 
@@ -418,6 +440,7 @@ R4-2 establishes versioned/shadow-safe semantics.
 | R4-2A | Feature-store safety/manifest architecture: fingerprinted build manifests (`pipeline/feature_manifest.py`, `feature_contract.py`, `feature_store_target.py`), fail-closed compatibility gate wired before any writer in `build_all_features()`, destructive `--force` retired, required-source-identity fail-closed rule (two manifests sharing an identical *unresolved* identity no longer count as proven-compatible), proposed `feature_builds` schema deliberately **not** registered in `apply_migrations()` (production schema stays 6). 527/527 full suite. COMPLETE / FROZEN. | `d8046a5` |
 | R4-2B | Deterministic feature encoder contracts: `GenreEncoderContract`/`MetadataEncoderContract` as single coordinate authorities; fresh-vs-legacy Wikidata-QID separation (fresh discovery never reads legacy `feature_metadata`); typed `DiscoveryState`/`TfidfDiscoveryResult` TF-IDF state machine (FITTED/EMPTY/UNFITTABLE resolved, SOURCE_ABSENT/NEEDS_FIT fail closed); full TfidfVectorizer parameter audit + reconstructable manifest (persisted JSON → typed contract → exact-coordinate vectorizer, proven via roundtrip); genre/metadata/keyword/mood builders wired to consume frozen contracts (`contract=None` byte-identical to legacy); text model revision pinned (`1110a243fdf4706b3f48f1d95db1a4f5529b4d41`) + input-recipe identity; shared `pipeline/quality_pool.py` candidate-pool selector. 670/670 full suite, 157/157 feature-contract, 13/13 R4-2A safety gate unweakened. CODE + TESTS ONLY — no production feature build. COMPLETE / FROZEN. | `46a6ae2` |
 | R4-2C.1 | Shadow feature-generation machinery: `pipeline/source_snapshot.py` (per-component source-population snapshots + `core-row-universe@2` bounded-memory streamed row universe via `heapq.merge` over six `ORDER BY`-sorted SQL generators, mood as the one documented materialized exception) and `pipeline/shadow_build.py` (fresh CORE manifest assembly reusing R4-2B's frozen coordinate contracts, `core-shadow-build@1` builder identity, DB-enforced BUILDING/ACTIVE lifecycle mutual exclusion incl. semantic — not just name — index verification, chunked 2000-row writes, full streamed pre-activation validation, `db_lifecycle` shared/exclusive rebuild-lock coordination, `failure_reason` persistence). Shadow target structurally can never equal active `title_features`. watch2vec/nn_embedding DISABLED, not merely omitted. Closed across three controller review rounds (R4-2C.1A/B/C — see §12 for the specific defects each round found and fixed). 774/774 full suite. CODE + TESTS ONLY — no production schema install, no production shadow build. COMPLETE / FROZEN. | `fcc6d2f` |
+| R4-2C.2A | Visual Feature Lab + read-only preview API: new `/lab/features` Advanced/Lab page (discreet nav entry, PREVIEW ONLY banner) showing current legacy feature-store status, a graceful "no shadow generation yet" state, a movie inspector (real poster/title/genres/watched badge + per-component diagnostics), and a same-scorer-machinery "Feature Ranking Preview" (Title Similarity mode; explicitly NOT the full Home feed — no MMR re-rank, no popularity de-bias, no themed sections) with deterministic per-result component-contribution explanations. New `pipeline/feature_lab.py` + `/api/lab/...` namespace (`status`/`title/{tconst}`/`ranking`), all three routed through a genuinely read-only `get_lab_db()` connection (`mode=ro` + `query_only=ON`, never `journal_mode=WAL`) — see §8 for the locked architecture. Two real defects found and fixed via human/browser visual review (not caught by 774 green tests): the NN scorer's contribution was mislabeled "Watch2Vec" (duplicate display), and Watch2Vec's Top Reason wording ("viewing-pattern embedding") overclaimed a behavioral signal it doesn't have — both fixed and regression-tested (see §8/§12 for detail). Explicit legacy-vs-shadow read targets, no active-store swap, no feature-source switch on any normal recommendation endpoint. `scratchpad/` added to `.gitignore` as part of this batch's privacy hygiene closure. 830/830 full suite. CODE + TESTS + UI ONLY — no production schema install, no production shadow build. PASS / COMPLETE / VISUALLY ACCEPTED / FROZEN. | `1a95438` |
 
 Do not rewrite these histories — append corrections as new log entries
 instead (§12).
@@ -744,6 +767,106 @@ production store, unconditionally, unchanged. 670/670 full suite,
 157/157 feature-contract tests, 13/13 R4-2A safety-gate tests
 unweakened.
 
+### R4-2C.2A Lab read-only safety + UI findings — LOCKED facts (commit `1a95438`)
+
+**Read-only architecture.** `server.py`'s `get_lab_db()` (used by all
+three `/api/lab/...` handlers — `status`, `title/{tconst}`, `ranking`
+— and only those) opens `sqlite3.connect(f"file:{DB_PATH}?mode=ro",
+uri=True)` then `PRAGMA query_only=ON`. It never issues `PRAGMA
+journal_mode=WAL` — unlike the normal-route `get_db()` helper, which
+does on every connection. Verified genuinely read-only, not merely
+policy: a direct `INSERT`/`CREATE TABLE` through `get_lab_db()` both
+raise `sqlite3.OperationalError: attempt to write a readonly
+database`. An isolated browser-navigation proof (Lab-only: status →
+title inspector → ranking preview, no other route touched) showed the
+production `.db` file's size and mtime byte-identical, second-for-
+second, before and after. A separate full-session run (which also
+touched normal `get_db()`-based routes like Home) showed one mtime
+tick; follow-up isolated single-request checks immediately after
+found no route — Lab or normal — reproduced any further change,
+consistent with a one-time WAL-housekeeping event on the write-capable
+path. **No single root cause is claimed as proven for that tick** —
+only that the Lab's read-only connection itself has never been
+observed to cause one, across every test performed.
+
+**Two real UI defects found by human/browser visual review, not by
+774 automated tests** — this is the concrete justification for the
+human-visible acceptance gate this phase introduced:
+1. The NN/Autoencoder scorer's contribution rendered as "Watch2Vec"
+   (duplicate label) in the ranking-preview component breakdown.
+   Root cause: `frontend/src/components/LabFeatures.jsx`'s
+   `COMPONENT_LABELS["nn"]` was set to `"Watch2Vec"` instead of `"NN /
+   Autoencoder"` — the breakdown's scorer-registry key `"nn"` (see
+   `scorers.NNScorer`) is a *different* vocabulary from the
+   manifest/diagnostics key `"nn_embedding"` used elsewhere on the
+   page, and both must resolve to the same label without colliding
+   with `"watch2vec"`'s. Fixed; locked by
+   `tests/test_lab_frontend_labels.py`.
+2. The Watch2Vec "Top Reason" read "Similar viewing-pattern embedding"
+   — inaccurate. Per §8 P0.D, the live Watch2Vec representation is
+   deterministic genre co-occurrence + TruncatedSVD, **not** a learned
+   watch-behavior/viewing-history model; the autoencoder (§8 P0.E) is
+   also not behavioral. Fixed to `"Similar genre-co-occurrence
+   representation"` (watch2vec) / `"Similar autoencoder
+   representation"` (nn) in `pipeline/feature_lab.py`'s
+   `_COMPONENT_LABELS`, explicit-by-key (never inferred from array
+   position/rank/display label). Locked by
+   `tests/test_lab_explanations.py`. This does **not** newly validate
+   either component as a good preference signal — §8 P0.D/P0.E's
+   "influences scores, quality effect unvalidated" caveat still
+   stands unchanged.
+
+**Feature Ranking Preview semantics.** Labeled "Feature Ranking
+Preview — Title Similarity" in the UI, explicitly captioned as reusing
+the same scorer machinery as `/api/title/{tconst}/similar` for an A/B
+diagnostic — **not** a reproduction of the full Home recommendation
+feed (Home additionally does MMR diversity re-ranking, popularity
+de-biasing, and SQL-driven themed sections the Lab preview does not).
+No pseudo-calibrated "% match" anywhere; a plain "ranking score" is
+shown with an explicit "not calibrated across feature generations"
+caption — rank/order is the primary comparison.
+
+**Legacy Lab baseline** (for future before/after comparison once
+R4-2C.2B produces a shadow build): `title_features` currently exposes,
+per-component, `genre` 28d / `keyword` 500d / `text` 384d / `metadata`
+65d / `mood` 372d / `quality` 18d / `watch2vec` 64d / `nn_embedding`
+128d / `person` (JSON set) — all confirmed available for a spot-check
+title (Casablanca, `tt0034583`) via both the live API and browser
+inspection. Raw JSON/screenshot evidence from that inspection was kept
+locally under the now-gitignored `scratchpad/` — not reproduced here.
+
+**Human visual acceptance — PASSED.** Louise opened the rendered
+application and Lab page directly (not just reviewed screenshots) and
+confirmed: PREVIEW ONLY banner prominent; Current = Legacy/Active;
+Shadow = "no shadow generation yet"; feature health matrix; Casablanca
+movie inspector; Title Similarity ranking; expandable "why this
+result" breakdown; exactly one correct `Watch2Vec` row and one correct
+`NN / Autoencoder` row; corrected non-behavioral Watch2Vec wording.
+This acceptance covers **Lab usability/readability and legacy-preview
+correctness only** — no shadow generation exists yet, so no
+shadow-side result quality has been reviewed by anyone.
+
+**Privacy hygiene** (part of this batch, applies going forward):
+`.gitignore` now contains `scratchpad/` — all local QA evidence
+(screenshots, logs, raw API captures, external evaluation documents)
+stays untracked and cannot be accidentally `git add`-ed. Confirmed via
+`git status --short scratchpad/` (empty) and `git diff --cached
+--name-only` (no evidence files) at both pre- and post-commit checks.
+
+**Development-server privacy note (P2 backlog, not a product
+blocker):** the CRA 5.0.1 frontend dev server normally binds `*:3000`
+(LAN-reachable depending on local network/firewall). `HOST=127.0.0.1
+npm start` alone **fails to start** in this project's exact
+CRA/webpack-dev-server version combination (`allowedHosts` schema
+validation error). A diagnostic-only invocation,
+`DANGEROUSLY_DISABLE_HOST_CHECK=true HOST=127.0.0.1 npm start`, does
+bind to `127.0.0.1` (verified via `lsof`) but intentionally disables a
+dev-server host-header safety check and is **not** adopted as the
+project's standard command — not added to `package.json`, `.env`, or
+any tracked script/doc. A safer localhost-only serving method remains
+open backlog before the next interactive review, not a blocker for
+R4-2C.2B (which needs no browser server running).
+
 ### P1 — taste-cluster validity — corrected mathematics
 
 Verdict: **INCOMPATIBLE WITH CURRENT/FULL FEATURE CONTRACT** (not simply
@@ -897,42 +1020,55 @@ correctness first.
 ## 9. Next authorized work
 
 ```
-NEXT BATCH:      R4-2C.2A — Visual Feature Lab + read-only preview API
-                 (CODE + TESTS + UI ONLY)
-STATUS:          IN PROGRESS, AUTHORIZED
-SCOPE (planned): read-only Advanced/Lab page (/lab/features) + backend
-                 preview API showing legacy feature-store state today
-                 (no shadow build exists yet) and, once R4-2C.2B later
-                 produces one, a COMPLETE shadow build selectable for
-                 side-by-side inspection — movie feature diagnostics,
-                 a same-scorer-machinery "Feature Ranking Preview"
-                 (explicitly NOT the full Home feed), and deterministic
-                 per-result component-contribution explanations. ZERO
-                 production schema install, ZERO production shadow
-                 build, ZERO change to normal Home/recommendation
-                 behavior. Formal acceptance gate: Louise opens the UI
-                 and confirms it's understandable before commit.
+NEXT BATCH:      R4-2C.2B — Controlled real production CORE shadow
+                 build + measurement + visual/manual comparison
+STATUS:          NOT STARTED, NOT AUTHORIZED BY THIS DOCS BATCH
+SCOPE (expected, not yet authorized — a future controller order scopes
+the real batch):
+                 - preflight production safety (schema/process/DB-handle
+                   checks, matching every prior production-mutation
+                   batch's discipline);
+                 - exact disk-space check before writing a ~1.6M-row
+                   shadow table;
+                 - exact production source-snapshot discovery;
+                 - explicit production feature-store schema
+                   installation (apply_feature_store_schema, currently
+                   still unregistered/explicit-only — schema stays 6
+                   until this is separately authorized);
+                 - ONE controlled CORE shadow generation
+                   (build_core_shadow_features against production);
+                 - no active-store replacement — title_features stays
+                   the live store throughout;
+                 - no watch2vec build, no nn/autoencoder build, no
+                   taste-cluster build;
+                 - runtime/disk/WAL measurement during the real build;
+                 - full automated validation (the streamed
+                   pre-activation checks R4-2C.1 already built);
+                 - Lab-side legacy-vs-shadow visual comparison (the
+                   Shadow column populates for the first time);
+                 - Louise review of the populated Shadow column.
 PRODUCTION FEATURE MUTATION: NOT AUTHORIZED.
 PRODUCTION SCHEMA INSTALL: NOT AUTHORIZED.
-R4-2C.2A IMPLEMENTATION COMMIT: NOT AUTHORIZED until controller +
-Louise visual review passes (formal human-UI acceptance gate, not
-merely automated tests).
+R4-2C.2B requires a NEW, separate controller authorization after this
+handoff sync — documenting the expected scope above does NOT authorize
+any of it.
 ```
 
 **R4-1 + R4-1B (diagnostic), R4-2A (safety/manifest architecture, commit
 `d8046a5`), R4-2B (deterministic encoder contracts, commit `46a6ae2`),
-and R4-2C.1 (shadow feature-generation machinery, commit `fcc6d2f`) are
-all COMPLETE / FROZEN** — see §5. Full sequence (`PROPOSAL`, revised
-after R4-2C.1 closure):
+R4-2C.1 (shadow feature-generation machinery, commit `fcc6d2f`), and
+R4-2C.2A (Visual Feature Lab + read-only preview API, commit `1a95438`)
+are all COMPLETE / FROZEN** — see §5. Full sequence (`PROPOSAL`,
+revised after R4-2C.2A closure):
 
 ```
 R4-2A     Feature-store safety / manifest / compatibility architecture  — DONE (d8046a5)
 R4-2B     Deterministic feature encoder contracts + tests               — DONE (46a6ae2)
 R4-2C.1   Shadow/source-snapshot machinery (code + tests only)          — DONE (fcc6d2f)
-R4-2C.2A  Visual Feature Lab + read-only preview API (code+tests+UI)    (in progress)
+R4-2C.2A  Visual Feature Lab + read-only preview API (code+tests+UI)    — DONE (1a95438)
 R4-2C.2B  Real production shadow build + visual/manual validation —
-          requires SEPARATE controller authorization after R4-2C.2A's
-          UI passes human review
+          requires SEPARATE controller authorization (next prospective
+          phase)
 R4-2D     Activation / controlled cutover — requires BOTH automated
           validation AND Louise's UI/manual review to pass
 R4-3      watch2vec investigation/redesign
@@ -941,18 +1077,15 @@ R4-5      taste-cluster redesign
 R4-6      Recommendation-quality validation / semantics
 ```
 
-**R4-2C.2A specifically must NOT**: install the production feature-store
-schema; create a production `feature_builds` table; create any
-`title_features_shadow_*` table in production; run
-`build_core_shadow_features` against production; mark any build ACTIVE;
+**R4-2C.2B, when separately authorized, must NOT**: replace the active
+store — `title_features` stays live throughout; build watch2vec, the
+autoencoder/nn_embedding, or taste clusters; mark any build ACTIVE;
 change runtime feature source for normal `/api/recommendations` or any
-other existing endpoint; add a feature-source query parameter to any
-existing production recommendation endpoint. All Lab/preview surfaces
-live under a separate `/api/lab/...` namespace and read `title_features`
-(legacy) or a validated `COMPLETE` shadow target side-by-side — never by
-renaming tables, flipping an active-table pointer, or monkeypatching
-production recommender globals. The first real production shadow build
-belongs to R4-2C.2B and needs its own separate controller authorization.
+other existing endpoint. All Lab/preview surfaces live under a separate
+`/api/lab/...` namespace and read `title_features` (legacy) or a
+validated `COMPLETE` shadow target side-by-side — never by renaming
+tables, flipping an active-table pointer, or monkeypatching production
+recommender globals.
 
 **R4-2C must NOT re-litigate or redesign R4-2B's frozen coordinate
 contracts** — genre/keyword/mood/metadata/text coordinate semantics are
@@ -986,22 +1119,18 @@ Unless a future controller order explicitly authorizes it, do **not**:
   (plain/default or `--force`) — R4-2A's fail-closed gate now makes this
   self-refusing rather than silently unsafe (§8 P0.C), and R4-2B made
   the coordinate contracts themselves deterministic, but neither makes a
-  rebuild authorized: real source identities for keyword/mood/quality/
-  text/person, shadow-write routing, and a controlled cutover don't
-  exist yet (that is R4-2C.1/R4-2C.2)
+  rebuild authorized: a controlled, separately-authorized shadow build
+  and cutover don't exist yet (that is R4-2C.2B/R4-2D)
 - **install the proposed feature-store schema
   (`db_migrations.apply_feature_store_schema`) against production** — it
   must remain explicit-only/unregistered from `apply_migrations()` until
   a controller separately authorizes a real migration batch (production
   `schema_version` stays 6)
 - **run a production shadow build (R4-2C.2B)** without a separate,
-  explicit controller authorization after R4-2C.2A's Lab UI has passed
-  human visual review — R4-2C.1 is code/tests/machinery only
-- **commit the R4-2C.2A Lab UI/preview-API implementation** before both
-  the controller has reviewed the code/evidence AND Louise has opened
-  the UI and given visual/UX feedback — this phase intentionally adds a
-  human-visible acceptance gate on top of automated tests, not instead
-  of them
+  explicit controller authorization — R4-2C.2A's Lab UI has now passed
+  human visual review and is committed/frozen (`1a95438`), which was
+  the prerequisite for *considering* R4-2C.2B, but does not itself
+  authorize it; R4-2C.2B needs its own explicit order
 - **add a feature-source query parameter (or any other mechanism) to an
   existing production recommendation endpoint** that could let a caller
   change its behavior — all Lab/preview reads live under a separate
@@ -1441,6 +1570,63 @@ committed. R4-2C.2B (an actual controlled production shadow build)
 requires separate controller authorization after R4-2C.2A's UI passes
 Louise's visual/manual review. No production feature mutation or schema
 install authorized yet.
+
+### R4-2C.2A — Visual Feature Lab + read-only preview API
+Controller verdict: **PASS / COMPLETE / COMMITTED / VISUALLY ACCEPTED /
+FROZEN.** Implementation commit `1a95438` ("feat: add read-only feature
+preview lab") — see §5/§8 for the full technical model
+(`get_lab_db()`'s `mode=ro`/`query_only=ON` architecture, the
+component-label bug fixes, the Feature Ranking Preview semantics, the
+legacy Lab baseline).
+
+Real gaps found and fixed, not merely documented — both by human/
+browser visual review, not by the 774 tests already green at the start
+of this phase:
+- The ranking-preview component breakdown displayed "Watch2Vec"
+  **twice** — the NN/Autoencoder scorer's contribution (registry key
+  `"nn"`) was mislabeled under `"Watch2Vec"` in the frontend's
+  `COMPONENT_LABELS` dict. Fixed; locked by a new regression test that
+  parses the live label dictionary out of the JSX source and asserts
+  no two distinct components ever share a label.
+- The Watch2Vec "Top Reason" copy read "Similar viewing-pattern
+  embedding" — inaccurate per §8 P0.D's own finding that Watch2Vec is
+  deterministic genre co-occurrence + TruncatedSVD, not a learned
+  watch-behavior model. Fixed to accurate, explicit-by-key wording for
+  both watch2vec and nn; locked by a dedicated explanation-semantics
+  test file.
+- The Lab's DB access originally shared the same `get_db()` helper as
+  every other route (which unconditionally sets `journal_mode=WAL`, a
+  write-capable statement) — replaced with a new, genuinely read-only
+  `get_lab_db()` (`mode=ro` URI + `query_only=ON`) for all three Lab
+  endpoints, closing an architectural ambiguity a controller-observed
+  DB mtime tick had raised, even though the tick itself was never
+  conclusively attributed to the Lab path specifically.
+- A `scratchpad/` directory created during this phase's investigation
+  work was initially untracked but not yet `.gitignore`-excluded —
+  closed before commit by adding an explicit `scratchpad/` rule, with
+  before/after verification that no evidence files were ever staged.
+
+Tests: 830/830 full suite at commit time (774 baseline + 56 new: Lab
+read-only/status/title/ranking tests, explanation-semantics tests,
+frontend label-mapping regression tests). Frontend: `CI=true npm run
+build` compiled successfully. Production: no DB mutation, no schema
+install, schema stays 6, no `feature_builds` table, no
+`title_features_shadow_*` table, no DB handles at any point across
+every sub-round of this phase. Not pushed.
+
+Human visual acceptance gate: **PASSED** — Louise opened the rendered
+application directly (not screenshots-only) and confirmed the Lab page
+is understandable, correctly shows the current no-shadow state, and
+correctly diagnoses a spot-check title (Casablanca). This is Lab
+usability/legacy-preview acceptance only — no shadow-side result
+quality has been reviewed by anyone, since no shadow generation exists
+yet.
+
+Next authorized work: **R4-2C.2B — controlled real production CORE
+shadow build + measurement + visual/manual comparison** (see §9) —
+**NOT STARTED, NOT AUTHORIZED by this handoff sync**; requires a
+separate, explicit controller order. No production feature mutation or
+schema install authorized yet.
 
 ---
 
