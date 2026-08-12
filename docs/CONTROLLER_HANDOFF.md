@@ -4,9 +4,9 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-08-12, after R4-2C.2B.2B (deterministic paired Lab
-A/B evaluation + original-title search/UX, implementation commit
-`d20ed0e`) and this handoff sync.
+Last updated: 2026-08-12, after R4-2C.2B.2C.1 (human-review UX polish —
+two-level ranking-row/component-breakdown expansion controls,
+implementation commit `4a4d9ac`) and this handoff sync.
 
 **Document structure:** §§3, 4, 6, 8, 9, and 10 are the **mutable
 current-state capsule** — updated in place whenever the state they
@@ -213,16 +213,16 @@ recommendation quality. This follows the same evidence discipline as the
 ## 3. Current Git state
 
 **Implementation baseline** (the last commit that changed source/test
-code — treat this as the frozen R4-2C.2B.2B implementation point,
+code — treat this as the frozen R4-2C.2B.2C.1 implementation point,
 independent of how many handoff-only commits sit on top of it):
 
 ```
-d20ed0e892d1940e20391fd18b06cee725509e90
-fix: make lab comparisons deterministic
+4a4d9ac2b9765e7907d184081679b0fe65ed53ce
+fix: add lab bulk breakdown controls
 ```
 
 **Handoff docs HEAD:** this file's own commit sits directly on top of the
-implementation baseline above (parent = `d20ed0e`). Its exact SHA is
+implementation baseline above (parent = `4a4d9ac`). Its exact SHA is
 deliberately **not** written here — recover it with `git rev-parse HEAD`
 after commit; do not treat an unrecorded current SHA as a discrepancy.
 
@@ -230,11 +230,11 @@ Verified read-only immediately before this handoff-sync commit
 (2026-08-12):
 
 ```
-HEAD (pre-commit): d20ed0e892d1940e20391fd18b06cee725509e90
-HEAD^ (pre-commit): c602e0da1e5dbbf246fade10ee39dc60b5f7d0b6
+HEAD (pre-commit): 4a4d9ac2b9765e7907d184081679b0fe65ed53ce
+HEAD^ (pre-commit): 2de2da2e0627cdc08ffe503fa32886aaa9ab97d5
 Working tree: clean
 data/ status: clean
-Ahead of origin/main: 21 commits, 0 behind (pre-commit)
+Ahead of origin/main: 23 commits, 0 behind (pre-commit)
 No push performed in any repair batch to date.
 No DB handles (lsof data/film_completion.db*): none.
 ```
@@ -242,15 +242,18 @@ No DB handles (lsof data/film_completion.db*): none.
 See §7 Deviation I for a procedural note on how the R4-2C.1 commit
 (`fcc6d2f`) was created (commit timing relative to explicit
 authorization) — accepted, no history rewrite. R4-2C.2A's own commit
-(`1a95438`), R4-2C.2B.1A's own commit (`c6822d8`), and R4-2C.2B.2B's
-own commit (`d20ed0e`) were each created only after explicit controller
-commit authorization — no deviation to record for any of these batches.
+(`1a95438`), R4-2C.2B.1A's own commit (`c6822d8`), R4-2C.2B.2B's own
+commit (`d20ed0e`), and R4-2C.2B.2C.1's own commit (`4a4d9ac`) were
+each created only after explicit controller commit authorization — no
+deviation to record for any of these batches.
 
 Frozen/current commit chain below the implementation baseline (newest
 first — does not include this handoff-sync commit itself, by design):
 
 | Commit | Subject |
 |---|---|
+| `4a4d9ac` | fix: add lab bulk breakdown controls |
+| `2de2da2` | docs: freeze deterministic lab evaluation |
 | `d20ed0e` | fix: make lab comparisons deterministic |
 | `c602e0d` | docs: record successful shadow generation |
 | `557e271` | docs: record first shadow attempt and fix |
@@ -658,6 +661,64 @@ Production DB byte size and mtime unchanged across the entire batch
 sessions). CODE + TESTS + UI ONLY — no production DB mutation, no
 schema change, no activation.
 
+**R4-2C.2B.2C.1 — human-review UX polish (2026-08-12, commit
+`4a4d9ac`):** while starting her actual Current-vs-Shadow evaluation,
+Louise asked for two small usability improvements to the Lab UI before
+continuing. Code + tests only, no production DB mutation:
+
+1. **Movie Inspector search dropdown should show the year.** Investigation
+   found this was already implemented (from R4-2C.2B.2B): each result
+   already renders `primaryTitle`, then `startYear · titleType`, plus a
+   conditional "Original: X" line when `originalTitle` differs. No
+   search code change was needed — verified, not (re-)introduced by
+   this commit.
+2. **The nested "Full component breakdown" inside each ranking row had
+   no bulk control.** The existing "Expand all"/"Collapse all" only
+   ever controlled the outer recommendation row (`expandedKeys`); the
+   nested breakdown was a plain uncontrolled native `<details>` with no
+   programmatic hook at all, so bulk-expanding rows still left every
+   individual component list (Genre/Keywords/Text/Metadata/Mood/
+   Quality/People/NN/Watch2Vec) closed — exactly when Louise wanted to
+   see everything at once to compare Current vs. Shadow. Fixed by
+   adding a second, independent `expandedBreakdowns` Set (mirroring
+   `expandedKeys`'s design) and converting the `<details>` to a
+   controlled element (`open={breakdownExpanded}` +
+   `onToggle={handleBreakdownToggle}` reading `e.target.open`). Both
+   Sets are keyed `${keyPrefix}:${result.tconst}` — generation + tconst,
+   never rank alone (ranks legitimately differ between Current and
+   Shadow for the same title).
+
+**Bulk controls — LOCKED (four distinct labels, not two ambiguous
+"Expand all" buttons):**
+- **Expand all results** / **Collapse all results** — outer
+  recommendation rows only (`expandedKeys`); nested breakdowns are
+  unaffected either way.
+- **Expand all breakdowns** — sets *both* `expandedKeys` and
+  `expandedBreakdowns` to the full set (a closed row never renders its
+  breakdown at all, so opening every breakdown requires opening every
+  row too).
+- **Collapse all breakdowns** — clears only `expandedBreakdowns`; outer
+  rows deliberately stay open so ranking score/Top Reasons remain
+  visible while only the long component lists hide.
+- Manual per-row and per-breakdown toggling remains fully independent
+  of the bulk controls and of each other.
+
+**Browser proof (Train to Busan, 8 Current + 8 Shadow = 16 rows):**
+"Expand all results" → 16 rows open, 0 component-detail lines visible.
+"Expand all breakdowns" → 16 rows open, **128** component lines visible
+(16 rows × 8 scored components each — exact match). "Collapse all
+breakdowns" → 16 rows still open, 0 component lines visible. Manual
+toggling of individual breakdowns afterward remained independent (no
+regression).
+
+Tests: 891/891 full suite (23/23 `tests/test_lab_evaluation_correction.py`,
+8 new this batch). Frontend `CI=true npm run build` compiled
+successfully. Browser: 0 console messages, all network traffic GET.
+Production DB byte size and mtime confirmed unchanged across
+implementation, tests, and browser validation. CODE + TESTS + UI
+ONLY — no production DB mutation, no schema change, no activation, no
+backend/scoring/candidate-selection/search-ranking behavior changed.
+
 **Server:** OFF (next authorized step is a read-only Lab restart for
 Louise's actual human evaluation, R4-2C.2B.2C — see §9). **Wikidata
 long-running batch:** PAUSED.
@@ -767,6 +828,7 @@ R4-2 establishes versioned/shadow-safe semantics.
 | R4-2C.2A | Visual Feature Lab + read-only preview API: new `/lab/features` Advanced/Lab page (discreet nav entry, PREVIEW ONLY banner) showing current legacy feature-store status, a graceful "no shadow generation yet" state, a movie inspector (real poster/title/genres/watched badge + per-component diagnostics), and a same-scorer-machinery "Feature Ranking Preview" (Title Similarity mode; explicitly NOT the full Home feed — no MMR re-rank, no popularity de-bias, no themed sections) with deterministic per-result component-contribution explanations. New `pipeline/feature_lab.py` + `/api/lab/...` namespace (`status`/`title/{tconst}`/`ranking`), all three routed through a genuinely read-only `get_lab_db()` connection (`mode=ro` + `query_only=ON`, never `journal_mode=WAL`) — see §8 for the locked architecture. Two real defects found and fixed via human/browser visual review (not caught by 774 green tests): the NN scorer's contribution was mislabeled "Watch2Vec" (duplicate display), and Watch2Vec's Top Reason wording ("viewing-pattern embedding") overclaimed a behavioral signal it doesn't have — both fixed and regression-tested (see §8/§12 for detail). Explicit legacy-vs-shadow read targets, no active-store swap, no feature-source switch on any normal recommendation endpoint. `scratchpad/` added to `.gitignore` as part of this batch's privacy hygiene closure. 830/830 full suite. CODE + TESTS + UI ONLY — no production schema install, no production shadow build. PASS / COMPLETE / VISUALLY ACCEPTED / FROZEN. | `1a95438` |
 | R4-2C.2B.1A | Production shadow-build row-factory defect, root-caused and fixed: `build_core_shadow_features()` now normalizes the caller's connection to `sqlite3.Row` for the duration of shadow-build orchestration and restores the caller's original `row_factory` in a `finally` block on every path (success, FAILED, or unexpected exception); `logger.exception(...)` added to the failure path for full traceback visibility in logs (persisted `failure_reason` stays a concise `str(exc)[:2000]`). Fixed and proven via a real production shadow-build failure (`core_20260812_b017dce6`, see §4) — not a hypothetical. 69/69 targeted, 836/836 full suite. Execution-path correction only — semantic/coordinate contract unchanged (fingerprint, row universe, genre 340, watch2vec/nn disabled all reverified identical post-fix). PASS / COMMITTED / FROZEN. | `c6822d8` |
 | R4-2C.2B.2B | Lab evaluation correctness + original-title UX, all found by Louise's real interactive review of the R4-2C.2B.2 Lab: (1) deterministic, truly paired Current-vs-Shadow candidate universe — `pipeline/feature_lab.py`'s `find_deterministic_candidates()` (no feature-table JOIN, no `random.sample`, replacing the per-side independent draw through `recommender._find_unwatched_candidates()`, which itself is unchanged and still stochastic for the normal app) + `compute_paired_candidates()` (pre-intersects against both stores' real feature-row coverage before either side scores, guaranteeing `scoredCount` equal on both sides — closing a gap a controller re-review found in the first pass, where only the pre-filter *requested* list, not the actually-scored one, was proven equal); (2) `/api/search/title` now matches `originalTitle` as well as `primaryTitle`, with exact matches on either column sharing the same top ranking tier (parity, not primary-outranks-original) — real example: "Maskerade" → *Masquerade in Vienna* (`tt0025478`) moved from result #14 to #2; (3) Shadow auto-selects the newest `COMPLETE` build on Lab load; (4) ranking rows expand independently (Set-based, was single-value) with Expand all/Collapse all; (5) vector diagnostics visible by default. 883/883 full suite (51/51 `test_feature_lab.py`, 11/11 search-targeted). Production read-only proof: Breakfast at Tiffany's, 3 repeated calls, `baseCount=pairedCount=scoredCount=2000` both sides, identical `pairedIdentity`, byte-identical rankings every time. CODE + TESTS + UI ONLY — no production DB mutation, no schema change, no activation. PASS / COMMITTED / FROZEN. | `d20ed0e` |
+| R4-2C.2B.2C.1 | Human-review UX polish, requested by Louise mid-evaluation: (1) confirmed (not introduced — already present from R4-2C.2B.2B) that the Movie Inspector search dropdown shows `startYear · titleType` plus a conditional original title; (2) added a second, independent `expandedBreakdowns` Set (alongside the existing `expandedKeys` for outer rows) and converted the nested "Full component breakdown" from an uncontrolled native `<details>` to a controlled one (`open`/`onToggle`), enabling four distinct bulk controls — Expand/Collapse all results (outer rows only) and Expand/Collapse all breakdowns (opens rows + every nested component list, or closes only the nested lists while rows stay open). Both Sets keyed `${keyPrefix}:${result.tconst}` (generation + tconst, never rank alone). Browser-proven (Train to Busan, 16 rows): Expand all results → 16 rows/0 component lines; Expand all breakdowns → 16 rows/**128** component lines (16×8 exact); Collapse all breakdowns → 16 rows still open/0 component lines; manual per-row toggling unaffected. 891/891 full suite (23/23 `tests/test_lab_evaluation_correction.py`, 8 new). Frontend UI-only — no backend/scoring/candidate/search-ranking change. PASS / COMMITTED / FROZEN. | `4a4d9ac` |
 
 Do not rewrite these histories — append corrections as new log entries
 instead (§12).
@@ -1456,12 +1518,15 @@ correctness first.
 NEXT BATCH:      R4-2C.2B.2C — Human read-only Shadow evaluation
                  (Louise's actual product/quality judgment, using the
                  now-deterministic, corrected Lab)
-STATUS:          NOT STARTED. Next authorized step is restarting the
+STATUS:          READY TO RESUME. Next authorized step is restarting the
                  safe loopback-only Lab (backend 127.0.0.1:8000, static
                  frontend 127.0.0.1:3000, the same scratchpad-only
                  architecture already proven in R4-2C.2B.2/2B.2A) and
                  leaving it running for Louise — not another automated
-                 comparison script.
+                 comparison script. Louise had already begun this
+                 evaluation once (Train to Busan, Breakfast at Tiffany's)
+                 when she requested the R4-2C.2B.2C.1 UX polish below;
+                 resuming picks up from there.
 Prerequisites satisfied:
                  - R4-2C.2B.1R reached COMPLETE (`core_20260812_b017dce6_r2`,
                    1,636,331 rows, fingerprint-matched, see §4);
@@ -1472,10 +1537,14 @@ Prerequisites satisfied:
                    representation differences, not candidate-selection
                    noise;
                  - original-title search/UX committed (§4/§5);
+                 - R4-2C.2B.2C.1 human-review UX polish committed
+                   (§4/§5, commit `4a4d9ac`) — bulk "Expand/Collapse all
+                   breakdowns" now lets Louise see every component
+                   contribution across both sides in one click;
                  - ACTIVE=0, BUILDING=0 — no cutover;
                  - protected state proven unchanged (§4);
                  - both rollback clones retained (§4/§6);
-                 - 883/883 tests passing.
+                 - 891/891 tests passing.
 NATURE OF THIS PHASE: this is no longer a technical browser-QA pass —
                  it is a PRODUCT/QUALITY decision gate. Louise compares
                  Current vs. Shadow across several watched anchor titles
@@ -1514,8 +1583,9 @@ R4-2C.2B.1R Second production CORE shadow-build attempt (retry)         — DONE
 R4-2C.2B.2/2B.2A  Read-only Lab shadow review + static-loopback
             serving architecture (browser-QA phase)                    — DONE
 R4-2C.2B.2B Deterministic paired Lab A/B + original-title UX           — DONE (d20ed0e)
+R4-2C.2B.2C.1 Human-review UX polish (bulk breakdown controls)         — DONE (4a4d9ac)
 R4-2C.2B.2C Human read-only Shadow evaluation (Louise's product/
-            quality judgment) — NEXT, NOT STARTED
+            quality judgment) — NEXT, READY TO RESUME
 R4-2D     Activation / controlled cutover — requires BOTH automated
           validation AND Louise's UI/manual review to pass
 R4-3      watch2vec investigation/redesign
@@ -2287,6 +2357,53 @@ serving architecture already proven) and leaving it running for
 Louise, not another automated comparison. Activation (R4-2D) remains a
 separate, not-yet-authorized future decision, contingent on Louise's
 judgment from this next phase, not merely on it concluding.
+
+### R4-2C.2B.2C.1 — human-review UX polish
+Controller verdict: **PASS / COMMITTED / FROZEN.** Implementation
+commit `4a4d9ac` ("fix: add lab bulk breakdown controls").
+
+Louise had already started her actual R4-2C.2B.2C Current-vs-Shadow
+evaluation (Train to Busan, Breakfast at Tiffany's) when she asked for
+two small usability improvements before continuing. First, that the
+Movie Inspector search dropdown show the year — investigation found
+this was already present from R4-2C.2B.2B (`startYear · titleType`
+plus a conditional original-title line); no search implementation
+change was required, and none was made. Second, and the real fix: the
+nested "Full component breakdown" inside each ranking row had no bulk
+control at all — it was a plain uncontrolled native `<details>`, so the
+existing "Expand all"/"Collapse all" (which only ever touched the outer
+row) left every individual component list closed even after bulk-
+expanding every recommendation, defeating the point of comparing
+Current and Shadow side by side.
+
+Fixed by adding a second, independent `expandedBreakdowns` Set
+alongside the existing `expandedKeys`, and converting the `<details>`
+to a controlled element (`open`/`onToggle`). Four distinct bulk
+controls replaced the previous two: Expand/Collapse all results (outer
+rows only) and Expand/Collapse all breakdowns (opens every row *and*
+every nested component list, or closes only the nested lists while
+rows stay open). Both Sets keyed by generation+tconst, never rank
+alone. Genuine browser proof (Train to Busan, 16 rows): Expand all
+results → 16 rows open, 0 component lines; Expand all breakdowns → 16
+rows open, **128** component lines visible (16 × 8 components, exact);
+Collapse all breakdowns → 16 rows still open, 0 component lines;
+manual per-row/per-breakdown toggling remained independent afterward.
+
+Tests: 891/891 full suite (23/23 `tests/test_lab_evaluation_correction.py`,
+8 new this batch — up from the 883 baseline at R4-2C.2B.2B's close).
+Frontend `CI=true npm run build` compiled successfully. Browser: 0
+console messages, all network traffic GET. Production DB byte size and
+mtime confirmed unchanged across implementation, tests, and browser
+validation; validation servers were stopped before returning, no DB
+handles remained. UI-ONLY — no backend, scoring, candidate-selection,
+or search-ranking behavior changed; no production DB mutation, no
+schema change, no activation.
+
+Next authorized work: **R4-2C.2B.2C — resume human read-only Shadow
+evaluation** (see §9) — **READY TO RESUME**; requires restarting the
+safe loopback-only Lab and leaving it running for Louise to continue
+exactly where she paused. Activation (R4-2D) remains a separate,
+not-yet-authorized future decision.
 
 ---
 
