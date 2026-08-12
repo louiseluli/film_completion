@@ -4,10 +4,9 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-08-12, after R4-2C.2B.1R (second controlled
-production CORE shadow-build attempt — COMPLETE, using the
-R4-2C.2B.1A row-factory fix, implementation commit `c6822d8`) and
-this handoff sync.
+Last updated: 2026-08-12, after R4-2C.2B.2B (deterministic paired Lab
+A/B evaluation + original-title search/UX, implementation commit
+`d20ed0e`) and this handoff sync.
 
 **Document structure:** §§3, 4, 6, 8, 9, and 10 are the **mutable
 current-state capsule** — updated in place whenever the state they
@@ -214,16 +213,16 @@ recommendation quality. This follows the same evidence discipline as the
 ## 3. Current Git state
 
 **Implementation baseline** (the last commit that changed source/test
-code — treat this as the frozen R4-2C.2B.1A implementation point,
+code — treat this as the frozen R4-2C.2B.2B implementation point,
 independent of how many handoff-only commits sit on top of it):
 
 ```
-c6822d88e40926c2b118be338372a6ba7027da02
-fix: normalize row factory for shadow builds
+d20ed0e892d1940e20391fd18b06cee725509e90
+fix: make lab comparisons deterministic
 ```
 
 **Handoff docs HEAD:** this file's own commit sits directly on top of the
-implementation baseline above (parent = `c6822d8`). Its exact SHA is
+implementation baseline above (parent = `d20ed0e`). Its exact SHA is
 deliberately **not** written here — recover it with `git rev-parse HEAD`
 after commit; do not treat an unrecorded current SHA as a discrepancy.
 
@@ -231,11 +230,11 @@ Verified read-only immediately before this handoff-sync commit
 (2026-08-12):
 
 ```
-HEAD (pre-commit): c6822d88e40926c2b118be338372a6ba7027da02
-HEAD^ (pre-commit): e3e2969d1fca2f129ec326e085bac2ef6be05e66
+HEAD (pre-commit): d20ed0e892d1940e20391fd18b06cee725509e90
+HEAD^ (pre-commit): c602e0da1e5dbbf246fade10ee39dc60b5f7d0b6
 Working tree: clean
 data/ status: clean
-Ahead of origin/main: 18 commits, 0 behind (pre-commit)
+Ahead of origin/main: 21 commits, 0 behind (pre-commit)
 No push performed in any repair batch to date.
 No DB handles (lsof data/film_completion.db*): none.
 ```
@@ -243,15 +242,18 @@ No DB handles (lsof data/film_completion.db*): none.
 See §7 Deviation I for a procedural note on how the R4-2C.1 commit
 (`fcc6d2f`) was created (commit timing relative to explicit
 authorization) — accepted, no history rewrite. R4-2C.2A's own commit
-(`1a95438`) and R4-2C.2B.1A's own commit (`c6822d8`) were each created
-only after explicit controller commit authorization — no deviation to
-record for either batch.
+(`1a95438`), R4-2C.2B.1A's own commit (`c6822d8`), and R4-2C.2B.2B's
+own commit (`d20ed0e`) were each created only after explicit controller
+commit authorization — no deviation to record for any of these batches.
 
 Frozen/current commit chain below the implementation baseline (newest
 first — does not include this handoff-sync commit itself, by design):
 
 | Commit | Subject |
 |---|---|
+| `d20ed0e` | fix: make lab comparisons deterministic |
+| `c602e0d` | docs: record successful shadow generation |
+| `557e271` | docs: record first shadow attempt and fix |
 | `c6822d8` | fix: normalize row factory for shadow builds |
 | `e3e2969` | docs: sync handoff after R4-2C.2A |
 | `1a95438` | feat: add read-only feature preview lab |
@@ -546,8 +548,119 @@ production model build should use a tested offline-mode configuration
 call. No source change made in this docs-only batch — see §7 Deviation
 J.
 
-**Server:** OFF (until §11 of R4-2C.2B.2 starts it for the read-only Lab
-review). **Wikidata long-running batch:** PAUSED.
+**R4-2C.2B.2B — Lab evaluation correctness + original-title UX
+(2026-08-12, commit `d20ed0e`):** two real defects found by Louise's own
+manual review of the R4-2C.2B.2 Lab page (not caught by the 875 tests
+green at the start of that review) were root-caused and fixed, code +
+tests only, **no production DB mutation**:
+
+1. **Non-deterministic Current-vs-Shadow candidate universe.** The Lab's
+   ranking preview called `recommender._find_unwatched_candidates()`
+   independently for Current and Shadow, and that function deliberately
+   uses `random.sample()` for normal-app day-to-day variety — so
+   repeated identical Lab API calls returned different candidate sets,
+   meaning `NEW`/`DROPPED`/rank-delta labels could reflect random
+   candidate churn rather than an actual feature-representation
+   difference. Fixed in two rounds: R4-2C.2B.2B first made both sides
+   score the same *requested* candidate list
+   (`pipeline/feature_lab.py`'s `find_deterministic_candidates()`, no
+   feature-table JOIN, no sampling — `ORDER BY numVotes DESC, tconst ASC
+   LIMIT`); a controller re-review then found that each side still
+   independently filtered that requested list down to its own store's
+   feature-row coverage, so `scoredCount` could still diverge —
+   `compute_paired_candidates()` closes this by pre-intersecting the
+   base list against **both** stores' real coverage before either side
+   scores anything, so `scoredCount` is now structurally guaranteed
+   equal on both sides. `recommender._find_unwatched_candidates()`
+   itself is completely unchanged — normal Home/Discover recommendation
+   variety is unaffected (proven by a dedicated isolation test that
+   mocks `random.sample` and confirms it is still invoked on the normal
+   path).
+2. **Original-language titles effectively unsearchable.** `/api/search/
+   title` only matched `primaryTitle`, even though its response payload
+   already carried `originalTitle`. Fixed to match either column; exact
+   matches on `primaryTitle` and `originalTitle` now share the same top
+   ranking tier (parity, not primary-outranks-original), tie-broken by
+   the existing `numVotes DESC` signal, then `tconst ASC` for full
+   determinism. Real example: searching "Maskerade" for *Masquerade in
+   Vienna* (`tt0025478`, originalTitle "Maskerade") moved from result
+   #14 (pre-fix tiering) to #2 (post-fix parity tiering) — the frozen
+   invariant is the *parity*, not that specific rank, since it depends
+   on relative vote counts that can shift after a future IMDb refresh.
+   The Movie Inspector and search-result rows now display the original
+   title whenever it differs from the primary title (e.g. "Train to
+   Busan" / "Busanhaeng").
+
+Also fixed, all found during the same human review, all UI-state bugs
+with no candidate-universe or search implications: the Shadow dropdown
+now auto-selects the newest selectable (`COMPLETE`) build on page load
+instead of silently defaulting to a legacy-only comparison a user could
+fail to notice; ranking rows now expand independently (a `Set` of keys,
+was a single value) with "Expand all"/"Collapse all" controls; vector
+diagnostics (dimension/norm/zero-evidence) are now visible by default
+on this diagnostic-purpose page instead of requiring a manual toggle
+click every time.
+
+**Lab A/B candidate contract — LOCKED (strategy `lab-ranking-candidates
+@1`):** for a paired Current-vs-Shadow ranking request: (1) compute the
+deterministic base candidate universe once; (2) resolve Current and the
+selected `COMPLETE` Shadow store; (3) intersect the base list against
+real feature-row availability in **both** stores, preserving
+deterministic base ordering; (4) score the identical paired list on
+both sides. Result: `Current.pairedIdentity == Shadow.pairedIdentity`,
+`Current.pairedCount == Shadow.pairedCount`, and `Current.scoredCount ==
+Shadow.scoredCount == pairedCount` — always, by construction, not just
+observed. `candidateUniverse` response metadata separates `baseCount`/
+`baseIdentity` (before store-coverage intersection) from `pairedCount`/
+`pairedIdentity`/`scoredCount` (the actual scored universe) — a
+coverage gap between stores is surfaced as data, never silently
+absorbed into a `NEW`/`DROPPED` classification (a synthetic regression
+test proves one-sided candidates can never enter either side's
+candidate pool, so `compare_rankings()` structurally cannot misclassify
+them).
+
+**Production read-only proof (2026-08-12):** Breakfast at Tiffany's
+(`tt0054698`) vs. `core_20260812_b017dce6_r2`, 3 repeated identical
+`/api/lab/feature-preview/ranking` calls: `baseCount=pairedCount=
+scoredCount=2000` on both Current and Shadow every time (production's
+genre-overlap pool for this title has full 2000-cap coverage in both
+stores, so no candidates were excluded by pairing here — the
+synthetic test suite covers the genuine-coverage-gap case), identical
+`pairedIdentity` (`7b3748b957cef42d...`) both sides, byte-identical
+ranked output across all 3 runs. **Do not generalize `baseCount ==
+pairedCount` as a universal fact** — it depends on the specific anchor
+title's candidate-pool coverage in each store.
+
+**`title_akas` status (inspected, not used):** production contains a
+full IMDb `title_akas` import (~55M rows) — confirmed present but
+**deliberately not wired into title search** in this batch.
+`originalTitle` is sufficient for this freeze; alternate/AKA-title
+search is legitimate future backlog requiring its own
+performance-aware design (a 55M-row table must not be joined into every
+keystroke search casually), not something to fold into this batch.
+
+**Human-reported failures now closed** (found via Louise's real
+interactive review of the R4-2C.2B.2 Lab, not by any automated test):
+Shadow not auto-selected on load; original-language titles not
+searchable; original title not displayed; opening one ranking row
+closed another; vector diagnostics initially hidden; random candidate
+churn invalidating `NEW`/`DROPPED`/rank-delta comparisons. All six are
+now fixed and browser-validated (Playwright, genuine rendering — see
+§12 for the closure entry).
+
+Tests: 883/883 full suite (51/51 `test_feature_lab.py` targeted,
+11/11 search-targeted). Frontend `CI=true npm run build` compiled
+successfully (pre-existing informational Browserslist/caniuse-lite
+staleness notices only — not warning-free by omission). Browser
+validation: 0 console messages, all network traffic GET/HEAD.
+Production DB byte size and mtime unchanged across the entire batch
+(implementation, tests, production read-only proof, two full browser
+sessions). CODE + TESTS + UI ONLY — no production DB mutation, no
+schema change, no activation.
+
+**Server:** OFF (next authorized step is a read-only Lab restart for
+Louise's actual human evaluation, R4-2C.2B.2C — see §9). **Wikidata
+long-running batch:** PAUSED.
 
 **Current ML feature-store state** (verified read-only, R4-1/R4-1B,
 2026-08-11 — see §5 for the full diagnostic):
@@ -653,6 +766,7 @@ R4-2 establishes versioned/shadow-safe semantics.
 | R4-2C.1 | Shadow feature-generation machinery: `pipeline/source_snapshot.py` (per-component source-population snapshots + `core-row-universe@2` bounded-memory streamed row universe via `heapq.merge` over six `ORDER BY`-sorted SQL generators, mood as the one documented materialized exception) and `pipeline/shadow_build.py` (fresh CORE manifest assembly reusing R4-2B's frozen coordinate contracts, `core-shadow-build@1` builder identity, DB-enforced BUILDING/ACTIVE lifecycle mutual exclusion incl. semantic — not just name — index verification, chunked 2000-row writes, full streamed pre-activation validation, `db_lifecycle` shared/exclusive rebuild-lock coordination, `failure_reason` persistence). Shadow target structurally can never equal active `title_features`. watch2vec/nn_embedding DISABLED, not merely omitted. Closed across three controller review rounds (R4-2C.1A/B/C — see §12 for the specific defects each round found and fixed). 774/774 full suite. CODE + TESTS ONLY — no production schema install, no production shadow build. COMPLETE / FROZEN. | `fcc6d2f` |
 | R4-2C.2A | Visual Feature Lab + read-only preview API: new `/lab/features` Advanced/Lab page (discreet nav entry, PREVIEW ONLY banner) showing current legacy feature-store status, a graceful "no shadow generation yet" state, a movie inspector (real poster/title/genres/watched badge + per-component diagnostics), and a same-scorer-machinery "Feature Ranking Preview" (Title Similarity mode; explicitly NOT the full Home feed — no MMR re-rank, no popularity de-bias, no themed sections) with deterministic per-result component-contribution explanations. New `pipeline/feature_lab.py` + `/api/lab/...` namespace (`status`/`title/{tconst}`/`ranking`), all three routed through a genuinely read-only `get_lab_db()` connection (`mode=ro` + `query_only=ON`, never `journal_mode=WAL`) — see §8 for the locked architecture. Two real defects found and fixed via human/browser visual review (not caught by 774 green tests): the NN scorer's contribution was mislabeled "Watch2Vec" (duplicate display), and Watch2Vec's Top Reason wording ("viewing-pattern embedding") overclaimed a behavioral signal it doesn't have — both fixed and regression-tested (see §8/§12 for detail). Explicit legacy-vs-shadow read targets, no active-store swap, no feature-source switch on any normal recommendation endpoint. `scratchpad/` added to `.gitignore` as part of this batch's privacy hygiene closure. 830/830 full suite. CODE + TESTS + UI ONLY — no production schema install, no production shadow build. PASS / COMPLETE / VISUALLY ACCEPTED / FROZEN. | `1a95438` |
 | R4-2C.2B.1A | Production shadow-build row-factory defect, root-caused and fixed: `build_core_shadow_features()` now normalizes the caller's connection to `sqlite3.Row` for the duration of shadow-build orchestration and restores the caller's original `row_factory` in a `finally` block on every path (success, FAILED, or unexpected exception); `logger.exception(...)` added to the failure path for full traceback visibility in logs (persisted `failure_reason` stays a concise `str(exc)[:2000]`). Fixed and proven via a real production shadow-build failure (`core_20260812_b017dce6`, see §4) — not a hypothetical. 69/69 targeted, 836/836 full suite. Execution-path correction only — semantic/coordinate contract unchanged (fingerprint, row universe, genre 340, watch2vec/nn disabled all reverified identical post-fix). PASS / COMMITTED / FROZEN. | `c6822d8` |
+| R4-2C.2B.2B | Lab evaluation correctness + original-title UX, all found by Louise's real interactive review of the R4-2C.2B.2 Lab: (1) deterministic, truly paired Current-vs-Shadow candidate universe — `pipeline/feature_lab.py`'s `find_deterministic_candidates()` (no feature-table JOIN, no `random.sample`, replacing the per-side independent draw through `recommender._find_unwatched_candidates()`, which itself is unchanged and still stochastic for the normal app) + `compute_paired_candidates()` (pre-intersects against both stores' real feature-row coverage before either side scores, guaranteeing `scoredCount` equal on both sides — closing a gap a controller re-review found in the first pass, where only the pre-filter *requested* list, not the actually-scored one, was proven equal); (2) `/api/search/title` now matches `originalTitle` as well as `primaryTitle`, with exact matches on either column sharing the same top ranking tier (parity, not primary-outranks-original) — real example: "Maskerade" → *Masquerade in Vienna* (`tt0025478`) moved from result #14 to #2; (3) Shadow auto-selects the newest `COMPLETE` build on Lab load; (4) ranking rows expand independently (Set-based, was single-value) with Expand all/Collapse all; (5) vector diagnostics visible by default. 883/883 full suite (51/51 `test_feature_lab.py`, 11/11 search-targeted). Production read-only proof: Breakfast at Tiffany's, 3 repeated calls, `baseCount=pairedCount=scoredCount=2000` both sides, identical `pairedIdentity`, byte-identical rankings every time. CODE + TESTS + UI ONLY — no production DB mutation, no schema change, no activation. PASS / COMMITTED / FROZEN. | `d20ed0e` |
 
 Do not rewrite these histories — append corrections as new log entries
 instead (§12).
@@ -1339,47 +1453,44 @@ correctness first.
 ## 9. Next authorized work
 
 ```
-NEXT BATCH:      R4-2C.2B.2 — Read-only Lab shadow review (Louise
-                 visual/manual comparison, Current vs. Shadow)
-STATUS:          AUTHORIZED BY THE SAME CONTROLLER ORDER THAT AUTHORIZED
-                 THIS DOCS SYNC — begins immediately after this commit,
-                 per that order's own sequencing (docs sync first, then
-                 review). Not a separate future authorization.
+NEXT BATCH:      R4-2C.2B.2C — Human read-only Shadow evaluation
+                 (Louise's actual product/quality judgment, using the
+                 now-deterministic, corrected Lab)
+STATUS:          NOT STARTED. Next authorized step is restarting the
+                 safe loopback-only Lab (backend 127.0.0.1:8000, static
+                 frontend 127.0.0.1:3000, the same scratchpad-only
+                 architecture already proven in R4-2C.2B.2/2B.2A) and
+                 leaving it running for Louise — not another automated
+                 comparison script.
 Prerequisites satisfied:
                  - R4-2C.2B.1R reached COMPLETE (`core_20260812_b017dce6_r2`,
                    1,636,331 rows, fingerprint-matched, see §4);
                  - first FAILED row retained untouched (§4);
+                 - R4-2C.2B.2B deterministic paired A/B contract
+                   committed and production-proven (§4/§5, commit
+                   `d20ed0e`) — NEW/DROPPED/rank-delta now reflect
+                   representation differences, not candidate-selection
+                   noise;
+                 - original-title search/UX committed (§4/§5);
                  - ACTIVE=0, BUILDING=0 — no cutover;
                  - protected state proven unchanged (§4);
-                 - both rollback clones retained (§4/§6).
-SCOPE (this same order, §11-29):
-                 - start backend loopback-only (127.0.0.1, no autoreload);
-                 - start frontend loopback-only (verify no LAN binding —
-                   do NOT adopt DANGEROUSLY_DISABLE_HOST_CHECK as a
-                   standard command, see §8 R4-2C.2A dev-server note);
-                 - genuine browser navigation of `/lab/features`
-                   (Playwright, since no VS Code-embedded browser tool
-                   exists in this environment);
-                 - visual build-status and feature-health comparison
-                   (Current/legacy vs. Shadow/`_r2`);
-                 - Casablanca (`tt0034583`) inspector + Title Similarity
-                   ranking comparison + explanation breakdown;
-                 - the four historically-missing-from-legacy titles
-                   (`tt10375624`, `tt16431404`, `tt17490712`,
-                   `tt31828554`) — presence/absence in legacy vs. shadow,
-                   and `tt31828554`'s zero-genre-vector-vs-unavailable
-                   semantic distinction;
-                 - five additional representative watched-title anchors
-                   for Louise's own comparison;
-                 - browser console/network check (GET-only Lab traffic);
-                 - read-only DB mtime/size proof across the whole review;
-                 - screenshots + comparison JSON saved to gitignored
-                   scratchpad only.
+                 - both rollback clones retained (§4/§6);
+                 - 883/883 tests passing.
+NATURE OF THIS PHASE: this is no longer a technical browser-QA pass —
+                 it is a PRODUCT/QUALITY decision gate. Louise compares
+                 Current vs. Shadow across several watched anchor titles
+                 and judges: which ranking feels more coherent; which
+                 has fewer strange suggestions; which surfaces better
+                 discoveries; whether Top Reasons make sense; whether
+                 removing Watch2Vec/NN from the Shadow representation
+                 helps, hurts, or makes little difference; whether she'd
+                 trust/choose a film from the Shadow list.
 PRODUCTION FEATURE MUTATION: NOT AUTHORIZED — review is read-only
                  throughout; no ACTIVE transition, no cutover, no
                  feature_build status change.
 NEXT AFTER THIS: R4-2D (activation/cutover) requires a SEPARATE,
-                 explicit controller decision after Louise's review.
+                 explicit controller decision after Louise's judgment,
+                 not merely after her review session ends.
 ```
 
 **R4-1 + R4-1B (diagnostic), R4-2A (safety/manifest architecture, commit
@@ -1387,7 +1498,7 @@ NEXT AFTER THIS: R4-2D (activation/cutover) requires a SEPARATE,
 R4-2C.1 (shadow feature-generation machinery, commit `fcc6d2f`), and
 R4-2C.2A (Visual Feature Lab + read-only preview API, commit `1a95438`)
 are all COMPLETE / FROZEN** — see §5. Full sequence (`PROPOSAL`,
-revised after R4-2C.2A closure):
+revised after R4-2C.2B.2B closure):
 
 ```
 R4-2A     Feature-store safety / manifest / compatibility architecture  — DONE (d8046a5)
@@ -1400,8 +1511,11 @@ R4-2C.2B.1  First real production CORE shadow-build attempt —
 R4-2C.2B.1A Root-cause fix: row_factory normalization                   — DONE (c6822d8)
 R4-2C.2B.1R Second production CORE shadow-build attempt (retry)         — DONE, COMPLETE
             (core_20260812_b017dce6_r2, 1,636,331 rows, no cutover)
-R4-2C.2B.2  Read-only Lab shadow review (Louise visual/manual
-            comparison) — in progress, this same batch
+R4-2C.2B.2/2B.2A  Read-only Lab shadow review + static-loopback
+            serving architecture (browser-QA phase)                    — DONE
+R4-2C.2B.2B Deterministic paired Lab A/B + original-title UX           — DONE (d20ed0e)
+R4-2C.2B.2C Human read-only Shadow evaluation (Louise's product/
+            quality judgment) — NEXT, NOT STARTED
 R4-2D     Activation / controlled cutover — requires BOTH automated
           validation AND Louise's UI/manual review to pass
 R4-3      watch2vec investigation/redesign
@@ -1410,9 +1524,9 @@ R4-5      taste-cluster redesign
 R4-6      Recommendation-quality validation / semantics
 ```
 
-**R4-2C.2B.2 (the read-only Lab review now in progress) must NOT**:
-replace the active store — `title_features` stays live throughout;
-reuse or delete either build row (`core_20260812_b017dce6` FAILED or
+**R4-2C.2B.2C (the human evaluation about to start) must NOT**: replace
+the active store — `title_features` stays live throughout; reuse or
+delete either build row (`core_20260812_b017dce6` FAILED or
 `core_20260812_b017dce6_r2` COMPLETE); reinstall the feature-store
 schema (already installed); build watch2vec, the autoencoder/
 nn_embedding, or taste clusters; mark any build ACTIVE; change runtime
@@ -1421,7 +1535,9 @@ endpoint; delete either rollback clone. All Lab/preview surfaces live
 under a separate `/api/lab/...` namespace and read `title_features`
 (legacy) or the validated `COMPLETE` shadow target side-by-side — never
 by renaming tables, flipping an active-table pointer, or monkeypatching
-production recommender globals.
+production recommender globals. Louise's verdict from this phase
+informs, but does **not** itself authorize, R4-2D activation — that
+still requires a separate explicit controller decision.
 
 **R4-2C must NOT re-litigate or redesign R4-2B's frozen coordinate
 contracts** — genre/keyword/mood/metadata/text coordinate semantics are
@@ -1448,9 +1564,13 @@ dependency). No further shadow-build retry/attempt without a separate
 controller authorization — `core_20260812_b017dce6_r2` already reached
 COMPLETE and should not be regenerated. Do not delete or reuse either
 build row (`core_20260812_b017dce6` FAILED, `core_20260812_b017dce6_r2`
-COMPLETE). The server may be started for the read-only Lab review this
-same order authorizes (§11-13), loopback-only, not left running
-unattended afterward.
+COMPLETE). No `title_akas` alternate-title search implementation —
+`originalTitle` support is sufficient for the current freeze;
+alternate/AKA search is future backlog requiring its own
+performance-aware design. The server may be started for the R4-2C.2B.2C
+human read-only Lab evaluation, loopback-only (127.0.0.1 only, never
+`0.0.0.0`/LAN-bound), not left running unattended once the review
+concludes.
 
 ---
 
@@ -1503,6 +1623,10 @@ Unless a future controller order explicitly authorizes it, do **not**:
   the feature-store repair sequence (§8 P2 CSV finding); a legitimate
   user-initiated CSV import/restore outside R4 scope is fine per the
   locked semantics in §2, just never bundle it into an R4 batch
+- **implement `title_akas` alternate-title search** — the ~55M-row
+  table is confirmed present but deliberately not wired into
+  `/api/search/title`; `originalTitle` support is sufficient for the
+  current freeze, AKA search is separately-scoped future backlog
 - push to any remote
 - delete any retained backup
 - leave the server running unattended
@@ -2089,6 +2213,80 @@ Next authorized work: **R4-2C.2B.2 — read-only Lab shadow review**
 authorized by the same controller order that authorized this docs
 sync, beginning immediately after this commit. Activation (R4-2D)
 remains a separate, not-yet-authorized future decision.
+
+### R4-2C.2B.2B — deterministic human-review corrections
+Controller verdict: **PASS / COMMITTED / FROZEN.** Implementation
+commit `d20ed0e` ("fix: make lab comparisons deterministic").
+
+Louise's own manual review of the R4-2C.2B.2 Lab page — genuine
+human interaction, not another automated script — surfaced six real
+issues the 875 tests green at the start of that review had not caught:
+the Shadow build was not auto-selected on load (Train to Busan and
+Masquerade in Vienna both showed "SHADOW — none" until the dropdown was
+touched manually); original-language titles were not searchable or
+displayed (Masquerade in Vienna's original title "Maskerade" found
+nothing); opening one ranking row closed whichever other row was
+already open; vector diagnostics were hidden by default on the page
+that exists specifically to show them; and — the most consequential
+one — repeated identical Lab ranking requests returned different
+candidate sets, because the ranking preview independently called
+`recommender._find_unwatched_candidates()` (which deliberately uses
+`random.sample()` for normal-app variety) once per store, so
+`NEW`/`DROPPED`/rank-delta labels could reflect random candidate churn
+rather than an actual feature-representation difference.
+
+All six were fixed and browser-validated (Playwright, genuine
+rendering) in two rounds. The first round (also folded into `d20ed0e`
+in the end, after a controller re-review before commit) made both
+sides score the same *requested* deterministic candidate list
+(`find_deterministic_candidates()` — no feature-table JOIN, no
+sampling). The controller's re-review found this was not quite
+sufficient: each side still independently filtered that requested list
+down to its own store's feature-row coverage, so the *actually-scored*
+candidate count could still diverge between Current and Shadow even
+though the requested list matched. `compute_paired_candidates()` closes
+this by pre-intersecting the base list against both stores' real
+coverage before either side scores anything — `scoredCount` is now
+structurally guaranteed equal on both sides, not merely observed equal.
+`recommender._find_unwatched_candidates()` itself is completely
+unchanged; a dedicated isolation test (mocking `random.sample` and
+confirming it's still invoked) proves normal Home/Discover
+recommendation variety is unaffected.
+
+Separately, `/api/search/title` now matches `originalTitle` as well as
+`primaryTitle`, with exact matches on either column sharing the same
+top ranking tier — parity, not primary-title precedence. Production
+proof: searching "Maskerade" for *Masquerade in Vienna* (`tt0025478`)
+moved from result #14 (an earlier, still-imperfect tiering that ranked
+exact-primary strictly above exact-original) to result #2 under the
+final parity tiering, tie-broken by `numVotes DESC, tconst ASC`. The
+frozen invariant is the tier parity itself, not a specific numeric
+rank, since relative vote counts can shift after a future IMDb
+refresh. `title_akas` (~55M rows, full IMDb import) was inspected and
+confirmed present but deliberately left out of search — `originalTitle`
+is sufficient for this freeze; AKA search is separately-scoped future
+backlog.
+
+Tests: 883/883 full suite (51/51 `test_feature_lab.py` targeted, 11/11
+search-targeted — up from the 875 baseline established at R4-2C.2B.2's
+close). Frontend `CI=true npm run build` compiled successfully.
+Browser: 0 console messages, all network traffic GET/HEAD across every
+validation pass. Production DB byte size and mtime confirmed unchanged
+across implementation, full test runs, a live production read-only
+proof (Breakfast at Tiffany's, 3 repeated identical calls — identical
+`pairedIdentity` and byte-identical rankings every time on both
+Current and Shadow), and two full genuine-browser validation sessions.
+CODE + TESTS + UI ONLY — no production DB mutation, no schema change,
+no activation, no `feature_builds` status change.
+
+Next authorized work: **R4-2C.2B.2C — human read-only Shadow
+evaluation** (Louise's actual product/quality judgment using the now-
+deterministic, corrected Lab, see §9) — **NOT STARTED**; requires
+restarting the safe loopback-only Lab (same scratchpad-only static-
+serving architecture already proven) and leaving it running for
+Louise, not another automated comparison. Activation (R4-2D) remains a
+separate, not-yet-authorized future decision, contingent on Louise's
+judgment from this next phase, not merely on it concluding.
 
 ---
 
