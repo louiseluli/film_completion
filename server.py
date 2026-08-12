@@ -33,7 +33,9 @@ from db_migrations import apply_migrations
 from pipeline.feature_lab import (
     LabBuildNotAvailableError,
     compare_rankings,
+    compute_paired_candidates,
     describe_title_components,
+    find_deterministic_candidates,
     get_legacy_store_summary,
     get_shadow_store_summary,
     list_shadow_builds,
@@ -180,6 +182,20 @@ def _multi_word_like(column: str, query: str):
         clauses.append(f"{column} LIKE ?")
         params.append(f"%{prefix}%")
     return " AND ".join(clauses), params
+
+
+def _title_or_original_like(query: str):
+    """WHERE clause matching a query against `primaryTitle` OR
+    `originalTitle` — an IMDb-sourced title's display name and its
+    original-language name are both legitimate search targets (e.g.
+    "Masquerade in Vienna" / "Maskerade"). Each column independently
+    must satisfy every query word (via `_multi_word_like`) — this is
+    not a per-word mix across the two columns, since that would match
+    on an incoherent combination of two different title strings.
+    Returns (sql_fragment, params_list)."""
+    primary_sql, primary_params = _multi_word_like("t.primaryTitle", query)
+    original_sql, original_params = _multi_word_like("t.originalTitle", query)
+    return f"(({primary_sql}) OR ({original_sql}))", primary_params + original_params
 
 
 def _apply_filters(film_list, *, genres=None, yearFrom=None, yearTo=None,
@@ -830,7 +846,22 @@ def search_title(q: str = Query(..., min_length=2), limit: int = 20) -> dict:
 
     Uses multi-word LIKE matching for flexibility (FTS5 is not
     built for titles since the corpus is too large and partial
-    title matching works well with LIKE).
+    title matching works well with LIKE). Matches against BOTH
+    `primaryTitle` and `originalTitle` (R4-2C.2B.2B) — an IMDb-sourced
+    catalog should not make a film's original-language title
+    effectively unsearchable just because a localized/display title
+    exists (e.g. "Masquerade in Vienna" / original "Maskerade").
+
+    Ordering tiers (R4-2C.2B.2B.1 — parity correction): an exact
+    originalTitle match ranks EQUALLY with an exact primaryTitle match,
+    not below it — an original-language title is a first-class search
+    identity, not a secondary one, so which column happened to match
+    must not by itself change a title's rank. Earlier tiering ranked
+    exact-primary strictly above exact-original, which could push a
+    correct original-title match (e.g. "Maskerade") outside a typical
+    results window when enough other titles shared an exact primary
+    match. Tie-break: numVotes DESC, then tconst ASC for fully
+    deterministic, stable ordering.
     """
     q_stripped = q.strip()
 
@@ -862,7 +893,9 @@ def search_title(q: str = Query(..., min_length=2), limit: int = 20) -> dict:
                 }
             return {"results": [], "query": q}
 
-        where_sql, params = _multi_word_like("t.primaryTitle", q)
+        where_sql, where_params = _title_or_original_like(q)
+        exact_param = q_stripped
+        prefix_param = f"{q_stripped}%"
         rows = conn.execute(
             f"""SELECT t.tconst, t.primaryTitle, t.originalTitle,
                       t.titleType, t.startYear, t.genres, t.isWatched,
@@ -870,9 +903,16 @@ def search_title(q: str = Query(..., min_length=2), limit: int = 20) -> dict:
                FROM titles t
                LEFT JOIN ratings r ON t.tconst = r.tconst
                WHERE {where_sql} AND t.isAdult = 0
-               ORDER BY r.numVotes DESC NULLS LAST
+               ORDER BY
+                   CASE
+                       WHEN t.primaryTitle LIKE ? OR t.originalTitle LIKE ? THEN 0
+                       WHEN t.primaryTitle LIKE ? OR t.originalTitle LIKE ? THEN 1
+                       ELSE 2
+                   END,
+                   r.numVotes DESC NULLS LAST,
+                   t.tconst ASC
                LIMIT ?""",
-            (*params, limit),
+            (*where_params, exact_param, exact_param, prefix_param, prefix_param, limit),
         ).fetchall()
 
     return {
@@ -2845,29 +2885,59 @@ def lab_feature_preview_ranking(
     diagnostic for feature representations using the same scorer
     machinery as `/api/title/{tconst}/similar` — explicitly NOT the full
     Home recommendation feed (no MMR re-rank, no popularity de-bias, no
-    themed sections)."""
+    themed sections).
+
+    R4-2C.2B.2B.1: CURRENT and SHADOW are scored over the exact same
+    ACTUAL candidate set, not just the same requested one. The
+    deterministic base universe (`find_deterministic_candidates()`) is
+    computed once; when a shadow build is selected, that base is then
+    pre-intersected against BOTH stores' real feature-row coverage
+    (`compute_paired_candidates()`) before either side is scored — so
+    `scoredCount` is structurally guaranteed equal on both sides,
+    instead of only the pre-filter requested list being equal (see
+    `pipeline/feature_lab.py`'s module comments for the full history:
+    R4-2C.2B.2B fixed the independent-random-draw bug; this fix closes
+    the remaining requested-vs-actually-scored gap the controller found
+    in that fix)."""
     with get_lab_db() as conn:
         title_row = conn.execute("SELECT tconst FROM titles WHERE tconst = ?", (tconst,)).fetchone()
         if not title_row:
             raise HTTPException(404, f"Title {tconst} not found.")
 
+        base_candidates = find_deterministic_candidates(conn, tconst, limit=2000)
+        legacy_target = resolve_legacy_target()
+
+        shadow_target = None
+        manifest = None
+        shadow_error = None
+        if build_id:
+            try:
+                shadow_target, manifest = resolve_shadow_target(conn, build_id)
+            except (LabBuildNotAvailableError, ValueError) as exc:
+                shadow_error = str(exc)
+
+        if shadow_target is not None:
+            paired_candidates = compute_paired_candidates(
+                conn, base_candidates, current_target=legacy_target, shadow_target=shadow_target,
+            )
+            current_candidate_tconsts = paired_candidates
+        else:
+            current_candidate_tconsts = base_candidates
+
         current = rank_title_similarity(
-            conn, tconst, target=resolve_legacy_target(), manifest=None, n=n, preset=preset,
+            conn, tconst, target=legacy_target, manifest=None, n=n, preset=preset,
+            candidate_tconsts=current_candidate_tconsts, base_candidate_tconsts=base_candidates,
         )
 
         shadow = None
-        shadow_error = None
         comparison = None
-        if build_id:
-            try:
-                target, manifest = resolve_shadow_target(conn, build_id)
-                shadow = rank_title_similarity(
-                    conn, tconst, target=target, manifest=manifest, n=n, preset=preset,
-                )
-                if current.get("available") and shadow.get("available"):
-                    comparison = compare_rankings(current["results"], shadow["results"])
-            except (LabBuildNotAvailableError, ValueError) as exc:
-                shadow_error = str(exc)
+        if shadow_target is not None:
+            shadow = rank_title_similarity(
+                conn, tconst, target=shadow_target, manifest=manifest, n=n, preset=preset,
+                candidate_tconsts=paired_candidates, base_candidate_tconsts=base_candidates,
+            )
+            if current.get("available") and shadow.get("available"):
+                comparison = compare_rankings(current["results"], shadow["results"])
 
     return {
         "tconst": tconst,

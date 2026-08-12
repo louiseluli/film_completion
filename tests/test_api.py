@@ -176,6 +176,17 @@ def _seed_test_db(db_path: str) -> None:
         # discover genre filter's old LIKE '%Music%' substring bug, which
         # incorrectly matched this title on a "Music" genre search.
         ("tt0000004", "Delta Movie", "Delta Movie", "movie", 0, 2015, None, 100, "Musical,Drama", 0),
+        # R4-2C.2B.2B regression fixture: a display title that differs from
+        # its original-language title (e.g. "Masquerade in Vienna" /
+        # "Maskerade") — search must find this row by EITHER title.
+        ("tt0000005", "Foreign Display Title", "Titre Original Distinct", "movie", 0, 1970, None, 100, "Drama", 1),
+        # R4-2C.2B.2B.1 regression fixture: a DIFFERENT title whose exact
+        # primaryTitle collides with tt0000005's originalTitle, but with
+        # fewer votes. Proves exact-original and exact-primary matches
+        # share the same ranking tier (tie-broken by numVotes) rather
+        # than primary unconditionally outranking original regardless of
+        # votes.
+        ("tt0000006", "Titre Original Distinct", "Titre Original Distinct", "movie", 0, 1980, None, 100, "Drama", 0),
     ]
     conn.executemany(
         "INSERT OR IGNORE INTO titles VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -184,7 +195,7 @@ def _seed_test_db(db_path: str) -> None:
     conn.executemany(
         "INSERT OR IGNORE INTO ratings VALUES (?,?,?)",
         [("tt0000001", 7.5, 15000), ("tt0000002", 6.8, 8000), ("tt0000003", 8.1, 25000),
-         ("tt0000004", 7.0, 5000)],
+         ("tt0000004", 7.0, 5000), ("tt0000005", 7.2, 900), ("tt0000006", 6.5, 100)],
     )
 
     # Keywords
@@ -258,6 +269,100 @@ def test_search_returns_results(client):
     assert "results" in data
     tconsts = [r["tconst"] for r in data["results"]]
     assert "tt0000001" in tconsts
+
+
+# ── R4-2C.2B.2B: original-title search (§6/§19) ────────────────────────
+# A movie system built from IMDb data must not effectively erase a
+# film's original-language title from search: querying either the
+# display (primaryTitle) or original-language (originalTitle) name must
+# surface the same title.
+
+
+def test_search_by_primary_title_finds_title(client):
+    resp = client.get("/api/search/title", params={"q": "Foreign Display Title"})
+    assert resp.status_code == 200
+    tconsts = [r["tconst"] for r in resp.json()["results"]]
+    assert "tt0000005" in tconsts
+
+
+def test_search_by_original_title_finds_same_title(client):
+    """The core regression: searching the ORIGINAL-language title alone
+    (never mentioning the display title) must still surface the row."""
+    resp = client.get("/api/search/title", params={"q": "Titre Original Distinct"})
+    assert resp.status_code == 200
+    tconsts = [r["tconst"] for r in resp.json()["results"]]
+    assert "tt0000005" in tconsts
+
+
+def test_search_by_partial_original_title_works(client):
+    """Partial/prefix original-title queries use the same LIKE semantics
+    already established for primaryTitle."""
+    resp = client.get("/api/search/title", params={"q": "Original Distinct"})
+    assert resp.status_code == 200
+    tconsts = [r["tconst"] for r in resp.json()["results"]]
+    assert "tt0000005" in tconsts
+
+
+def test_search_result_payload_includes_original_title_fields(client):
+    resp = client.get("/api/search/title", params={"q": "Foreign Display Title"})
+    result = next(r for r in resp.json()["results"] if r["tconst"] == "tt0000005")
+    assert result["primaryTitle"] == "Foreign Display Title"
+    assert result["originalTitle"] == "Titre Original Distinct"
+    assert result["startYear"] == 1970
+    assert result["titleType"] == "movie"
+
+
+def test_search_result_payload_includes_original_title_even_when_identical(client):
+    """When originalTitle == primaryTitle, the payload may still include
+    it — de-duplication in display is a frontend concern, not a reason
+    to omit the field from the API contract."""
+    resp = client.get("/api/search/title", params={"q": "Alpha Movie"})
+    result = next(r for r in resp.json()["results"] if r["tconst"] == "tt0000001")
+    assert result["originalTitle"] == "Alpha Movie"
+
+
+def test_search_exact_title_match_still_ranks_first_when_unambiguous(client):
+    resp = client.get("/api/search/title", params={"q": "Alpha Movie"})
+    results = resp.json()["results"]
+    assert results[0]["tconst"] == "tt0000001"
+
+
+def test_search_exact_original_title_has_parity_with_exact_primary_title(client):
+    """R4-2C.2B.2B.1 controller correction: an exact originalTitle match
+    is NOT intrinsically ranked below an exact primaryTitle match — both
+    share the same top tier, tie-broken by the existing numVotes signal.
+    tt0000005 (exact ORIGINAL title match, 900 votes) must outrank
+    tt0000006 (exact PRIMARY title match, only 100 votes) — proving
+    parity, not merely "originalTitle is searchable but always second
+    class"."""
+    resp = client.get("/api/search/title", params={"q": "Titre Original Distinct"})
+    results = resp.json()["results"]
+    tconsts = [r["tconst"] for r in results]
+    assert "tt0000005" in tconsts and "tt0000006" in tconsts
+    assert tconsts.index("tt0000005") < tconsts.index("tt0000006"), (
+        "exact original-title match (higher votes) must outrank exact "
+        "primary-title match (lower votes) — tier parity, not primary "
+        "always winning"
+    )
+    # Both are top-tier exact matches — no looser match may be interleaved
+    # between them.
+    assert tconsts.index("tt0000006") <= 1
+
+
+def test_search_deterministic_tie_break_stable_across_repeated_calls(client):
+    """§11: identical queries must return byte-identical ordering."""
+    first = client.get("/api/search/title", params={"q": "Movie"}).json()["results"]
+    second = client.get("/api/search/title", params={"q": "Movie"}).json()["results"]
+    assert [r["tconst"] for r in first] == [r["tconst"] for r in second]
+
+
+def test_search_tconst_direct_lookup_still_includes_original_title(client):
+    """The pre-existing direct tconst-lookup branch is unaffected by
+    this batch — still returns originalTitle."""
+    resp = client.get("/api/search/title", params={"q": "tt0000005"})
+    results = resp.json()["results"]
+    assert len(results) == 1
+    assert results[0]["originalTitle"] == "Titre Original Distinct"
 
 
 def test_person_search_falls_back_without_fts_table(client):

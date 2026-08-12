@@ -21,6 +21,7 @@ scorers.py) — no second similarity formula.
 """
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 
 import numpy as np
@@ -344,6 +345,116 @@ def _top_reasons(breakdown: list[dict], limit: int = 3) -> list[str]:
     return [_COMPONENT_LABELS.get(e["name"], e["name"]) for e in positive[:limit]]
 
 
+# ── R4-2C.2B.2B: deterministic, paired candidate universe ──────────────
+#
+# recommender._find_unwatched_candidates() deliberately uses
+# random.sample() for day-to-day recommendation variety in the normal
+# app — that is correct there and must stay unchanged. But the Lab's
+# Current-vs-Shadow diagnostic calls the ranking function twice (once
+# per store), and each call independently drawing its own random
+# candidate subset meant a "dropped"/"new" label could reflect candidate
+# churn rather than an actual representation difference — confirmed via
+# three repeated identical Lab API calls returning three different
+# candidate sets. The Lab needs ONE fixed candidate universe scored by
+# both sides, not independent draws. This helper is Lab-only, isolated
+# from recommender.py's stochastic function entirely (no shared code
+# path, so normal Home/Discover recommendation variety is provably
+# unaffected — see tests/test_feature_lab.py).
+
+LAB_CANDIDATE_STRATEGY_VERSION = "lab-ranking-candidates@1"
+
+
+def find_deterministic_candidates(
+    conn: sqlite3.Connection,
+    query_tconst: str,
+    limit: int = 2000,
+) -> list[str]:
+    """READ ONLY. Lab-only candidate universe: same genre-overlap +
+    rating-filter criteria as recommender._find_unwatched_candidates,
+    but with two deliberate differences that make it suitable for a
+    paired A/B diagnostic instead of normal-app variety:
+
+    1. No feature_table JOIN — candidate identification depends only on
+       `titles`/`title_genres`/`ratings`, never on which store (legacy
+       vs. a specific shadow build) happens to have a feature row for a
+       given tconst. This is what lets CURRENT and SHADOW start from
+       the identical requested universe even though the two stores can
+       have a handful of structurally different rows (see R4-1's
+       4-title legacy/shadow discrepancy). Per-store feature
+       availability is still applied afterward, in
+       rank_title_similarity's existing `valid = [...]` filter — a
+       candidate simply won't appear on a side that has no feature row
+       for it, exactly as before.
+    2. Fully deterministic `ORDER BY numVotes DESC, tconst ASC LIMIT`
+       — no oversampling, no random.sample. The Lab wants repeatability,
+       not variety, so there is no need for a random seed at all.
+    """
+    query_genres = [
+        r[0] for r in conn.execute(
+            "SELECT genre FROM title_genres WHERE tconst = ?", (query_tconst,)
+        ).fetchall()
+    ]
+    if not query_genres:
+        return []
+
+    genre_clauses = " OR ".join(
+        ["EXISTS (SELECT 1 FROM title_genres tg WHERE tg.tconst = t.tconst AND tg.genre = ?)"
+         for _ in query_genres]
+    )
+    rows = conn.execute(f"""
+        SELECT t.tconst
+        FROM titles t
+        JOIN ratings r ON r.tconst = t.tconst
+        WHERE t.isWatched = 0
+          AND t.tconst != ?
+          AND t.titleType IN ('movie', 'tvMovie', 'tvMiniSeries', 'tvSeries')
+          AND ({genre_clauses})
+          AND r.averageRating >= 5.0
+          AND r.numVotes >= 500
+        ORDER BY r.numVotes DESC, t.tconst ASC
+        LIMIT ?
+    """, [query_tconst] + query_genres + [limit]).fetchall()
+    return [r[0] for r in rows]
+
+
+def candidate_universe_identity(candidate_tconsts: list[str]) -> str:
+    """SHA-256 over the ordered candidate list — proves two independently
+    computed calls (or CURRENT vs. SHADOW, when given the same requested
+    list) used the identical requested universe."""
+    return hashlib.sha256("\n".join(candidate_tconsts).encode("utf-8")).hexdigest()
+
+
+def compute_paired_candidates(
+    conn: sqlite3.Connection,
+    base_candidates: list[str],
+    *,
+    current_target: FeatureStoreTarget,
+    shadow_target: FeatureStoreTarget,
+) -> list[str]:
+    """READ ONLY. R4-2C.2B.2B.1 controller correction: intersects
+    `base_candidates` down to exactly the tconsts that have an existing
+    feature row in BOTH stores, preserving the deterministic base
+    ordering.
+
+    Passing the same REQUESTED candidate list to both sides (R4-2C.2B.2B)
+    was not, by itself, sufficient — `rank_title_similarity()` then
+    independently filters that list down to whichever candidates its own
+    store happens to have a row for, so CURRENT and SHADOW could still
+    end up scoring two different ACTUAL candidate sets whenever the two
+    stores have different row coverage (exactly the four-title legacy/
+    shadow discrepancy this project has already found once, at R4-1).
+    Pre-intersecting here guarantees `scoredCount == pairedCount` on
+    both sides by construction — the actually-scored universe, not just
+    the requested one, is now identical."""
+    from recommender import _load_features_for
+
+    if not base_candidates:
+        return []
+    current_available = set(_load_features_for(conn, base_candidates, feature_table=current_target.table_name).keys())
+    shadow_available = set(_load_features_for(conn, base_candidates, feature_table=shadow_target.table_name).keys())
+    return [t for t in base_candidates if t in current_available and t in shadow_available]
+
+
 def rank_title_similarity(
     conn: sqlite3.Connection,
     tconst: str,
@@ -353,16 +464,41 @@ def rank_title_similarity(
     n: int = 10,
     preset: str = "default",
     candidate_limit: int = 2000,
+    candidate_tconsts: list[str] | None = None,
+    base_candidate_tconsts: list[str] | None = None,
 ) -> dict:
     """READ ONLY. Title Similarity preview: reuses recommender.py's
-    existing candidate-preselection + feature-loading (parameterized by
-    table name) and scorers.registry — the SAME machinery
-    `/api/title/{tconst}/similar` uses, just pointed at an explicit
-    store and with build-wide unavailable components (watch2vec/
-    nn_embedding for a CORE shadow build) excluded from the weight
-    renormalization rather than scored as zero. This is a similarity
-    A/B diagnostic, not the full Home recommendation feed (no MMR
-    diversity re-rank, no popularity de-bias, no themed sections)."""
+    existing feature-loading (parameterized by table name) and
+    scorers.registry — the SAME machinery `/api/title/{tconst}/similar`
+    uses, just pointed at an explicit store and with build-wide
+    unavailable components (watch2vec/nn_embedding for a CORE shadow
+    build) excluded from the weight renormalization rather than scored
+    as zero. This is a similarity A/B diagnostic, not the full Home
+    recommendation feed (no MMR diversity re-rank, no popularity
+    de-bias, no themed sections).
+
+    `candidate_tconsts`: the exact candidate list to score. The Lab
+    endpoint's normal path passes either the deterministic base universe
+    (no shadow selected) or, for a real Current-vs-Shadow comparison,
+    the output of `compute_paired_candidates()` — pre-intersected so
+    every one of these tconsts is guaranteed to have a feature row in
+    THIS store, meaning `scoredCount == len(candidate_tconsts)` always
+    holds for a paired call (R4-2C.2B.2B.1 controller correction — the
+    previous version passed the same REQUESTED list to both sides but
+    let each side independently filter it, so scoredCount could still
+    diverge). When `candidate_tconsts` is omitted entirely (only
+    reachable if some future caller invokes this directly without going
+    through the Lab endpoint), falls back to
+    `recommender._find_unwatched_candidates()`'s existing randomized
+    selection for backward compatibility.
+
+    `base_candidate_tconsts`: the pre-intersection universe, for
+    diagnostic metadata only (`candidateUniverse.baseCount`/
+    `baseIdentity`) — lets the response prove how much candidate
+    coverage differed between stores without that difference ever
+    leaking into the ranked results themselves. Defaults to
+    `candidate_tconsts` when not supplied (single-store / no-pairing
+    calls, where there is no separate "base" concept)."""
     from presets import get_preset
     from recommender import _find_unwatched_candidates, _load_features_for, _load_title_info
     from scorers import registry
@@ -375,16 +511,44 @@ def rank_title_similarity(
         return {"available": False, "reason": "no_features_for_this_title_in_this_store", "results": []}
     query_feat = query_features[tconst]
 
-    candidate_tconsts = _find_unwatched_candidates(
-        conn, tconst, limit=candidate_limit, feature_table=target.table_name,
-    )
+    strategy_version = LAB_CANDIDATE_STRATEGY_VERSION
+    if candidate_tconsts is None:
+        strategy_version = "legacy-stochastic@1"
+        candidate_tconsts = _find_unwatched_candidates(
+            conn, tconst, limit=candidate_limit, feature_table=target.table_name,
+        )
+        base_candidate_tconsts = candidate_tconsts
+    if base_candidate_tconsts is None:
+        base_candidate_tconsts = candidate_tconsts
+
+    base_identity = candidate_universe_identity(base_candidate_tconsts)
+    paired_identity = candidate_universe_identity(candidate_tconsts)
     if not candidate_tconsts:
-        return {"available": True, "results": []}
+        return {
+            "available": True,
+            "results": [],
+            "candidateUniverse": {
+                "strategyVersion": strategy_version,
+                "baseCount": len(base_candidate_tconsts),
+                "baseIdentity": base_identity,
+                "pairedCount": 0,
+                "pairedIdentity": paired_identity,
+                "scoredCount": 0,
+            },
+        }
 
     candidate_features = _load_features_for(conn, candidate_tconsts, feature_table=target.table_name)
     valid = [t for t in candidate_tconsts if t in candidate_features]
+    candidate_universe_meta = {
+        "strategyVersion": strategy_version,
+        "baseCount": len(base_candidate_tconsts),
+        "baseIdentity": base_identity,
+        "pairedCount": len(candidate_tconsts),
+        "pairedIdentity": paired_identity,
+        "scoredCount": len(valid),
+    }
     if not valid:
-        return {"available": True, "results": []}
+        return {"available": True, "results": [], "candidateUniverse": candidate_universe_meta}
     cand_list = [candidate_features[t] for t in valid]
     for i, t in enumerate(valid):
         cand_list[i]["tconst"] = t
@@ -408,7 +572,7 @@ def rank_title_similarity(
             "breakdown": breakdown,
             "topReasons": _top_reasons(breakdown),
         })
-    return {"available": True, "results": results}
+    return {"available": True, "results": results, "candidateUniverse": candidate_universe_meta}
 
 
 def compare_rankings(current_results: list[dict], shadow_results: list[dict]) -> dict:

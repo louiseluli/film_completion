@@ -59,12 +59,13 @@ def _full_core_conn(*, with_schema: bool = True) -> sqlite3.Connection:
     conn.executescript(
         """
         CREATE TABLE titles (tconst TEXT PRIMARY KEY, genres TEXT, isWatched INTEGER DEFAULT 0,
-            titleType TEXT, startYear INTEGER, runtimeMinutes INTEGER, primaryTitle TEXT);
+            titleType TEXT, startYear INTEGER, runtimeMinutes INTEGER, primaryTitle TEXT,
+            originalTitle TEXT);
         CREATE TABLE ratings (tconst TEXT PRIMARY KEY, averageRating REAL, numVotes INTEGER);
         CREATE TABLE title_enrichment (tconst TEXT PRIMARY KEY, tmdb_genres TEXT,
             original_language TEXT, origin_country TEXT, collection_id INTEGER,
             composite_rating REAL, overview TEXT, tagline TEXT,
-            tmdb_vote_average REAL, tmdb_vote_count INTEGER);
+            tmdb_vote_average REAL, tmdb_vote_count INTEGER, poster_path TEXT);
         CREATE TABLE title_keywords (tconst TEXT, keyword_id INTEGER, keyword TEXT);
         CREATE TABLE title_triggers (tconst TEXT, topic_name TEXT, result TEXT);
         CREATE TABLE principals (tconst TEXT, ordering INTEGER, nconst TEXT, category TEXT);

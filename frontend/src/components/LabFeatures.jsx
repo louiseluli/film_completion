@@ -47,15 +47,41 @@ export default function LabFeatures() {
 
   const [rankingData, setRankingData] = useState(null);
   const [rankingLoading, setRankingLoading] = useState(false);
-  const [expandedKey, setExpandedKey] = useState(null);
+  // R4-2C.2B.2B: independent per-row expansion (was a single `expandedKey`,
+  // which meant opening one ranking row closed whichever other row was
+  // open — Louise explicitly wants to compare several explanations at
+  // once). A Set of "current:tconst" / "shadow:tconst" keys, each toggled
+  // independently.
+  const [expandedKeys, setExpandedKeys] = useState(() => new Set());
 
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  // R4-2C.2B.2B: this is the Advanced/Lab diagnostic page — vector
+  // diagnostics (dimension/norm/zero-evidence) should be visible by
+  // default rather than requiring Louise to press "Show" every time.
+  const [showAdvanced, setShowAdvanced] = useState(true);
 
   useEffect(() => {
     getLabFeaturePreviewStatus()
       .then(setStatus)
       .catch(e => setStatusError(e.message));
   }, []);
+
+  // R4-2C.2B.2B: auto-select the only/newest validated COMPLETE shadow
+  // build once status loads, instead of silently defaulting to a
+  // legacy-only comparison the user has to notice and fix manually.
+  // `status.builds` is already ordered created_at DESC (see
+  // pipeline/feature_lab.py's list_shadow_builds), so the first
+  // selectable (COMPLETE) entry is the newest one. Runs once, when
+  // `status` first loads — a later deliberate manual selection of
+  // "— none (legacy only) —" is never overridden, since this effect
+  // never fires again afterward (its only dependency, `status`, does
+  // not change again after the initial fetch).
+  useEffect(() => {
+    if (!status || selectedBuildId) return;
+    const selectable = (status.builds || []).filter(b => b.selectable);
+    if (selectable.length > 0) {
+      setSelectedBuildId(selectable[0].buildId);
+    }
+  }, [status]);
 
   const doSearch = useCallback(async q => {
     if (q.length < 2) {
@@ -85,7 +111,7 @@ export default function LabFeatures() {
 
   useEffect(() => {
     if (!selectedTconst) return;
-    setExpandedKey(null);
+    setExpandedKeys(new Set());
     setTitleLoading(true);
     getLabTitleInspector(selectedTconst, selectedBuildId || null)
       .then(setTitleData)
@@ -206,16 +232,28 @@ export default function LabFeatures() {
           />
           {searchResults.length > 0 && (
             <ul className="absolute z-40 left-0 right-0 mt-1 bg-fc-card border border-fc-border rounded-lg shadow-xl max-h-72 overflow-auto">
-              {searchResults.map(t => (
-                <li
-                  key={t.tconst}
-                  onClick={() => selectTitle(t)}
-                  className="px-4 py-2 text-sm cursor-pointer hover:bg-fc-card-hover border-b border-fc-border/30 last:border-b-0"
-                >
-                  <span className="text-fc-text">{t.primaryTitle}</span>
-                  <span className="text-fc-text-sec/60 ml-2">{t.startYear || ""}</span>
-                </li>
-              ))}
+              {searchResults.map(t => {
+                const hasDistinctOriginal = t.originalTitle && t.originalTitle !== t.primaryTitle;
+                return (
+                  <li
+                    key={t.tconst}
+                    onClick={() => selectTitle(t)}
+                    className="px-4 py-2 text-sm cursor-pointer hover:bg-fc-card-hover border-b border-fc-border/30 last:border-b-0"
+                  >
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-fc-text truncate">{t.primaryTitle}</span>
+                      <span className="text-fc-text-sec/60 text-xs flex-shrink-0">
+                        {t.startYear || ""}{t.titleType ? ` · ${t.titleType}` : ""}
+                      </span>
+                    </div>
+                    {hasDistinctOriginal && (
+                      <div className="text-fc-text-sec/60 text-xs italic truncate">
+                        Original: {t.originalTitle}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -240,20 +278,45 @@ export default function LabFeatures() {
       {/* ─── Section 4: Feature Ranking Preview ─── */}
       {selectedTconst && (
         <section className="bg-fc-card border border-fc-border rounded-xl p-5">
-          <h2 className="font-display text-lg text-fc-text mb-1">Feature Ranking Preview</h2>
+          <div className="flex items-start justify-between gap-4 mb-1">
+            <h2 className="font-display text-lg text-fc-text">Feature Ranking Preview</h2>
+            {rankingData && !rankingData.error && (
+              <div className="flex items-center gap-3 flex-shrink-0">
+                <button
+                  onClick={() => setExpandedKeys(allRankingRowKeys(rankingData))}
+                  className="text-xs text-fc-text-sec/70 hover:text-fc-text-sec underline"
+                >
+                  Expand all
+                </button>
+                <button
+                  onClick={() => setExpandedKeys(new Set())}
+                  className="text-xs text-fc-text-sec/70 hover:text-fc-text-sec underline"
+                >
+                  Collapse all
+                </button>
+              </div>
+            )}
+          </div>
           <p className="text-xs text-fc-text-sec/70 mb-4 max-w-2xl">
             Title Similarity — an A/B diagnostic for feature representations, using the same
             scoring machinery as the title-detail "similar titles" list. This is <strong>not</strong>{" "}
             the full Home recommendation feed (no diversity re-rank, no popularity de-bias, no
             themed sections).
+            {hasShadow && (
+              <>
+                {" "}Current and Shadow are scored over the same fixed candidate set for this
+                diagnostic, so rank changes reflect the feature representations, not which
+                candidates were considered.
+              </>
+            )}
           </p>
           {rankingLoading && <p className="text-fc-text-sec text-sm">Computing…</p>}
           {rankingData && !rankingData.error && (
             <RankingComparison
               data={rankingData}
               hasShadow={hasShadow}
-              expandedKey={expandedKey}
-              setExpandedKey={setExpandedKey}
+              expandedKeys={expandedKeys}
+              setExpandedKeys={setExpandedKeys}
             />
           )}
           {rankingData?.error && <p className="text-fc-red text-sm">{rankingData.error}</p>}
@@ -267,7 +330,7 @@ export default function LabFeatures() {
             onClick={() => setShowAdvanced(s => !s)}
             className="text-xs text-fc-text-sec/70 hover:text-fc-text-sec underline"
           >
-            {showAdvanced ? "Hide" : "Show"} advanced details
+            {showAdvanced ? "Hide" : "Show"} vector diagnostics
           </button>
           {showAdvanced && selectedBuildSummary && (
             <span className="text-xs text-fc-text-sec/60 font-mono">
@@ -351,6 +414,11 @@ function TitleInspectorCard({ data, hasShadow, showAdvanced }) {
         )}
         <div className="min-w-0">
           <div className="font-display text-lg text-fc-text truncate">{movie?.primaryTitle}</div>
+          {movie?.originalTitle && movie.originalTitle !== movie.primaryTitle && (
+            <div className="text-sm text-fc-text-sec/70 italic truncate">
+              Original title: {movie.originalTitle}
+            </div>
+          )}
           <div className="text-sm text-fc-text-sec">
             {movie?.startYear} · {movie?.titleType}
             {movie?.isWatched && <span className="ml-2 text-fc-green">Watched</span>}
@@ -435,7 +503,16 @@ function ComponentDiagnosticsColumn({ title, components, showAdvanced }) {
 
 // ─── Feature Ranking Preview ───
 
-function RankingComparison({ data, hasShadow, expandedKey, setExpandedKey }) {
+// R4-2C.2B.2B: every "current:tconst" / "shadow:tconst" key that could
+// currently be rendered — used by the "Expand all" control.
+function allRankingRowKeys(rankingData) {
+  const keys = new Set();
+  for (const r of rankingData?.current?.results || []) keys.add(`current:${r.tconst}`);
+  for (const r of rankingData?.shadow?.results || []) keys.add(`shadow:${r.tconst}`);
+  return keys;
+}
+
+function RankingComparison({ data, hasShadow, expandedKeys, setExpandedKeys }) {
   const { current, shadow, comparison } = data;
   const comparisonByTconst = new Map((comparison?.comparisons || []).map(c => [c.tconst, c]));
 
@@ -454,8 +531,8 @@ function RankingComparison({ data, hasShadow, expandedKey, setExpandedKey }) {
                 result={r}
                 delta={comparisonByTconst.get(r.tconst)}
                 hasShadow={hasShadow}
-                expandedKey={expandedKey}
-                setExpandedKey={setExpandedKey}
+                expandedKeys={expandedKeys}
+                setExpandedKeys={setExpandedKeys}
               />
             ))}
             {current?.results?.length === 0 && (
@@ -481,8 +558,8 @@ function RankingComparison({ data, hasShadow, expandedKey, setExpandedKey }) {
                 result={r}
                 delta={comparisonByTconst.get(r.tconst)}
                 hasShadow={hasShadow}
-                expandedKey={expandedKey}
-                setExpandedKey={setExpandedKey}
+                expandedKeys={expandedKeys}
+                setExpandedKeys={setExpandedKeys}
               />
             ))}
             {shadow?.results?.length === 0 && (
@@ -495,13 +572,21 @@ function RankingComparison({ data, hasShadow, expandedKey, setExpandedKey }) {
   );
 }
 
-function RankingRow({ keyPrefix, result, delta, hasShadow, expandedKey, setExpandedKey }) {
+function RankingRow({ keyPrefix, result, delta, hasShadow, expandedKeys, setExpandedKeys }) {
   const key = `${keyPrefix}:${result.tconst}`;
-  const expanded = expandedKey === key;
+  const expanded = expandedKeys.has(key);
+  function toggle() {
+    setExpandedKeys(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
   return (
     <li className="border border-fc-border/40 rounded-lg overflow-hidden">
       <button
-        onClick={() => setExpandedKey(k => (k === key ? null : key))}
+        onClick={toggle}
         className="w-full text-left px-3 py-2 flex items-center justify-between gap-2 hover:bg-fc-card-hover transition-colors"
       >
         <span className="flex items-center gap-2 min-w-0">
