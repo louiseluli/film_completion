@@ -319,6 +319,138 @@ class TestDiscoverFreshCoreBuildManifest:
         assert source_changed_manifest.fingerprint() != manifest.fingerprint()
 
 
+class TestRowFactoryRobustness:
+    """R4-2C.2B.1A — the first real production shadow-build attempt
+    failed with `TypeError: tuple indices must be integers or slices,
+    not str` inside `_build_mood_vectors` (`row["tconst"]`), because
+    the one-time production harness's connection never set
+    `row_factory = sqlite3.Row` — a caller-side configuration
+    `build_core_shadow_features` silently assumed but never established
+    or documented. Every prior caller (the legacy `build_features.py`
+    CLI, this test file's own `_full_core_conn()` fixture) happened to
+    set it independently, so all 830 tests at the time passed while
+    production failed on first real use. Fixed by normalizing
+    `conn.row_factory = sqlite3.Row` unconditionally at the top of
+    `build_core_shadow_features`, before any query/build work — safe
+    for positional-only consumers since `sqlite3.Row` supports `row[0]`
+    identically to a plain tuple."""
+
+    def test_shadow_build_succeeds_with_default_tuple_connection(self):
+        """A: the exact production scenario — caller never sets
+        row_factory. B: the previously-failing component (mood, whose
+        fixture tt1 row carries a real mood-matching keyword) now
+        completes."""
+        conn = _full_core_conn()
+        conn.row_factory = None  # simulate the exact production harness gap
+        with _mock_st():
+            result = build_core_shadow_features(conn, "tuple_conn_build", db_path=_SCRATCH_DB_PATH)
+        assert result.status == "COMPLETE", result.failure_reason
+
+        row = conn.execute(
+            f"SELECT mood_vector FROM {result.target_table} WHERE tconst = 'tt1'"
+        ).fetchone()
+        assert row[0] is not None, "mood builder must have produced a real vector, not failed silently"
+
+    def test_shadow_build_still_succeeds_with_row_sqlite3_connection(self):
+        """C: the previously-working caller shape (row_factory already
+        set) must remain unaffected by this fix."""
+        conn = _full_core_conn()
+        assert conn.row_factory is sqlite3.Row
+        with _mock_st():
+            result = build_core_shadow_features(conn, "row_conn_build", db_path=_SCRATCH_DB_PATH)
+        assert result.status == "COMPLETE", result.failure_reason
+
+    def test_schema_gate_unaffected_by_row_factory(self):
+        """D: require_feature_store_schema's own fail-closed behavior
+        (R4-2A) is untouched by this fix — it still refuses before
+        conn.row_factory is ever set by the orchestrator, since the
+        schema-missing check happens before that point."""
+        conn = _full_core_conn(with_schema=False)
+        conn.row_factory = None
+        with pytest.raises(FeatureStoreSchemaMissingError):
+            build_core_shadow_features(conn, "no_schema_tuple_build", db_path=_SCRATCH_DB_PATH)
+
+    def test_deliberately_injected_unrelated_failure_still_reaches_failed_and_cleans_up(self):
+        """F: an unrelated injected exception (not the row-factory bug)
+        must still be caught, rolled back, and transitioned to FAILED —
+        proving the new log.exception() call doesn't interfere with the
+        existing rollback/cleanup path."""
+        import pipeline.shadow_build as shadow_build_module
+
+        conn = _full_core_conn()
+        conn.row_factory = None  # exercise the same production-shaped caller
+
+        def _boom(*args, **kwargs):
+            raise RuntimeError("deliberately injected unrelated failure")
+
+        with mock.patch.object(shadow_build_module, "_build_core_components", side_effect=_boom):
+            result = build_core_shadow_features(conn, "injected_failure_build", db_path=_SCRATCH_DB_PATH)
+
+        assert result.status == "FAILED"
+        assert result.failure_reason == "deliberately injected unrelated failure"
+        row = conn.execute(
+            "SELECT status, failure_reason FROM feature_builds WHERE build_id='injected_failure_build'"
+        ).fetchone()
+        assert row[0] == "FAILED"
+        assert row[1] == "deliberately injected unrelated failure"
+        assert not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='title_features_shadow_injected_failure_build'"
+        ).fetchone()
+
+    def test_row_factory_restored_after_return_success_and_failure(self):
+        """The orchestrator borrows the caller's connection — it must
+        not leave a permanent row_factory mutation behind on either the
+        success or the failure path."""
+        import pipeline.shadow_build as shadow_build_module
+
+        conn = _full_core_conn()
+        conn.row_factory = None
+        with _mock_st():
+            result = build_core_shadow_features(conn, "restore_check_ok", db_path=_SCRATCH_DB_PATH)
+        assert result.status == "COMPLETE", result.failure_reason
+        assert conn.row_factory is None, "row_factory must be restored to the caller's original value"
+
+        conn2 = _full_core_conn()
+        conn2.row_factory = None
+
+        def _boom(*args, **kwargs):
+            raise RuntimeError("injected")
+
+        with mock.patch.object(shadow_build_module, "_build_core_components", side_effect=_boom):
+            result2 = build_core_shadow_features(conn2, "restore_check_fail", db_path=_SCRATCH_DB_PATH)
+        assert result2.status == "FAILED"
+        assert conn2.row_factory is None, "row_factory must be restored even on the failure path"
+
+    def test_full_protected_state_unchanged_with_tuple_connection_build(self):
+        """E/G/H/I/J together: the complete happy path via the
+        previously-failing caller shape must still leave legacy
+        title_features/feature_metadata untouched, create zero ACTIVE
+        builds, and correctly exclude watch2vec/nn_embedding."""
+        conn = _full_core_conn()
+        conn.row_factory = None
+        legacy_before = conn.execute(
+            "SELECT tconst, genre_vector, built_at FROM title_features ORDER BY tconst"
+        ).fetchall()
+
+        with _mock_st():
+            result = build_core_shadow_features(conn, "full_proof_tuple_build", db_path=_SCRATCH_DB_PATH)
+        assert result.status == "COMPLETE", result.failure_reason
+
+        legacy_after = conn.execute(
+            "SELECT tconst, genre_vector, built_at FROM title_features ORDER BY tconst"
+        ).fetchall()
+        assert legacy_after == legacy_before
+
+        assert conn.execute("SELECT COUNT(*) FROM feature_metadata").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM feature_builds WHERE status='ACTIVE'").fetchone()[0] == 0
+
+        row = conn.execute(
+            f"SELECT watch2vec, nn_embedding FROM {result.target_table} WHERE tconst = 'tt1'"
+        ).fetchone()
+        assert row[0] is None
+        assert row[1] is None
+
+
 class TestHappyPathEndToEnd:
     """The central R4-2C.1 acceptance test."""
 

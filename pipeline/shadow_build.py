@@ -58,6 +58,7 @@ from __future__ import annotations
 import hashlib
 import heapq
 import json
+import logging
 import sqlite3
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -99,6 +100,8 @@ from pipeline.source_snapshot import (
     compute_text_source_snapshot,
     hash_ordered_tconsts,
 )
+
+log = logging.getLogger(__name__)
 
 CORE_COMPONENT_NAMES: tuple[str, ...] = (
     "genre", "keyword", "text", "metadata", "mood", "quality", "person",
@@ -849,7 +852,42 @@ def build_core_shadow_features(
     `feature_builds(status) WHERE status='BUILDING'` — a second build
     attempted while one is already BUILDING raises `ShadowBuildBusyError`
     before any lifecycle row for it is created.
+
+    R4-2C.2B.1A (first real production attempt, controller closure):
+    several CORE builders in `pipeline/build_features.py` (confirmed:
+    `_build_mood_vectors`) read result rows by column NAME
+    (`row["tconst"]`), which only works if the connection's
+    `row_factory` is `sqlite3.Row` — a caller-side configuration this
+    function never established or documented, and every prior caller
+    (the legacy `build_features.py` CLI, every test fixture) happened
+    to set independently. A caller that doesn't — the real one-time
+    production harness did not — hits `TypeError: tuple indices must
+    be integers or slices, not str` deep inside a builder, with no
+    connection-contract violation visible at this function's own
+    boundary. Normalized here, unconditionally, before any query or
+    build work: `sqlite3.Row` is a strict superset of plain-tuple
+    access (`row[0]` keeps working identically), so this is safe for
+    every existing positional-only consumer in this call graph. The
+    caller's original `row_factory` is restored before this function
+    returns (success or failure) — this function borrows the caller's
+    connection, so it must not leave a surprising, permanent
+    configuration change on an object it doesn't own.
     """
+    original_row_factory = conn.row_factory
+    conn.row_factory = sqlite3.Row
+    try:
+        return _build_core_shadow_features_inner(conn, build_id, db_path=db_path)
+    finally:
+        conn.row_factory = original_row_factory
+
+
+def _build_core_shadow_features_inner(
+    conn: sqlite3.Connection, build_id: str, *, db_path: str | None = None,
+) -> ShadowBuildResult:
+    """The actual orchestration body — split out from
+    `build_core_shadow_features` purely so that function can guarantee
+    `conn.row_factory` is restored via `finally` regardless of which
+    return/raise path is taken here."""
     target = FeatureStoreTarget.shadow(build_id)
     if target.is_active or target.table_name == "title_features":  # defense in depth; structurally unreachable
         raise InvalidShadowTargetError("shadow orchestrator must never target the active store")
@@ -889,6 +927,16 @@ def build_core_shadow_features(
             return ShadowBuildResult(build_id, "COMPLETE", target.table_name, row_count, None)
 
         except Exception as exc:
+            # R4-2C.2B.1A: the first real production attempt persisted
+            # only str(exc) (concise, deliberately — see
+            # transition_feature_build_status's failure_reason
+            # contract) with no traceback anywhere, making root-cause
+            # diagnosis unnecessarily hard. log.exception() here writes
+            # the full traceback to the logger (not the DB) — before
+            # rollback, so the exception's original context is still
+            # live — while failure_reason stays exactly as concise as
+            # before.
+            log.exception("Core shadow build %r failed", build_id)
             conn.rollback()
             transition_feature_build_status(
                 conn, build_id, to_status="FAILED", row_count=None, failure_reason=str(exc)[:2000],
