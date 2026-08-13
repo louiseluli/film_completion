@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from recommender import (
+    _FILM_TYPES,
+    _MOVIE_TYPES,
     _compute_match_reasons,
+    _filter_to_film_types,
     _find_unwatched_candidates,
     _get_award_winners,
     _get_horizon_expansion,
+    _get_same_vibe,
     _load_features_for,
     get_personalised_recommendations,
     get_similar,
@@ -186,6 +191,450 @@ class TestFindUnwatchedCandidatesPerformance:
             for _ in range(5)
         ]
         assert len(set(samples)) > 1, "all 5 calls returned an identical candidate set"
+
+
+class TestCandidateTypeScope:
+    """R4-2C.3A.3A: Home's feature-based film sections (Because You
+    Watched, Same Vibe) must not surface tvSeries/tvMiniSeries — those are
+    a different, episodic domain, not a film recommendation. Explicit
+    title-detail similarity (`get_similar`, the `_find_unwatched_
+    candidates` default) must keep its original, broader scope
+    unchanged — the deterministic reachability audit (R4-2C.3A.2B/.2C)
+    proved the film-only restriction costs zero real film candidates, but
+    that finding applies to Home, not to a user deliberately inspecting a
+    series they watch."""
+
+    @pytest.fixture()
+    def mixed_type_db(self, in_memory_db):
+        # Anchor tt0000001 is Action,Drama (see conftest.SAMPLE_TITLES).
+        rows = [
+            ("tt2000001", "movie"),
+            ("tt2000002", "tvMovie"),
+            ("tt2000003", "tvSeries"),
+            ("tt2000004", "tvMiniSeries"),
+        ]
+        for tconst, ttype in rows:
+            in_memory_db.execute(
+                "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+                "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (tconst, f"Candidate {ttype}", f"Candidate {ttype}", ttype, 0, 2001, None, 100, "Action", 0),
+            )
+            in_memory_db.execute(
+                "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, ?, ?)",
+                (tconst, 6.5, 1000),
+            )
+            in_memory_db.execute(
+                "INSERT INTO title_features (tconst, genre_vector) VALUES (?, ?)",
+                (tconst, b"\x00"),
+            )
+            in_memory_db.execute(
+                "INSERT INTO title_genres (tconst, genre) VALUES (?, 'Action')",
+                (tconst,),
+            )
+        in_memory_db.commit()
+        return in_memory_db
+
+    def test_default_scope_is_the_historical_four_types(self):
+        assert _MOVIE_TYPES == ("movie", "tvMovie", "tvMiniSeries", "tvSeries")
+
+    def test_film_types_is_movie_and_tvmovie_only(self):
+        assert _FILM_TYPES == ("movie", "tvMovie")
+
+    def test_default_scope_includes_all_four_types(self, mixed_type_db):
+        """Unmodified default — proves explicit title-detail similarity's
+        candidate pool was not narrowed by the Home film-scope change."""
+        candidates = _find_unwatched_candidates(mixed_type_db, "tt0000001", limit=10)
+        assert "tt2000001" in candidates  # movie
+        assert "tt2000002" in candidates  # tvMovie
+        assert "tt2000003" in candidates  # tvSeries
+        assert "tt2000004" in candidates  # tvMiniSeries
+
+    def test_film_scope_excludes_series_and_miniseries(self, mixed_type_db):
+        candidates = _find_unwatched_candidates(
+            mixed_type_db, "tt0000001", limit=10, candidate_types=_FILM_TYPES,
+        )
+        assert "tt2000001" in candidates  # movie
+        assert "tt2000002" in candidates  # tvMovie
+        assert "tt2000003" not in candidates  # tvSeries
+        assert "tt2000004" not in candidates  # tvMiniSeries
+
+    def test_film_scope_applies_to_title_exists_fallback_path_too(self, mixed_type_db):
+        """The `query_tconst` not found in `titles` triggers a separate
+        fallback query — must respect `candidate_types` too, not just the
+        main genre-overlap query."""
+        candidates = _find_unwatched_candidates(
+            mixed_type_db, "tt9999999_missing", limit=10, candidate_types=_FILM_TYPES,
+        )
+        assert all(
+            t not in candidates for t in ("tt2000003", "tt2000004")
+        ), "fallback path leaked tvSeries/tvMiniSeries under film-only scope"
+
+    def test_unsafe_candidate_types_rejected(self, in_memory_db):
+        with pytest.raises(ValueError):
+            _find_unwatched_candidates(
+                in_memory_db, "tt0000001", candidate_types=("movie'); DROP TABLE titles; --",),
+            )
+
+    def test_empty_candidate_types_rejected(self, in_memory_db):
+        with pytest.raises(ValueError):
+            _find_unwatched_candidates(in_memory_db, "tt0000001", candidate_types=())
+
+    def test_get_similar_calls_find_unwatched_candidates_with_default_scope(self, in_memory_db, monkeypatch):
+        """Regression against a future accidental global narrowing: the
+        explicit similarity path must call the shared helper WITHOUT
+        overriding `candidate_types`, so it always gets the broad
+        `_MOVIE_TYPES` default."""
+        import recommender
+
+        calls = []
+        original = recommender._find_unwatched_candidates
+
+        def spy(*args, **kwargs):
+            calls.append(kwargs)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(recommender, "_find_unwatched_candidates", spy)
+        get_similar(in_memory_db, "tt0000001", n=5)
+        assert len(calls) == 1
+        assert "candidate_types" not in calls[0], (
+            "get_similar must not override candidate_types — doing so would "
+            "silently narrow explicit title-detail similarity"
+        )
+
+
+class TestFilterToFilmTypes:
+    """R4-2C.3A.3A: Home's film-scoped anchor selection (Because You
+    Watched, Same Vibe) must exclude watched shorts/videos/tvEpisodes/
+    tvSeries/tvMiniSeries from acting as the anchor."""
+
+    @pytest.fixture()
+    def mixed_watched_db(self, in_memory_db):
+        rows = [
+            ("tt4000001", "movie"),
+            ("tt4000002", "tvMovie"),
+            ("tt4000003", "tvSeries"),
+            ("tt4000004", "tvMiniSeries"),
+            ("tt4000005", "short"),
+            ("tt4000006", "video"),
+            ("tt4000007", "tvEpisode"),
+        ]
+        for tconst, ttype in rows:
+            in_memory_db.execute(
+                "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+                "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (tconst, f"Watched {ttype}", f"Watched {ttype}", ttype, 0, 2001, None, 100, "Drama", 1),
+            )
+        in_memory_db.commit()
+        return in_memory_db, [r[0] for r in rows]
+
+    def test_excludes_non_film_types(self, mixed_watched_db):
+        db, tconsts = mixed_watched_db
+        result = _filter_to_film_types(db, tconsts)
+        assert result == {"tt4000001", "tt4000002"}
+
+    def test_empty_input_returns_empty_set(self, in_memory_db):
+        assert _filter_to_film_types(in_memory_db, []) == set()
+
+    def test_does_not_mutate_isWatched_or_other_state(self, mixed_watched_db):
+        db, tconsts = mixed_watched_db
+        before = db.total_changes
+        _filter_to_film_types(db, tconsts)
+        assert db.total_changes == before
+
+
+class TestDeterministicPreSlice:
+    """R4-2C.3A.3A: the pre-`random.sample` slice must be a deterministic
+    function of (numVotes DESC, tconst ASC) — vote-count ties at the
+    LIMIT boundary must not leave membership to unspecified SQL/SQLite
+    tie order. `random.sample`'s own day-to-day variety is untouched and
+    is spied on here only to inspect its input, never its output."""
+
+    @pytest.fixture()
+    def tied_boundary_db(self, in_memory_db):
+        # A dedicated anchor with a genre no conftest fixture title uses
+        # ("Zzyzx") keeps this pool fully isolated from SAMPLE_TITLES —
+        # trying to account for the base fixture's own genre-overlapping
+        # titles/vote counts here would make the expected order fragile.
+        in_memory_db.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES ('tt5999999','Tie Anchor','Tie Anchor','movie',0,2001,NULL,100,'Zzyzx',1)"
+        )
+        in_memory_db.execute("INSERT INTO title_genres (tconst, genre) VALUES ('tt5999999', 'Zzyzx')")
+
+        # limit=3 -> fetch_n=6. Two clearly-ranked tiers (5000, 3000 votes,
+        # 2 titles each = 4 slots) leave exactly 2 remaining slots to be
+        # filled from a tied group of 8 candidates all at 1000 votes —
+        # inserted in deliberately non-sorted tconst order.
+        tier_5000 = ["tt5000002", "tt5000001"]
+        tier_3000 = ["tt5000004", "tt5000003"]
+        tied_1000 = [
+            "tt5000105", "tt5000103", "tt5000101", "tt5000107",
+            "tt5000102", "tt5000104", "tt5000106", "tt5000108",
+        ]
+        for tconst, votes in (
+            [(t, 5000) for t in tier_5000]
+            + [(t, 3000) for t in tier_3000]
+            + [(t, 1000) for t in tied_1000]
+        ):
+            in_memory_db.execute(
+                "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+                "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (tconst, tconst, tconst, "movie", 0, 2001, None, 100, "Zzyzx", 0),
+            )
+            in_memory_db.execute(
+                "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, 6.5, ?)",
+                (tconst, votes),
+            )
+            in_memory_db.execute(
+                "INSERT INTO title_features (tconst, genre_vector) VALUES (?, ?)",
+                (tconst, b"\x00"),
+            )
+            in_memory_db.execute(
+                "INSERT INTO title_genres (tconst, genre) VALUES (?, 'Zzyzx')",
+                (tconst,),
+            )
+        in_memory_db.commit()
+        return in_memory_db, sorted(tier_5000), sorted(tier_3000), sorted(tied_1000)
+
+    def test_boundary_ties_broken_by_tconst_ascending(self, tied_boundary_db, monkeypatch):
+        db, tier_5000_sorted, tier_3000_sorted, tied_1000_sorted = tied_boundary_db
+        import recommender
+
+        captured = {}
+        original_sample = recommender.random.sample
+
+        def spy_sample(population, k):
+            captured["pool"] = list(population)
+            return original_sample(population, k)
+
+        monkeypatch.setattr(recommender.random, "sample", spy_sample)
+
+        _find_unwatched_candidates(db, "tt5999999", limit=3)
+
+        assert "pool" in captured, "pool larger than limit did not exercise random.sample"
+        # Deterministic global order: votes DESC, then tconst ASC within a
+        # tie. The two admitted slots from the tied-1000 group must be its
+        # two lexicographically smallest tconsts — not whichever SQLite's
+        # unspecified tie order happened to return.
+        expected = tier_5000_sorted + tier_3000_sorted + tied_1000_sorted[:2]
+        assert captured["pool"] == expected
+
+    def test_repeated_calls_agree_on_pre_slice_membership(self, tied_boundary_db, monkeypatch):
+        """Even though random.sample's OUTPUT varies, the SET fed into it
+        (the pre-slice) must be identical every call — this is the actual
+        determinism contract, distinct from final recommendation variety."""
+        db, *_ = tied_boundary_db
+        import recommender
+
+        pools = []
+        original_sample = recommender.random.sample
+
+        def spy_sample(population, k):
+            pools.append(frozenset(population))
+            return original_sample(population, k)
+
+        monkeypatch.setattr(recommender.random, "sample", spy_sample)
+
+        for _ in range(5):
+            _find_unwatched_candidates(db, "tt5999999", limit=3)
+
+        assert len(set(pools)) == 1, "pre-slice candidate membership varied across repeated calls"
+
+
+class TestSameVibeTasteVsAnchorScope:
+    """R4-2C.3A.3A correction: Same Vibe's taste-profile average must
+    keep its historical full-watched-population semantics (a watched
+    short/video/tvSeries/tvMiniSeries still shapes the user's taste) —
+    only the ANCHOR used to seed candidate retrieval is film-scoped.
+    Filtering the taste input itself before averaging would be an
+    unauthorized model-input change, not a candidate/anchor policy
+    cleanup."""
+
+    @pytest.fixture()
+    def mixed_type_mood_db(self, in_memory_db):
+        movie_mood = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+        tvmovie_mood = np.array([0.0, 1.0, 0.0, 0.0], dtype=np.float32)
+        series_mood = np.array([0.0, 0.0, 1.0, 0.0], dtype=np.float32)
+
+        for tconst, ttype, mood in [
+            ("tt6000001", "movie", movie_mood),
+            ("tt6000002", "tvMovie", tvmovie_mood),
+            ("tt6000003", "tvSeries", series_mood),
+        ]:
+            in_memory_db.execute(
+                "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+                "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (tconst, tconst, tconst, ttype, 0, 2001, None, 100, "Action", 1),
+            )
+            in_memory_db.execute(
+                "INSERT INTO title_features (tconst, mood_vector) VALUES (?, ?)",
+                (tconst, mood.tobytes()),
+            )
+            in_memory_db.execute(
+                "INSERT INTO title_genres (tconst, genre) VALUES (?, 'Action')", (tconst,),
+            )
+
+        # One real unwatched candidate so the flow reaches scoring rather
+        # than short-circuiting on an empty candidate pool.
+        in_memory_db.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES ('tt6000099','Candidate','Candidate','movie',0,2001,NULL,100,'Action',0)"
+        )
+        in_memory_db.execute(
+            "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES ('tt6000099', 6.5, 1000)"
+        )
+        in_memory_db.execute(
+            "INSERT INTO title_features (tconst, mood_vector) VALUES ('tt6000099', ?)",
+            (movie_mood.tobytes(),),
+        )
+        in_memory_db.execute(
+            "INSERT INTO title_genres (tconst, genre) VALUES ('tt6000099', 'Action')"
+        )
+        in_memory_db.commit()
+
+        watched = {"tt6000001", "tt6000002", "tt6000003"}
+        watched_features = _load_features_for(in_memory_db, watched)
+        return in_memory_db, watched_features, watched, movie_mood, tvmovie_mood, series_mood
+
+    def test_taste_profile_includes_non_film_watched_mood(self, mixed_type_mood_db, monkeypatch):
+        """The averaged mood vector fed to the scorer must reflect ALL
+        THREE watched titles (including the tvSeries), not just the
+        film-scoped anchor pool."""
+        db, watched_features, watched, movie_mood, tvmovie_mood, series_mood = mixed_type_mood_db
+        import recommender
+
+        captured = {}
+
+        def fake_batch_compute(query_feat, cand_list, weights):
+            captured["taste_profile"] = query_feat
+            return []
+
+        monkeypatch.setattr(recommender._scorer_registry, "batch_compute", fake_batch_compute)
+
+        _get_same_vibe(db, watched_features, watched, n=5)
+
+        assert "taste_profile" in captured, "scoring was never reached"
+        expected = np.mean([movie_mood, tvmovie_mood, series_mood], axis=0)
+        np.testing.assert_allclose(captured["taste_profile"]["mood_vector"], expected)
+
+    def test_anchor_never_selects_non_film_but_can_select_movie_or_tvmovie(self, mixed_type_mood_db, monkeypatch):
+        """Deterministic, not probabilistic: `film_anchor_pool` has
+        exactly two members (movie, tvMovie) — forcing `np.random.randint`
+        to return each of its two valid indices in turn is a complete,
+        certain proof of reachability, unlike sampling many random draws
+        and hoping both happen to appear. `_filter_to_film_types` returns
+        a set, so index 0 vs. 1 isn't assumed to map to a specific title
+        — only the resulting SET of observed anchors is asserted."""
+        db, watched_features, watched, *_ = mixed_type_mood_db
+        import recommender
+
+        original = recommender._find_unwatched_candidates
+        captured_anchors = []
+
+        def spy(conn, anchor, **kwargs):
+            captured_anchors.append(anchor)
+            return original(conn, anchor, **kwargs)
+
+        monkeypatch.setattr(recommender, "_find_unwatched_candidates", spy)
+
+        for forced_index in (0, 1):
+            monkeypatch.setattr(
+                recommender.np.random, "randint", lambda _n, _i=forced_index: _i,
+            )
+            _get_same_vibe(db, watched_features, watched, n=5)
+
+        assert captured_anchors, "anchor selection was never reached"
+        assert "tt6000003" not in captured_anchors, (
+            "a watched tvSeries was selected as the Same Vibe candidate-retrieval anchor"
+        )
+        assert set(captured_anchors) == {"tt6000001", "tt6000002"}, (
+            "forcing both valid film_anchor_pool indices must reach exactly "
+            "the two film anchors, no more, no less"
+        )
+
+    def test_empty_film_anchor_pool_returns_empty_not_a_non_film_anchor(self, in_memory_db):
+        """If every watched-with-mood title is non-film, Same Vibe must
+        return [] rather than fall back to picking a non-film anchor."""
+        series_mood = np.array([0.0, 0.0, 1.0, 0.0], dtype=np.float32)
+        in_memory_db.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES ('tt6000003','tt6000003','tt6000003','tvSeries',0,2001,NULL,100,'Action',1)"
+        )
+        in_memory_db.execute(
+            "INSERT INTO title_features (tconst, mood_vector) VALUES ('tt6000003', ?)",
+            (series_mood.tobytes(),),
+        )
+        in_memory_db.commit()
+        watched = {"tt6000003"}
+        watched_features = _load_features_for(in_memory_db, watched)
+        assert _get_same_vibe(in_memory_db, watched_features, watched, n=5) == []
+
+
+class TestFallbackDeterminism:
+    """R4-2C.3A.3A correction: the no-effective-genre fallback branch of
+    `_find_unwatched_candidates` (query title not present in `titles`)
+    ranks by `averageRating DESC` — that primary criterion is unchanged
+    and intentionally NOT switched to vote-based ranking — but ties at
+    the LIMIT boundary must be broken deterministically (`tconst ASC`),
+    same invariant as the main genre-overlap path, just a different
+    primary key."""
+
+    @pytest.fixture()
+    def fallback_tied_rating_db(self, in_memory_db):
+        # Rating 9.5 sits above every conftest SAMPLE_TITLES rating (max
+        # 8.1 — tt0000003), so this tied group is cleanly isolated and
+        # ranks first regardless of the base fixture's own contents.
+        # tconsts inserted in deliberately non-sorted order.
+        tied_top = ["tt7000105", "tt7000101", "tt7000104", "tt7000102", "tt7000103"]
+        for tconst in tied_top:
+            in_memory_db.execute(
+                "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+                "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (tconst, tconst, tconst, "movie", 0, 2001, None, 100, "Drama", 0),
+            )
+            in_memory_db.execute(
+                "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, 9.5, 2000)",
+                (tconst,),
+            )
+            in_memory_db.execute(
+                "INSERT INTO title_features (tconst, genre_vector) VALUES (?, ?)",
+                (tconst, b"\x00"),
+            )
+        in_memory_db.commit()
+        return in_memory_db, sorted(tied_top)
+
+    def test_fallback_ties_broken_by_tconst_ascending(self, fallback_tied_rating_db):
+        db, tied_sorted = fallback_tied_rating_db
+        # "tt9999999_missing" doesn't exist in `titles` -> triggers the
+        # fallback branch directly (no random.sample involved there, it
+        # returns the LIMIT-ed rows verbatim).
+        candidates = _find_unwatched_candidates(db, "tt9999999_missing", limit=3)
+        assert candidates == tied_sorted[:3]
+
+    def test_fallback_still_respects_film_type_scope(self, fallback_tied_rating_db):
+        """Preserve the existing fallback candidate-type-scope regression
+        alongside the new determinism guarantee."""
+        db, _ = fallback_tied_rating_db
+        db.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES ('tt7000200','tt7000200','tt7000200','tvSeries',0,2001,NULL,100,'Drama',0)"
+        )
+        db.execute("INSERT INTO ratings (tconst, averageRating, numVotes) VALUES ('tt7000200', 9.0, 5000)")
+        db.execute("INSERT INTO title_features (tconst, genre_vector) VALUES ('tt7000200', ?)", (b"\x00",))
+        db.commit()
+        candidates = _find_unwatched_candidates(
+            db, "tt9999999_missing", limit=10, candidate_types=_FILM_TYPES,
+        )
+        assert "tt7000200" not in candidates
 
 
 class TestGetAwardWinners:

@@ -56,8 +56,21 @@ _scorer_registry = ScorerRegistry()
 
 # ── Feature Loading ─────────────────────────────────────
 
-# Movie types we recommend (no TV episodes, shorts, etc.)
+# Movie types we recommend (no TV episodes, shorts, etc.) — the historical
+# default, still used by explicit title-detail similarity so opening a
+# series/miniseries someone actually watches keeps working.
 _MOVIE_TYPES = ("movie", "tvMovie", "tvMiniSeries", "tvSeries")
+
+# R4-2C.3A.3A: Home's feature-based sections (Because You Watched, Same
+# Vibe) are film-specific — a tvSeries/tvMiniSeries sharing a broad IMDb
+# genre with a watched film is not a film recommendation. This
+# intentionally removes series/miniseries from normal Home output;
+# broader explicit title-detail similarity (_MOVIE_TYPES) is unaffected.
+# Separately, once candidate output was scoped to films, restricting
+# eligible ANCHORS to films too was measured to cost zero additional
+# film candidates (R4-2C.3A.2B/.2C) — that anchor restriction, not the
+# candidate-scope decision itself, is the "zero loss" finding.
+_FILM_TYPES = ("movie", "tvMovie")
 
 
 _SAFE_TABLE_NAME_RE = re.compile(r"^[A-Za-z0-9_]+$")
@@ -118,6 +131,7 @@ def _find_unwatched_candidates(
     query_tconst: str,
     limit: int = 5000,
     feature_table: str = "title_features",
+    candidate_types: tuple[str, ...] = _MOVIE_TYPES,
 ) -> list[str]:
     """Find unwatched candidate movies pre-filtered by genre overlap + quality.
 
@@ -128,9 +142,18 @@ def _find_unwatched_candidates(
     `feature_table` (R4-2C.2A, default "title_features" — every existing
     call site is unaffected): see `_load_features_for`'s docstring —
     same safety contract (validated name only, regex is defense-in-depth).
+
+    `candidate_types` (R4-2C.3A.3A, default `_MOVIE_TYPES` — every
+    pre-existing call site, including explicit title-detail similarity via
+    `get_similar`, is byte-for-byte unaffected): the scope this specific
+    caller wants. Home's film-only sections pass `_FILM_TYPES` explicitly;
+    nothing here silently narrows behavior for a caller that doesn't ask.
     """
     if not _SAFE_TABLE_NAME_RE.match(feature_table):
         raise ValueError(f"unsafe feature_table name: {feature_table!r}")
+    if not candidate_types or any(not _SAFE_TABLE_NAME_RE.match(t) for t in candidate_types):
+        raise ValueError(f"unsafe candidate_types: {candidate_types!r}")
+    type_placeholders = ",".join("?" * len(candidate_types))
     title_exists = conn.execute(
         "SELECT 1 FROM titles WHERE tconst = ?", (query_tconst,)
     ).fetchone()
@@ -143,12 +166,12 @@ def _find_unwatched_candidates(
             JOIN {feature_table} tf ON tf.tconst = t.tconst
             WHERE t.isWatched = 0
               AND t.tconst != ?
-              AND t.titleType IN ('movie', 'tvMovie', 'tvMiniSeries', 'tvSeries')
+              AND t.titleType IN ({type_placeholders})
               AND r.averageRating >= 6.0
               AND r.numVotes >= 1000
-            ORDER BY r.averageRating DESC
+            ORDER BY r.averageRating DESC, t.tconst ASC
             LIMIT ?
-        """, (query_tconst, limit)).fetchall()
+        """, (query_tconst, *candidate_types, limit)).fetchall()
         return [r[0] for r in rows]
 
     # Effective genre facets (IMDb + TMDB + mapped Wikidata), not raw
@@ -196,13 +219,13 @@ def _find_unwatched_candidates(
         JOIN {feature_table} tf ON tf.tconst = t.tconst
         WHERE t.isWatched = 0
           AND t.tconst != ?
-          AND t.titleType IN ('movie', 'tvMovie', 'tvMiniSeries', 'tvSeries')
+          AND t.titleType IN ({type_placeholders})
           AND ({genre_clauses})
           AND r.averageRating >= 5.0
           AND r.numVotes >= 500
-        ORDER BY r.numVotes DESC
+        ORDER BY r.numVotes DESC, t.tconst ASC
         LIMIT ?
-    """, [query_tconst] + genre_params + [fetch_n]).fetchall()
+    """, [query_tconst, *candidate_types] + genre_params + [fetch_n]).fetchall()
 
     pool = [r[0] for r in rows]
     candidates = random.sample(pool, limit) if len(pool) > limit else pool
@@ -225,6 +248,23 @@ def _load_watched_features(conn: sqlite3.Connection) -> dict[str, dict]:
 def _load_watched_set(conn: sqlite3.Connection) -> set[str]:
     """Get all tconsts the user has watched."""
     rows = conn.execute("SELECT tconst FROM titles WHERE isWatched = 1").fetchall()
+    return {r[0] for r in rows}
+
+
+def _filter_to_film_types(conn: sqlite3.Connection, tconsts: list[str]) -> set[str]:
+    """R4-2C.3A.3A: restrict an anchor candidate pool to `_FILM_TYPES`
+    (movie/tvMovie) — used only by Home's film-scoped sections (Because
+    You Watched, Same Vibe) so a watched short/video/tvEpisode/tvSeries/
+    tvMiniSeries can't anchor a film recommendation. Does not touch the
+    general watched set other sections rely on."""
+    if not tconsts:
+        return set()
+    placeholders = ",".join("?" * len(tconsts))
+    type_placeholders = ",".join("?" * len(_FILM_TYPES))
+    rows = conn.execute(
+        f"SELECT tconst FROM titles WHERE tconst IN ({placeholders}) AND titleType IN ({type_placeholders})",
+        list(tconsts) + list(_FILM_TYPES),
+    ).fetchall()
     return {r[0] for r in rows}
 
 
@@ -770,8 +810,12 @@ def get_personalised_recommendations(
     sections = []
 
     # ── Section 1: "Because you watched …" ──
-    # Pick a random highly-rated watched title with features
-    watched_with_features = [t for t in watched if t in watched_features]
+    # Pick a random highly-rated watched title with features — film-scoped
+    # (R4-2C.3A.3A): a watched short/video/tvSeries/tvMiniSeries can't
+    # anchor a film recommendation here.
+    watched_with_features = list(_filter_to_film_types(
+        conn, [t for t in watched if t in watched_features],
+    ))
     if watched_with_features:
         # Get ratings for watched titles to pick a good anchor
         watched_info = _load_title_info(conn, watched_with_features)
@@ -880,8 +924,12 @@ def _get_similar_to_anchor(
 
     anchor_feat = watched_features[anchor_tconst]
 
-    # Find unwatched candidates from the full feature pool
-    candidate_tconsts = _find_unwatched_candidates(conn, anchor_tconst, limit=3000)
+    # Find unwatched candidates from the full feature pool — film-scoped
+    # (R4-2C.3A.3A): this section is a Home film recommendation, not
+    # explicit title-detail similarity.
+    candidate_tconsts = _find_unwatched_candidates(
+        conn, anchor_tconst, limit=3000, candidate_types=_FILM_TYPES,
+    )
     if not candidate_tconsts:
         return []
 
@@ -1262,6 +1310,11 @@ def _get_same_vibe(
     Averages mood vectors of watched titles, scores candidates by MoodScorer,
     then applies MMR reranking for diversity.
     """
+    # Taste profile keeps its historical population (R4-2C.3A.3A
+    # correction): Home's output being film-scoped doesn't mean a watched
+    # short/video/tvSeries/tvMiniSeries stops informing the user's taste —
+    # that would be an unauthorized model-input change, not a candidate/
+    # anchor policy cleanup.
     watched_with_mood = [
         t for t in watched
         if t in watched_features and watched_features[t].get("mood_vector") is not None
@@ -1285,9 +1338,17 @@ def _get_same_vibe(
                 vmin = min(len(v) for v in vecs)
                 taste_profile[col] = np.mean([v[:vmin] for v in vecs], axis=0).astype(np.float32)
 
-    # Find candidates via a random highly-rated title
-    anchor = watched_with_mood[np.random.randint(len(watched_with_mood))]
-    candidate_tconsts = _find_unwatched_candidates(conn, anchor, limit=5000)
+    # Anchor selection is film-scoped (R4-2C.3A.3A): this section is a
+    # Home film recommendation, not explicit title-detail similarity, so
+    # only a movie/tvMovie may seed candidate retrieval — but the taste
+    # profile above still reflects the full watched-with-mood population.
+    film_anchor_pool = list(_filter_to_film_types(conn, watched_with_mood))
+    if not film_anchor_pool:
+        return []
+    anchor = film_anchor_pool[np.random.randint(len(film_anchor_pool))]
+    candidate_tconsts = _find_unwatched_candidates(
+        conn, anchor, limit=5000, candidate_types=_FILM_TYPES,
+    )
     if not candidate_tconsts:
         return []
 
