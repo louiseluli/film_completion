@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from unittest import mock
@@ -342,7 +343,7 @@ class TestCollectAllMoviesQualityPoolFilter:
             CREATE TABLE ratings (
                 tconst TEXT PRIMARY KEY, averageRating REAL, numVotes INTEGER
             );
-            CREATE TABLE title_enrichment (tconst TEXT PRIMARY KEY);
+            CREATE TABLE title_enrichment (tconst TEXT PRIMARY KEY, enriched_at TEXT);
         """)
         rows = [
             ("tt_high_quality", "movie", 7.5, 10000, 1985),
@@ -379,10 +380,281 @@ class TestCollectAllMoviesQualityPoolFilter:
         assert result == ["tt_high_quality"]
 
     def test_already_enriched_titles_are_excluded(self, movies_db):
-        movies_db.execute("INSERT INTO title_enrichment (tconst) VALUES (?)", ("tt_high_quality",))
+        movies_db.execute(
+            "INSERT INTO title_enrichment (tconst, enriched_at) VALUES (?, ?)",
+            ("tt_high_quality", "2026-01-01T00:00:00+00:00"),
+        )
         movies_db.commit()
         result = enrich._collect_all_movies(movies_db, batch_size=0, min_votes=500, min_rating=5.0)
         assert result == []
+
+    def test_semantic_only_row_enriched_at_null_is_not_excluded(self, movies_db):
+        """R4-2C.3A.3B final correction: a title_enrichment row created by
+        enrich_title_semantic (semantic-only coverage, enriched_at=NULL —
+        see enrich_title_semantic's docstring) must not be mistaken for a
+        fully-enriched title. Row presence alone stopped being a valid
+        completion signal the moment semantic-only rows started existing;
+        only enriched_at IS NOT NULL still means "fully enriched." Without
+        this, _collect_all_movies (and every other title_enrichment-based
+        collector) would silently and permanently skip every title the
+        semantic-only pass had already touched."""
+        movies_db.execute(
+            "INSERT INTO title_enrichment (tconst, enriched_at) VALUES (?, NULL)",
+            ("tt_high_quality",),
+        )
+        movies_db.commit()
+        result = enrich._collect_all_movies(movies_db, batch_size=0, min_votes=500, min_rating=5.0)
+        assert result == ["tt_high_quality"]
+
+
+class TestSemanticRowsDoNotSuppressFullEnrichment:
+    """R4-2C.3A.3B FINAL CORRECTION §5-8: the normal full-enrichment batch
+    collectors (_collect_titles, _collect_expand_titles, _collect_all_movies,
+    _run_auto's watched-titles step) all decide "already enriched" via
+    _already_enriched(conn, "title_enrichment", "tconst") — plain row
+    presence. That was safe only because, before enrich_title_semantic
+    existed, a title_enrichment row could only be created by a full
+    enrich_title() run, which always sets enriched_at. Semantic-only
+    enrichment (R4-2C.3A.3B) now also creates title_enrichment rows, with
+    enriched_at deliberately left NULL (see enrich_title_semantic's
+    docstring) — so row presence alone can no longer mean "fully enriched."
+
+    This class proves the fix (title_enrichment collectors now require
+    enriched_at IS NOT NULL) against the real _collect_all_movies collector
+    for all four cases the correction specified:
+      A. no title_enrichment row at all               -> eligible
+      B. row present, enriched_at NULL (semantic-only) -> eligible
+      C. row present, enriched_at fresh (full)         -> not eligible
+      D. row present, enriched_at stale (full, old)    -> not eligible
+         without --force (collectors have never done TTL-based batch
+         reinclusion — args.force is the only existing mechanism to
+         reprocess an already-enriched title in bulk; this test locks in
+         that unchanged behavior, not a new one)."""
+
+    @pytest.fixture()
+    def collector_db(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript("""
+            CREATE TABLE titles (tconst TEXT PRIMARY KEY, titleType TEXT, startYear INTEGER);
+            CREATE TABLE ratings (
+                tconst TEXT PRIMARY KEY, averageRating REAL, numVotes INTEGER
+            );
+            CREATE TABLE title_enrichment (tconst TEXT PRIMARY KEY, enriched_at TEXT);
+        """)
+        for tconst in ("tt_no_row", "tt_semantic_only", "tt_fresh_full", "tt_stale_full"):
+            conn.execute(
+                "INSERT INTO titles (tconst, titleType, startYear) VALUES (?, 'movie', 2000)",
+                (tconst,),
+            )
+            conn.execute(
+                "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, 7.0, 1000)",
+                (tconst,),
+            )
+        # A: tt_no_row gets no title_enrichment row at all.
+        # B: semantic-only row — enriched_at NULL.
+        conn.execute(
+            "INSERT INTO title_enrichment (tconst, enriched_at) VALUES (?, NULL)",
+            ("tt_semantic_only",),
+        )
+        # C: fresh full row.
+        conn.execute(
+            "INSERT INTO title_enrichment (tconst, enriched_at) VALUES (?, ?)",
+            ("tt_fresh_full", datetime.now(timezone.utc).isoformat()),
+        )
+        # D: stale full row (well past ENRICHMENT_STALE_DAYS).
+        stale_at = (
+            datetime.now(timezone.utc) - timedelta(days=ENRICHMENT_STALE_DAYS + 365)
+        ).isoformat()
+        conn.execute(
+            "INSERT INTO title_enrichment (tconst, enriched_at) VALUES (?, ?)",
+            ("tt_stale_full", stale_at),
+        )
+        conn.commit()
+        yield conn
+        conn.close()
+
+    def test_no_row_is_eligible(self, collector_db):
+        result = enrich._collect_all_movies(collector_db, batch_size=0)
+        assert "tt_no_row" in result
+
+    def test_semantic_only_null_enriched_at_is_eligible(self, collector_db):
+        result = enrich._collect_all_movies(collector_db, batch_size=0)
+        assert "tt_semantic_only" in result
+
+    def test_fresh_full_row_is_not_eligible(self, collector_db):
+        result = enrich._collect_all_movies(collector_db, batch_size=0)
+        assert "tt_fresh_full" not in result
+
+    def test_stale_full_row_is_not_eligible_without_force(self, collector_db):
+        """Unchanged, pre-existing behavior: batch collectors have never
+        used enriched_at staleness to auto-reinclude a title — only
+        args.force does. This is not a regression introduced by this fix,
+        just a boundary this fix must not accidentally change."""
+        result = enrich._collect_all_movies(collector_db, batch_size=0)
+        assert "tt_stale_full" not in result
+
+    def test_underlying_already_enriched_helper_directly(self, collector_db):
+        """Same four cases, verified directly against the shared helper
+        every title_enrichment collector delegates to."""
+        already = enrich._already_enriched(
+            collector_db, "title_enrichment", "tconst", require_col="enriched_at"
+        )
+        assert "tt_no_row" not in already
+        assert "tt_semantic_only" not in already
+        assert "tt_fresh_full" in already
+        assert "tt_stale_full" in already
+
+    def test_require_col_omitted_preserves_old_pure_presence_behavior(self, collector_db):
+        """require_col is opt-in — callers that never had a semantic-only
+        concept (e.g. person_enrichment) must see exactly the old
+        row-presence behavior, unchanged."""
+        already = enrich._already_enriched(collector_db, "title_enrichment", "tconst")
+        assert already == {"tt_semantic_only", "tt_fresh_full", "tt_stale_full"}
+
+
+class TestShowStatusFullEnrichmentSemantics:
+    """R4-2C.3A.3B FINAL CLOSURE §1-3, §6: the status dashboard's
+    headline "Titles enriched" count (and the phase counts that share
+    its definition of "already enriched") must not count semantic-only
+    title_enrichment rows (enriched_at NULL) as fully enriched — the
+    same enriched_at-based distinction the batch collectors already
+    enforce (TestSemanticRowsDoNotSuppressFullEnrichment above).
+    _show_status prints rather than returns structured values; this
+    captures stdout rather than extracting a helper, per the
+    correction's "do not redesign the dashboard" instruction."""
+
+    @pytest.fixture()
+    def status_db(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript("""
+            CREATE TABLE titles (
+                tconst TEXT PRIMARY KEY, titleType TEXT, isWatched INTEGER DEFAULT 0
+            );
+            CREATE TABLE ratings (tconst TEXT PRIMARY KEY, averageRating REAL, numVotes INTEGER);
+            CREATE TABLE title_enrichment (
+                tconst TEXT PRIMARY KEY, tmdb_id INTEGER, wikidata_id TEXT,
+                composite_rating REAL, enriched_at TEXT
+            );
+            CREATE TABLE person_enrichment (nconst TEXT PRIMARY KEY);
+            CREATE TABLE persons (nconst TEXT PRIMARY KEY);
+            CREATE TABLE principals (tconst TEXT, nconst TEXT, category TEXT);
+            CREATE TABLE title_recommendations (tconst TEXT, rec_tconst TEXT);
+            CREATE TABLE title_wikidata_genres (tconst TEXT, genre_qid TEXT, genre_label TEXT);
+            CREATE TABLE title_awards (tconst TEXT, result TEXT);
+            CREATE TABLE title_review_scores (tconst TEXT, source TEXT, score REAL);
+            CREATE TABLE genre_mapping (source_genre TEXT, canonical_genre TEXT);
+        """)
+        # A: no title_enrichment row at all.
+        conn.execute("INSERT INTO titles (tconst, titleType, isWatched) VALUES ('tt_a', 'movie', 1)")
+        # B: semantic-only row — enriched_at NULL.
+        conn.execute("INSERT INTO titles (tconst, titleType, isWatched) VALUES ('tt_b', 'movie', 1)")
+        conn.execute(
+            "INSERT INTO title_enrichment (tconst, tmdb_id, enriched_at) VALUES ('tt_b', 1, NULL)"
+        )
+        # C: full row — enriched_at non-NULL.
+        conn.execute("INSERT INTO titles (tconst, titleType, isWatched) VALUES ('tt_c', 'movie', 1)")
+        conn.execute(
+            "INSERT INTO title_enrichment (tconst, tmdb_id, enriched_at) "
+            "VALUES ('tt_c', 2, '2026-01-01T00:00:00+00:00')"
+        )
+        conn.commit()
+        yield conn
+        conn.close()
+
+    def test_headline_count_excludes_semantic_only_rows(self, status_db, capsys):
+        enrich._show_status(status_db)
+        out = capsys.readouterr().out
+        match = re.search(r"Titles enriched:\s*([\d,]+)", out)
+        assert match is not None, "status output missing the 'Titles enriched' line"
+        assert int(match.group(1).replace(",", "")) == 1, (
+            "only tt_c (enriched_at NOT NULL) should count as fully enriched — "
+            "tt_a (no row) and tt_b (semantic-only, enriched_at NULL) must not"
+        )
+
+    def test_phase1_watched_remaining_treats_semantic_only_as_not_yet_enriched(
+        self, status_db, capsys
+    ):
+        enrich._show_status(status_db)
+        out = capsys.readouterr().out
+        match = re.search(r"P1\s+Watched titles\s+([\d,]+)", out)
+        assert match is not None, "status output missing the P1 watched-titles line"
+        assert int(match.group(1).replace(",", "")) == 2, (
+            "tt_a (no row) and tt_b (semantic-only) are both still watched-and-"
+            "not-fully-enriched; only tt_c should be excluded from P1's remaining count"
+        )
+
+
+class TestRunAutoWatchedStepSemanticOnlyEligibility:
+    """R4-2C.3A.3B FINAL REGRESSION: a direct proof against the real
+    `_run_auto` Step 1 path — not just `_already_enriched` in isolation —
+    that a semantic-only watched title (title_enrichment row present,
+    enriched_at NULL) is still sent to full enrich_title(), the same
+    live-scheduling bug the collector audit found and fixed at this call
+    site (previously the only one of the four still using plain row
+    presence). Network/enrichment execution is mocked; later --auto
+    phases (expand loop, all-movies sweep, genre mapping, composite
+    ratings) are mocked to no-ops so this test observes only Step 1."""
+
+    @pytest.fixture()
+    def auto_db(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript("""
+            CREATE TABLE titles (
+                tconst TEXT PRIMARY KEY, titleType TEXT, isWatched INTEGER DEFAULT 0
+            );
+            CREATE TABLE ratings (tconst TEXT PRIMARY KEY, averageRating REAL, numVotes INTEGER);
+            CREATE TABLE title_enrichment (
+                tconst TEXT PRIMARY KEY, tmdb_id INTEGER, wikidata_id TEXT, enriched_at TEXT
+            );
+            CREATE TABLE person_enrichment (nconst TEXT PRIMARY KEY);
+            CREATE TABLE persons (nconst TEXT PRIMARY KEY);
+            CREATE TABLE principals (tconst TEXT, nconst TEXT, category TEXT);
+            CREATE TABLE title_wikidata_genres (tconst TEXT, genre_qid TEXT, genre_label TEXT);
+        """)
+        # A: watched film, no title_enrichment row at all.
+        conn.execute("INSERT INTO titles (tconst, titleType, isWatched) VALUES ('tt_a', 'movie', 1)")
+        # B: watched film, semantic-only row — tmdb_id present, enriched_at NULL.
+        conn.execute("INSERT INTO titles (tconst, titleType, isWatched) VALUES ('tt_b', 'movie', 1)")
+        conn.execute(
+            "INSERT INTO title_enrichment (tconst, tmdb_id, enriched_at) VALUES ('tt_b', 1, NULL)"
+        )
+        # C: watched film, full row — enriched_at non-NULL.
+        conn.execute("INSERT INTO titles (tconst, titleType, isWatched) VALUES ('tt_c', 'movie', 1)")
+        conn.execute(
+            "INSERT INTO title_enrichment (tconst, tmdb_id, enriched_at) "
+            "VALUES ('tt_c', 2, '2026-01-01T00:00:00+00:00')"
+        )
+        conn.commit()
+        yield conn
+        conn.close()
+
+    def test_step1_sends_unenriched_and_semantic_only_but_not_full(self, auto_db):
+        called_with: list[str] = []
+
+        def fake_enrich_title(conn, tconst, force=False):
+            called_with.append(tconst)
+            return {"tconst": tconst}  # truthy "success", no real writes/network
+
+        with (
+            mock.patch.object(enrich, "enrich_title", side_effect=fake_enrich_title),
+            mock.patch.object(enrich, "_run_expand_loop", return_value=None),
+            mock.patch.object(enrich, "_collect_all_movies", return_value=[]),
+            mock.patch.object(enrich, "populate_genre_mapping", return_value=None),
+            mock.patch.object(enrich, "compute_composite_ratings", return_value=None),
+        ):
+            enrich._run_auto(auto_db, batch_size=0, force=False)
+
+        assert "tt_a" in called_with, "A: no title_enrichment row must be sent to full enrichment"
+        assert "tt_b" in called_with, (
+            "B: semantic-only row (enriched_at NULL) must still be sent to full "
+            "enrichment — the exact regression this test locks in"
+        )
+        assert "tt_c" not in called_with, (
+            "C: already fully enriched (enriched_at set) must not be re-sent without --force"
+        )
 
 
 class TestCollectAllMoviesYearRangeBatching:
@@ -399,7 +671,7 @@ class TestCollectAllMoviesYearRangeBatching:
             CREATE TABLE ratings (
                 tconst TEXT PRIMARY KEY, averageRating REAL, numVotes INTEGER
             );
-            CREATE TABLE title_enrichment (tconst TEXT PRIMARY KEY);
+            CREATE TABLE title_enrichment (tconst TEXT PRIMARY KEY, enriched_at TEXT);
         """)
         for tconst, year in [
             ("tt_1975", 1975), ("tt_1985", 1985), ("tt_1995", 1995),
@@ -1134,3 +1406,319 @@ class TestCollectPersonsCreditCountColumn:
         persons_db.commit()
         result = enrich._collect_expand_persons(persons_db, batch_size=0)
         assert set(result) == {"nm_prolific", "nm_single"}
+
+
+def _tmdb_detail_semantic(tmdb_id: int, *, keywords=None) -> dict:
+    """A realistic response to the NARROWED semantic request
+    (append_to_response=keywords,external_ids only) — base detail
+    fields plus just those two sections, never credits/images/videos/
+    recommendations/release_dates."""
+    return {
+        "id": tmdb_id,
+        "overview": "A thrilling story about a hero.",
+        "tagline": "Nothing is as it seems.",
+        "genres": [{"name": "Action"}],
+        "origin_country": ["US"],
+        "original_language": "en",
+        "external_ids": {"wikidata_id": "Q12345"},
+        "keywords": {"keywords": keywords if keywords is not None else [{"id": 1, "name": "hero"}]},
+    }
+
+
+class TestTmdbMovieDetailSemanticRequestShape:
+    """R4-2C.3A.3B §7: the semantic request must exclude credits/images/
+    videos/recommendations/release_dates, and the existing full-detail
+    `tmdb_movie_detail` (used by manual 'Fetch metadata') must be
+    completely unaffected."""
+
+    def test_semantic_url_excludes_media_and_detail_extras(self):
+        captured = {}
+
+        def fake_get(url, label=""):
+            captured["url"] = url
+            return None
+
+        with mock.patch.object(enrich, "_tmdb_get", side_effect=fake_get):
+            enrich.tmdb_movie_detail_semantic(999)
+
+        url = captured["url"]
+        assert "append_to_response=keywords,external_ids" in url
+        for excluded in ("credits", "images", "videos", "recommendations", "release_dates"):
+            assert excluded not in url, f"semantic request must not include {excluded!r}"
+
+    def test_full_detail_url_unchanged(self):
+        """Regression against accidentally narrowing the existing manual
+        enrichment request when adding the semantic one."""
+        captured = {}
+
+        def fake_get(url, label=""):
+            captured["url"] = url
+            return None
+
+        with mock.patch.object(enrich, "_tmdb_get", side_effect=fake_get):
+            enrich.tmdb_movie_detail(999)
+
+        url = captured["url"]
+        for included in ("credits", "keywords", "images", "videos", "external_ids", "recommendations", "release_dates"):
+            assert included in url, f"tmdb_movie_detail must still request {included!r}"
+
+
+class TestEnrichTitleSemantic:
+    """R4-2C.3A.3B §19-21: the semantic-only write path must touch only
+    title_enrichment's semantic columns + title_keywords + the derived
+    effective-genre facets — never media/detail extras or DDD — and
+    must never NULL out unrelated existing fields on a title that was
+    previously fully enriched via enrich_title."""
+
+    def test_successful_semantic_enrich_stores_expected_fields(self, enrich_db):
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail_semantic", return_value=_tmdb_detail_semantic(999)),
+        ):
+            result = enrich.enrich_title_semantic(enrich_db, "tt0000001")
+
+        assert result is not None
+        assert result["tmdb_id"] == 999
+        assert result["matched"] is True
+        row = enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["tmdb_id"] == 999
+        assert row["overview"] == "A thrilling story about a hero."
+        assert row["tagline"] == "Nothing is as it seems."
+        assert row["wikidata_id"] == "Q12345"
+        assert json.loads(row["origin_country"]) == ["US"]
+        assert row["original_language"] == "en"
+
+        kw = {r["keyword"] for r in enrich_db.execute(
+            "SELECT keyword FROM title_keywords WHERE tconst = ?", ("tt0000001",)
+        )}
+        assert kw == {"hero"}
+
+    def test_never_writes_media_or_detail_extras(self, enrich_db):
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail_semantic", return_value=_tmdb_detail_semantic(999)),
+        ):
+            enrich.enrich_title_semantic(enrich_db, "tt0000001")
+
+        for table in ("title_images", "title_videos", "title_certifications", "title_recommendations", "title_triggers"):
+            n = enrich_db.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE tconst = ?", ("tt0000001",)
+            ).fetchone()[0]
+            assert n == 0, f"semantic enrichment wrote to {table}, which it must never touch"
+
+    def test_never_calls_ddd(self, enrich_db):
+        """Semantic-only enrichment must not even import/call the DDD
+        path — proven by leaving ddd_find_by_imdb unmocked (real network
+        code) and confirming it's simply never reached."""
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail_semantic", return_value=_tmdb_detail_semantic(999)),
+            mock.patch.object(enrich, "ddd_find_by_imdb", side_effect=AssertionError("DDD must not be called by semantic enrichment")),
+        ):
+            enrich.enrich_title_semantic(enrich_db, "tt0000001")  # would raise if DDD were reached
+
+    def test_preserves_unrelated_full_detail_fields_on_refresh(self, enrich_db):
+        """A title fully enriched via enrich_title (budget, revenue,
+        poster_path, ...) must keep those fields when a later semantic
+        refresh runs — a column-specific UPSERT, never a full-row
+        REPLACE that substitutes NULL for anything the slim payload
+        doesn't carry."""
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail", return_value=_tmdb_detail(999)),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+        ):
+            enrich.enrich_title(enrich_db, "tt0000001")
+
+        # Force a semantic refresh with slightly different semantic data.
+        semantic_detail = _tmdb_detail_semantic(999)
+        semantic_detail["overview"] = "An updated overview."
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail_semantic", return_value=semantic_detail),
+        ):
+            enrich.enrich_title_semantic(enrich_db, "tt0000001", force=True)
+
+        row = enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["overview"] == "An updated overview.", "semantic fields should update"
+        assert row["poster_path"] == "/poster.jpg", "full-detail-only field was wiped by semantic refresh"
+        assert row["budget"] == 1_000_000, "full-detail-only field was wiped by semantic refresh"
+        assert row["revenue"] == 5_000_000, "full-detail-only field was wiped by semantic refresh"
+
+    def test_failed_lookup_never_deletes_existing_keywords(self, enrich_db):
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail_semantic", return_value=_tmdb_detail_semantic(999)),
+        ):
+            enrich.enrich_title_semantic(enrich_db, "tt0000001")
+
+        with mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=None):
+            enrich.enrich_title_semantic(enrich_db, "tt0000001", force=True)
+
+        kw = {r["keyword"] for r in enrich_db.execute(
+            "SELECT keyword FROM title_keywords WHERE tconst = ?", ("tt0000001",)
+        )}
+        assert kw == {"hero"}, "a failed re-fetch must not delete previously-known keywords"
+
+    def test_successful_response_with_genuinely_empty_keywords_clears_stale_rows(self, enrich_db):
+        """Distinguish 'request failed' (keywords preserved, tested
+        above) from 'request succeeded, source now says zero keywords'
+        (the response is authoritative once it succeeds)."""
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail_semantic", return_value=_tmdb_detail_semantic(999)),
+        ):
+            enrich.enrich_title_semantic(enrich_db, "tt0000001")
+
+        empty_kw_detail = _tmdb_detail_semantic(999, keywords=[])
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail_semantic", return_value=empty_kw_detail),
+        ):
+            enrich.enrich_title_semantic(enrich_db, "tt0000001", force=True)
+
+        n = enrich_db.execute(
+            "SELECT COUNT(*) FROM title_keywords WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()[0]
+        assert n == 0
+
+    def test_refreshes_effective_genre_facets(self, enrich_db):
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail_semantic", return_value=_tmdb_detail_semantic(999)),
+        ):
+            enrich.enrich_title_semantic(enrich_db, "tt0000001")
+
+        facets = {r["genre"] for r in enrich_db.execute(
+            "SELECT genre FROM title_genres WHERE tconst = ?", ("tt0000001",)
+        )}
+        assert "Action" in facets  # from titles.genres, IMDb canonical — untouched and still present
+
+    def test_no_tmdb_match_stores_blank_semantic_record(self, enrich_db):
+        with mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=None):
+            result = enrich.enrich_title_semantic(enrich_db, "tt0000001", force=True)
+
+        assert result is not None
+        assert result["tmdb_id"] is None
+        assert result["matched"] is False
+        row = enrich_db.execute(
+            "SELECT tmdb_id FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["tmdb_id"] is None
+
+
+class TestEnrichTitleSemanticEnrichedAtOwnership:
+    """R4-2C.3A.3B correction: `enriched_at` is `enrich_title`'s
+    full-detail-enrichment freshness timestamp. A semantic-only write
+    must never set or refresh it — full enrichment must remain exactly
+    as stale/fresh as it genuinely is, independent of semantic-only
+    activity."""
+
+    def test_new_semantic_only_title_has_null_enriched_at(self, enrich_db):
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail_semantic", return_value=_tmdb_detail_semantic(999)),
+        ):
+            enrich.enrich_title_semantic(enrich_db, "tt0000001")
+
+        row = enrich_db.execute(
+            "SELECT tmdb_id, enriched_at FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["tmdb_id"] == 999
+        assert row["enriched_at"] is None
+
+    def test_existing_full_enrichment_timestamp_preserved_byte_for_byte(self, enrich_db):
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail", return_value=_tmdb_detail(999)),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+        ):
+            enrich.enrich_title(enrich_db, "tt0000001")
+
+        original_row = enrich_db.execute(
+            "SELECT enriched_at FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        original_enriched_at = original_row["enriched_at"]
+        assert original_enriched_at is not None
+
+        semantic_detail = _tmdb_detail_semantic(999)
+        semantic_detail["overview"] = "An updated overview from a semantic refresh."
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail_semantic", return_value=semantic_detail),
+        ):
+            enrich.enrich_title_semantic(enrich_db, "tt0000001", force=True)
+
+        row = enrich_db.execute(
+            "SELECT overview, enriched_at FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["overview"] == "An updated overview from a semantic refresh."
+        assert row["enriched_at"] == original_enriched_at, (
+            "semantic-only refresh must not touch the full-enrichment freshness timestamp"
+        )
+
+    def test_no_match_semantic_attempt_has_null_enriched_at(self, enrich_db):
+        with mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=None):
+            enrich.enrich_title_semantic(enrich_db, "tt0000001", force=True)
+
+        row = enrich_db.execute(
+            "SELECT tmdb_id, enriched_at FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["tmdb_id"] is None
+        assert row["enriched_at"] is None
+
+    def test_full_enrichment_not_skipped_after_semantic_only_touched_title(self, enrich_db):
+        """A title that only ever received semantic-only enrichment
+        (enriched_at NULL) must still be eligible for a real
+        enrich_title(force=False) call — semantic-only work must never
+        suppress a legitimate future full-detail refresh."""
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail_semantic", return_value=_tmdb_detail_semantic(999)),
+        ):
+            enrich.enrich_title_semantic(enrich_db, "tt0000001")
+
+        row = enrich_db.execute(
+            "SELECT enriched_at FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["enriched_at"] is None  # precondition
+
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail", return_value=_tmdb_detail(999)),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+        ):
+            result = enrich.enrich_title(enrich_db, "tt0000001", force=False)
+
+        assert result is not None
+        assert result["poster_path"] == "/poster.jpg", (
+            "full enrichment was incorrectly skipped as if the title were already fresh"
+        )
+        row = enrich_db.execute(
+            "SELECT enriched_at, poster_path FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["enriched_at"] is not None
+        assert row["poster_path"] == "/poster.jpg"
+
+    def test_semantic_idempotence_does_not_depend_on_enriched_at(self, enrich_db):
+        """Since enriched_at can't drive staleness for a semantic-only
+        row, a second call without force must still skip — proven by a
+        second call whose mocks would raise if actually invoked."""
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail_semantic", return_value=_tmdb_detail_semantic(999)),
+        ):
+            enrich.enrich_title_semantic(enrich_db, "tt0000001")
+
+        def boom(*a, **kw):
+            raise AssertionError("a second non-forced semantic call must not re-fetch")
+
+        with mock.patch.object(enrich, "tmdb_find_by_imdb", side_effect=boom):
+            result = enrich.enrich_title_semantic(enrich_db, "tt0000001", force=False)
+
+        assert result is not None
+        assert result["tmdb_id"] == 999

@@ -125,6 +125,19 @@ def tmdb_movie_detail(tmdb_id: int) -> dict | None:
     return _tmdb_get(url, f"/movie/{tmdb_id}")
 
 
+def tmdb_movie_detail_semantic(tmdb_id: int) -> dict | None:
+    """Semantic-only movie details for the R4-2C.3A.3B bulk
+    coverage job: base detail fields (overview, tagline, genres,
+    origin_country, original_language — none of these require
+    `append_to_response`) plus `keywords` and `external_ids` (the
+    latter only for `wikidata_id`). Deliberately excludes
+    credits/images/videos/recommendations/release_dates —
+    `tmdb_movie_detail` (above) is unchanged and remains the request
+    the existing manual "Fetch metadata" title-detail action uses."""
+    url = f"https://api.themoviedb.org/3/movie/{tmdb_id}?append_to_response=keywords,external_ids"
+    return _tmdb_get(url, f"/movie/{tmdb_id} (semantic)")
+
+
 def tmdb_person_detail(tmdb_id: int) -> dict | None:
     """Person biography, photo, place of birth, images, movie credits, and external IDs."""
     url = (
@@ -1067,6 +1080,139 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
 
     conn.commit()
     return enrichment
+
+
+def enrich_title_semantic(conn: sqlite3.Connection, tconst: str, *, force: bool = False) -> dict | None:
+    """R4-2C.3A.3B: semantic-only enrichment for the bulk coverage job.
+
+    Separate, explicit write path from `enrich_title` above — that
+    function (and the manual "🔄 Fetch metadata" UX it backs) is
+    completely unchanged. This one writes ONLY the fields a
+    recommendation-semantic signal needs: `title_enrichment`'s
+    overview/tagline/tmdb_genres/origin_country/original_language/
+    wikidata_id/tmdb_id, `title_keywords`, and the derived effective-
+    genre facets via `sync_title_genres_for_title`. It never touches
+    `title_images`/`title_videos`/`title_certifications`/
+    `title_recommendations`/`title_triggers` (DDD) — those stay exactly
+    whatever `enrich_title` last left them as.
+
+    Column-specific UPSERT, not a full-row REPLACE: a title that
+    already has full-detail data (budget, revenue, poster_path, ...)
+    from a prior `enrich_title` call must not have those fields
+    silently NULLed out just because this narrower payload doesn't
+    carry them.
+
+    Keyword ownership: only touched on a genuinely successful TMDB
+    response (`detail is not None`) — a network/lookup failure must
+    never delete previously-known keywords. A successful response with
+    a genuinely empty keyword list DOES clear stale keyword rows (the
+    response is the source of truth once it succeeds).
+
+    `enriched_at` ownership (R4-2C.3A.3B correction): `enriched_at` is
+    `enrich_title`'s full-detail-enrichment freshness timestamp — a
+    semantic-only write must never set or refresh it, or a stale full
+    enrichment would wrongly read as fresh and a legitimate future
+    `enrich_title(force=False)` call would wrongly be skipped. A
+    brand-new semantic-only row gets `enriched_at = NULL`; an existing
+    row (from a prior `enrich_title` OR a prior semantic call) keeps
+    its exact existing value untouched — the UPSERT's `DO UPDATE SET`
+    deliberately never lists `enriched_at`.
+
+    Idempotence therefore cannot use `_is_stale(enriched_at)` the way
+    `enrich_title` does (it would always read NULL -> always stale for
+    a purely-semantic row). Instead: any existing `title_enrichment`
+    row — matched or attempted-no-match — means an attempt already
+    happened, and is skipped unless `force=True`, mirroring
+    `pipeline.semantic_enrich.plan_title`'s own default retry policy
+    exactly rather than introducing a second, inconsistent skip rule.
+    """
+    existing = conn.execute(
+        "SELECT * FROM title_enrichment WHERE tconst = ?", (tconst,)
+    ).fetchone()
+    if existing is not None and not force:
+        log.debug("Title %s already has a semantic TMDB attempt, skipping.", tconst)
+        return dict(existing)
+
+    title_row = conn.execute(
+        "SELECT primaryTitle FROM titles WHERE tconst = ?", (tconst,)
+    ).fetchone()
+    if not title_row:
+        log.warning("Title %s not found in DB.", tconst)
+        return None
+
+    log.info("Semantic-enriching title: %s (%s)", title_row["primaryTitle"], tconst)
+
+    find_result = tmdb_find_by_imdb(tconst)
+    tmdb_id = None
+    detail = None
+    if find_result:
+        movies = find_result.get("movie_results", [])
+        if movies:
+            tmdb_id = movies[0]["id"]
+            detail = tmdb_movie_detail_semantic(tmdb_id)
+
+    if detail:
+        wikidata_id = (detail.get("external_ids") or {}).get("wikidata_id")
+        overview = detail.get("overview", "")
+        tagline = detail.get("tagline", "")
+        origin_country = json.dumps(detail.get("origin_country", []))
+        original_language = detail.get("original_language", "") or ""
+        tmdb_genres_json = json.dumps([g["name"] for g in detail.get("genres", [])])
+        keywords = detail.get("keywords", {}).get("keywords", [])
+        log.info("  TMDB (semantic): %d keywords stored.", len(keywords))
+    elif force and existing is not None and existing["tmdb_id"] is not None:
+        # Re-fetch found nothing (transient failure, rate limit, delisted
+        # title, ...) — keep the previously-fetched good data rather than
+        # overwriting it with blanks. Mirrors enrich_title's own rule.
+        log.warning("  No TMDB data found for %s on re-fetch (semantic); keeping existing enrichment.", tconst)
+        return dict(existing)
+    else:
+        log.warning("  No TMDB data found for %s (semantic).", tconst)
+        overview = tagline = original_language = ""
+        origin_country = "[]"
+        tmdb_genres_json = "[]"
+        wikidata_id = None
+        keywords = []
+
+    conn.execute(
+        """INSERT INTO title_enrichment
+               (tconst, tmdb_id, overview, tagline, tmdb_genres,
+                origin_country, original_language, wikidata_id, enriched_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+           ON CONFLICT(tconst) DO UPDATE SET
+               tmdb_id=excluded.tmdb_id,
+               overview=excluded.overview,
+               tagline=excluded.tagline,
+               tmdb_genres=excluded.tmdb_genres,
+               origin_country=excluded.origin_country,
+               original_language=excluded.original_language,
+               wikidata_id=excluded.wikidata_id
+        """,
+        (tconst, tmdb_id, overview, tagline, tmdb_genres_json,
+         origin_country, original_language, wikidata_id),
+    )
+
+    if detail is not None:
+        conn.execute("DELETE FROM title_keywords WHERE tconst = ?", (tconst,))
+        for kw in keywords:
+            conn.execute(
+                "INSERT OR REPLACE INTO title_keywords (tconst, keyword_id, keyword) VALUES (?, ?, ?)",
+                (tconst, kw["id"], kw["name"]),
+            )
+
+    # Refresh the derived effective-facet layer, same as enrich_title —
+    # titles.genres (IMDb canonical) is never touched here either.
+    sync_title_genres_for_title(conn, tconst)
+
+    conn.commit()
+    return {
+        "tconst": tconst,
+        "tmdb_id": tmdb_id,
+        "matched": detail is not None,
+        "overview": overview,
+        "tagline": tagline,
+        "wikidata_id": wikidata_id,
+    }
 
 
 def enrich_title_wikidata(conn: sqlite3.Connection, tconst: str, *, force: bool = False) -> bool:
@@ -2759,16 +2905,42 @@ def _batch_enrich(
 MOVIE_TYPES = ("movie", "tvMovie")      # no tvSeries, tvEpisode, video, short
 
 
-def _already_enriched(conn, table: str, id_col: str) -> set[str]:
-    """Return set of already-enriched IDs from a table."""
-    return {r[id_col] for r in conn.execute(f"SELECT {id_col} FROM {table}").fetchall()}
+def _already_enriched(conn, table: str, id_col: str, *, require_col: str | None = None) -> set[str]:
+    """Return set of already-enriched IDs from a table.
+
+    require_col, if given, additionally requires that column to be
+    NOT NULL. Needed for title_enrichment: R4-2C.3A.3B's semantic-only
+    enrichment (enrich_title_semantic) inserts rows with
+    enriched_at=NULL for titles that only have partial (semantic)
+    coverage, never full detail. Row presence alone can no longer mean
+    "fully enriched" there — without this, every full-enrichment
+    collector below would silently and permanently skip those titles,
+    since none of them ever re-checks staleness for a title it
+    considers already done. require_col="enriched_at" restores
+    "fully enriched" to its correct meaning for those callers.
+    """
+    where = f" WHERE {require_col} IS NOT NULL" if require_col else ""
+    return {r[id_col] for r in conn.execute(f"SELECT {id_col} FROM {table}{where}").fetchall()}
 
 
 # ── Status dashboard ────────────────────────────────────────
 
 def _show_status(conn):
-    """Print a dashboard of enrichment progress and estimates."""
-    te = conn.execute("SELECT count(*) FROM title_enrichment").fetchone()[0]
+    """Print a dashboard of enrichment progress and estimates.
+
+    `te` (the headline "Titles enriched" count) and phases P1/P2/P4 all
+    require `enriched_at IS NOT NULL` — R4-2C.3A.3B's semantic-only
+    enrichment gives a title a `title_enrichment` row with `enriched_at`
+    left NULL, so plain row presence no longer means "fully enriched"
+    (see `_already_enriched`'s docstring). Phase 3 and Phase 5 are
+    deliberately NOT changed: both use `title_enrichment` purely as a
+    discovery seed (which titles/wikidata_ids are worth chaining into,
+    same as the unchanged `_collect_expand_persons`), not as a claim
+    that the seed title itself is fully enriched.
+    """
+    te = conn.execute(
+        "SELECT count(*) FROM title_enrichment WHERE enriched_at IS NOT NULL"
+    ).fetchone()[0]
     pe = conn.execute("SELECT count(*) FROM person_enrichment").fetchone()[0]
     watched = conn.execute("SELECT count(*) FROM titles WHERE isWatched = 1").fetchone()[0]
     movies_total = conn.execute(
@@ -2792,7 +2964,10 @@ def _show_status(conn):
     # Phase 1: watched movies not yet enriched
     p1 = conn.execute("""
         SELECT count(*) FROM titles
-        WHERE isWatched = 1 AND tconst NOT IN (SELECT tconst FROM title_enrichment)
+        WHERE isWatched = 1
+          AND tconst NOT IN (
+              SELECT tconst FROM title_enrichment WHERE enriched_at IS NOT NULL
+          )
     """).fetchone()[0]
 
     # Phase 2: filmography movies of enriched persons
@@ -2802,7 +2977,9 @@ def _show_status(conn):
         JOIN principals pr ON pr.nconst = pe.nconst
         JOIN titles t ON t.tconst = pr.tconst
         WHERE t.titleType IN ('movie','tvMovie')
-          AND t.tconst NOT IN (SELECT tconst FROM title_enrichment)
+          AND t.tconst NOT IN (
+              SELECT tconst FROM title_enrichment WHERE enriched_at IS NOT NULL
+          )
     """).fetchone()[0]
 
     # Phase 3: persons from enriched titles not yet enriched
@@ -2819,7 +2996,9 @@ def _show_status(conn):
     p4 = conn.execute("""
         SELECT count(*) FROM titles
         WHERE titleType IN ('movie','tvMovie')
-          AND tconst NOT IN (SELECT tconst FROM title_enrichment)
+          AND tconst NOT IN (
+              SELECT tconst FROM title_enrichment WHERE enriched_at IS NOT NULL
+          )
     """).fetchone()[0]
 
     # Phase 5: Wikidata enrichment remaining
@@ -2870,7 +3049,7 @@ def _show_status(conn):
 def _collect_titles(conn, args) -> list[str]:
     """Build the list of title IDs to enrich."""
     titles = list(args.titles or [])
-    already = _already_enriched(conn, "title_enrichment", "tconst") if not args.force else set()
+    already = _already_enriched(conn, "title_enrichment", "tconst", require_col="enriched_at") if not args.force else set()
 
     if args.all_watched or args.batch_titles:
         rows = conn.execute("SELECT tconst FROM titles WHERE isWatched = 1 ORDER BY tconst").fetchall()
@@ -2922,7 +3101,7 @@ def _collect_expand_titles(conn, batch_size: int) -> list[str]:
     Ordered by how many enriched persons appear in each title (most connected first),
     so we enrich the most recommendation-relevant movies first.
     """
-    already = _already_enriched(conn, "title_enrichment", "tconst")
+    already = _already_enriched(conn, "title_enrichment", "tconst", require_col="enriched_at")
     rows = conn.execute("""
         SELECT pr.tconst, count(DISTINCT pr.nconst) as person_count
         FROM person_enrichment pe
@@ -2982,7 +3161,7 @@ def _collect_all_movies(
     decade/year range for batched full-coverage runs; a title with a NULL
     startYear is only picked up by a call with neither bound set.
     """
-    already = _already_enriched(conn, "title_enrichment", "tconst")
+    already = _already_enriched(conn, "title_enrichment", "tconst", require_col="enriched_at")
     where = ["t.titleType IN ('movie', 'tvMovie')"]
     params: list[float | int] = []
     if min_votes is not None:
@@ -3058,7 +3237,7 @@ def _run_auto(conn, batch_size: int, force: bool = False):
     log.info("════ AUTO MODE ════  Ctrl+C to stop anytime, re-run to continue.")
 
     # Step 1: watched titles
-    already_t = _already_enriched(conn, "title_enrichment", "tconst")
+    already_t = _already_enriched(conn, "title_enrichment", "tconst", require_col="enriched_at")
     watched = [r["tconst"] for r in conn.execute(
         "SELECT tconst FROM titles WHERE isWatched = 1 ORDER BY tconst"
     ).fetchall() if r["tconst"] not in already_t]

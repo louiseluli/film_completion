@@ -1,0 +1,915 @@
+"""
+pipeline/semantic_enrich.py — R4-2C.3A.3B: deterministic target
+discovery, semantic-only coverage planning, and a dry-run-safe CLI for
+the future bulk semantic-enrichment job.
+
+This module is planning/read-only machinery. No function here calls
+`pipeline.enrich`'s HTTP-touching functions, and the only CLI mode
+implemented is `--dry-run` (the default, and currently the only
+supported mode — there is no flag that disables it). A future,
+separately-authorized batch adds the actual write-mode execution path.
+
+Frozen target identity (R4-2C.3A.2C, `docs/CONTROLLER_HANDOFF.md`):
+the deterministic Home film-scoped semantic universe at `limit=5000` —
+47,625 titles (43,754 movie + 3,871 tvMovie). `discover_semantic_target`
+recomputes this from the live DB every time; the frozen numbers below
+are an expected-identity snapshot to fail closed against, never a
+substitute for recomputation and never a hard-coded tconst list.
+"""
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+from dataclasses import dataclass
+
+from pipeline.wikidata_attempts import (
+    WD_FAILED,
+    WD_NOT_ATTEMPTED,
+    effective_attempt_state as _wikidata_attempt_state,
+)
+
+TARGET_STRATEGY_VERSION = "home-film-semantic-target@1"
+SEMANTIC_PROFILE_VERSION = "semantic-only@1"
+
+FROZEN_TARGET_COUNT = 47625
+FROZEN_TARGET_MOVIE_COUNT = 43754
+FROZEN_TARGET_TVMOVIE_COUNT = 3871
+FROZEN_TARGET_SHA256 = "c6a21d5bf7d2ebde5be56599c7c5970979e5ef43151c91ac4e273d7e040abf55"
+
+TMDB_UNATTEMPTED = "unattempted"
+TMDB_ATTEMPTED_NO_MATCH = "attempted_no_match"
+TMDB_MATCHED = "matched"
+
+
+class TargetIdentityMismatchError(Exception):
+    """Raised by `verify_target_identity` when a live-discovered target
+    doesn't match the frozen R4-2C.3A.2C snapshot — fail closed before
+    any planned network access or mutation."""
+
+
+# ── Target discovery ─────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class SemanticTarget:
+    tconsts: tuple[str, ...]
+    count: int
+    movie_count: int
+    tvmovie_count: int
+    sha256: str
+
+    def matches_frozen(self) -> bool:
+        return (
+            self.count == FROZEN_TARGET_COUNT
+            and self.movie_count == FROZEN_TARGET_MOVIE_COUNT
+            and self.tvmovie_count == FROZEN_TARGET_TVMOVIE_COUNT
+            and self.sha256 == FROZEN_TARGET_SHA256
+        )
+
+
+def discover_semantic_target(conn: sqlite3.Connection) -> SemanticTarget:
+    """Deterministic, read-only, bounded-memory recomputation of the
+    frozen Home film-scoped semantic universe: the union, across every
+    valid movie/tvMovie watched anchor, of the deterministic
+    (`numVotes DESC, tconst ASC`) top-10,000 pre-`random.sample` slice
+    at `limit=5000` — exactly what Home's Same Vibe section (the
+    committed `limit=5000` call site) can structurally surface. Never a
+    hard-coded tconst list.
+
+    Mirrors `recommender._find_unwatched_candidates`'s main-path SQL
+    and `recommender._filter_to_film_types`'s anchor restriction
+    exactly, by construction — but is a genuinely separate
+    implementation (this module must stay reusable as a read-only
+    planning tool independent of the live recommender's internals).
+    `tests/test_semantic_enrich.py::TestNoDriftFromRecommender` proves
+    equivalence against the real committed function for a real sample,
+    so the two cannot silently drift apart undetected."""
+    from recommender import _FILM_TYPES
+
+    type_placeholders = ",".join("?" * len(_FILM_TYPES))
+    anchor_rows = conn.execute(
+        f"SELECT tconst FROM titles WHERE isWatched = 1 AND titleType IN ({type_placeholders})",
+        _FILM_TYPES,
+    ).fetchall()
+
+    anchors: list[str] = []
+    for row in anchor_rows:
+        tconst = row[0]
+        has_genre = conn.execute(
+            "SELECT 1 FROM title_genres WHERE tconst = ? LIMIT 1", (tconst,)
+        ).fetchone()
+        if has_genre:
+            anchors.append(tconst)
+
+    union: set[str] = set()
+    fetch_n = 10000  # limit=5000 * 2, matching Same Vibe's real call site
+    for anchor in anchors:
+        query_genres = [
+            g[0] for g in conn.execute(
+                "SELECT genre FROM title_genres WHERE tconst = ?", (anchor,)
+            ).fetchall()
+        ]
+        if not query_genres:
+            continue
+        genre_clauses = " OR ".join(
+            "EXISTS (SELECT 1 FROM title_genres tg WHERE tg.tconst = t.tconst AND tg.genre = ?)"
+            for _ in query_genres
+        )
+        rows = conn.execute(
+            f"""
+            SELECT t.tconst
+            FROM titles t
+            JOIN ratings r ON r.tconst = t.tconst
+            JOIN title_features tf ON tf.tconst = t.tconst
+            WHERE t.isWatched = 0
+              AND t.tconst != ?
+              AND t.titleType IN ({type_placeholders})
+              AND ({genre_clauses})
+              AND r.averageRating >= 5.0
+              AND r.numVotes >= 500
+            ORDER BY r.numVotes DESC, t.tconst ASC
+            LIMIT ?
+            """,
+            [anchor, *_FILM_TYPES, *query_genres, fetch_n],
+        ).fetchall()
+        union.update(r[0] for r in rows)
+
+    ttype: dict[str, str] = {}
+    if union:
+        union_placeholders = ",".join("?" * len(union))
+        for row in conn.execute(
+            f"SELECT tconst, titleType FROM titles WHERE tconst IN ({union_placeholders})",
+            list(union),
+        ).fetchall():
+            ttype[row[0]] = row[1]
+
+    movie_count = sum(1 for t in union if ttype.get(t) == "movie")
+    tvmovie_count = sum(1 for t in union if ttype.get(t) == "tvMovie")
+    sorted_tconsts = tuple(sorted(union))
+    sha256 = hashlib.sha256("\n".join(sorted_tconsts).encode()).hexdigest()
+
+    return SemanticTarget(
+        tconsts=sorted_tconsts,
+        count=len(union),
+        movie_count=movie_count,
+        tvmovie_count=tvmovie_count,
+        sha256=sha256,
+    )
+
+
+def verify_target_identity(target: SemanticTarget) -> None:
+    """Fail closed: raises `TargetIdentityMismatchError` if `target`
+    doesn't match the frozen R4-2C.3A.2C snapshot. Call before any
+    planned network access — never silently proceed against a drifted
+    target."""
+    if not target.matches_frozen():
+        raise TargetIdentityMismatchError(
+            f"live target (count={target.count}, movie={target.movie_count}, "
+            f"tvMovie={target.tvmovie_count}, sha256={target.sha256}) does not "
+            f"match the frozen R4-2C.3A.2C snapshot (count={FROZEN_TARGET_COUNT}, "
+            f"movie={FROZEN_TARGET_MOVIE_COUNT}, tvMovie={FROZEN_TARGET_TVMOVIE_COUNT}, "
+            f"sha256={FROZEN_TARGET_SHA256})"
+        )
+
+
+# ── TMDB attempt state ───────────────────────────────────────
+
+
+def tmdb_attempt_state(conn: sqlite3.Connection, tconst: str) -> str:
+    """Read-only. Reuses `title_enrichment`'s existing durable
+    semantics (R4-2C.3A.2C §P) — no new table needed for TMDB."""
+    row = conn.execute(
+        "SELECT tmdb_id FROM title_enrichment WHERE tconst = ?", (tconst,)
+    ).fetchone()
+    if row is None:
+        return TMDB_UNATTEMPTED
+    return TMDB_MATCHED if row[0] is not None else TMDB_ATTEMPTED_NO_MATCH
+
+
+# ── Independent semantic coverage dimensions ─────────────────
+
+
+@dataclass(frozen=True)
+class SemanticCoverage:
+    tmdb_state: str
+    overview: bool
+    tagline: bool
+    keywords: bool
+    country: bool
+    original_language: bool
+    wikidata_id: bool
+    wikidata_genres_state: str
+
+
+def semantic_coverage(conn: sqlite3.Connection, tconst: str) -> SemanticCoverage:
+    """Independent absent/present dimensions — never collapsed into one
+    misleading PARTIAL/COMPLETE flag. A title with an overview but no
+    tagline, or keywords but no Wikidata genres, is a legitimate,
+    complete outcome, not a failed job."""
+    row = conn.execute(
+        "SELECT tmdb_id, overview, tagline, origin_country, original_language, wikidata_id "
+        "FROM title_enrichment WHERE tconst = ?", (tconst,)
+    ).fetchone()
+    if row is None:
+        overview = tagline = country = original_language = wikidata_id_present = False
+    else:
+        overview = bool(row["overview"])
+        tagline = bool(row["tagline"])
+        country = row["origin_country"] is not None
+        original_language = bool(row["original_language"])
+        wikidata_id_present = row["wikidata_id"] is not None
+
+    has_keywords = conn.execute(
+        "SELECT 1 FROM title_keywords WHERE tconst = ? LIMIT 1", (tconst,)
+    ).fetchone() is not None
+
+    return SemanticCoverage(
+        tmdb_state=tmdb_attempt_state(conn, tconst),
+        overview=overview,
+        tagline=tagline,
+        keywords=has_keywords,
+        country=country,
+        original_language=original_language,
+        wikidata_id=wikidata_id_present,
+        wikidata_genres_state=_wikidata_attempt_state(conn, tconst),
+    )
+
+
+# ── One-title planner ────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class TitlePlan:
+    tconst: str
+    tmdb_state: str
+    needs_tmdb_attempt: bool
+    wikidata_state: str
+    needs_wikidata_attempt: bool
+    planned_operations: tuple[str, ...]
+
+
+def plan_title(
+    conn: sqlite3.Connection,
+    tconst: str,
+    *,
+    retry_tmdb_no_match: bool = False,
+    retry_wikidata_failed: bool = False,
+) -> TitlePlan:
+    """Pure, read-only: no network, no writes. Default retry policy —
+    TMDB `attempted_no_match` and Wikidata `FAILED` are both SKIPPED
+    unless the caller explicitly opts in, so a resumed job never
+    re-hammers the same durable failure forever."""
+    tmdb_state = tmdb_attempt_state(conn, tconst)
+    needs_tmdb = tmdb_state == TMDB_UNATTEMPTED or (
+        tmdb_state == TMDB_ATTEMPTED_NO_MATCH and retry_tmdb_no_match
+    )
+
+    wikidata_state = _wikidata_attempt_state(conn, tconst)
+    wikidata_id_present = False
+    if tmdb_state == TMDB_MATCHED:
+        row = conn.execute(
+            "SELECT wikidata_id FROM title_enrichment WHERE tconst = ?", (tconst,)
+        ).fetchone()
+        wikidata_id_present = bool(row and row[0])
+
+    if not wikidata_id_present:
+        needs_wikidata = False  # blocked: no wikidata_id available yet
+    elif wikidata_state == WD_NOT_ATTEMPTED:
+        needs_wikidata = True
+    elif wikidata_state == WD_FAILED and retry_wikidata_failed:
+        needs_wikidata = True
+    else:
+        needs_wikidata = False  # success (with or without genres): skip
+
+    operations = []
+    if needs_tmdb:
+        operations.append("tmdb_semantic_detail")
+    if needs_wikidata:
+        operations.append("wikidata_genres")
+
+    return TitlePlan(
+        tconst=tconst,
+        tmdb_state=tmdb_state,
+        needs_tmdb_attempt=needs_tmdb,
+        wikidata_state=wikidata_state,
+        needs_wikidata_attempt=needs_wikidata,
+        planned_operations=tuple(operations),
+    )
+
+
+# ── Batch planner ────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class BatchPlan:
+    target: SemanticTarget
+    total: int
+    tmdb_unattempted: int
+    tmdb_attempted_no_match: int
+    tmdb_matched: int
+    needs_tmdb: int
+    needs_wikidata: int
+    skipped_tmdb_no_match: int
+    skipped_wikidata_failed: int
+    already_covered: int
+    titles: tuple[TitlePlan, ...]
+
+
+def plan_batch(
+    conn: sqlite3.Connection,
+    target: SemanticTarget,
+    *,
+    max_titles: int | None = None,
+    retry_tmdb_no_match: bool = False,
+    retry_wikidata_failed: bool = False,
+) -> BatchPlan:
+    """Read-only, no network. Plans over `target.tconsts` (already
+    sorted/deterministic), optionally truncated to `max_titles`."""
+    tconsts = target.tconsts[:max_titles] if max_titles is not None else target.tconsts
+    titles = tuple(
+        plan_title(
+            conn, t,
+            retry_tmdb_no_match=retry_tmdb_no_match,
+            retry_wikidata_failed=retry_wikidata_failed,
+        )
+        for t in tconsts
+    )
+
+    return BatchPlan(
+        target=target,
+        total=len(titles),
+        tmdb_unattempted=sum(1 for p in titles if p.tmdb_state == TMDB_UNATTEMPTED),
+        tmdb_attempted_no_match=sum(1 for p in titles if p.tmdb_state == TMDB_ATTEMPTED_NO_MATCH),
+        tmdb_matched=sum(1 for p in titles if p.tmdb_state == TMDB_MATCHED),
+        needs_tmdb=sum(1 for p in titles if p.needs_tmdb_attempt),
+        needs_wikidata=sum(1 for p in titles if p.needs_wikidata_attempt),
+        skipped_tmdb_no_match=sum(
+            1 for p in titles if p.tmdb_state == TMDB_ATTEMPTED_NO_MATCH and not p.needs_tmdb_attempt
+        ),
+        skipped_wikidata_failed=sum(
+            1 for p in titles if p.wikidata_state == WD_FAILED and not p.needs_wikidata_attempt
+        ),
+        already_covered=sum(
+            1 for p in titles if not p.needs_tmdb_attempt and not p.needs_wikidata_attempt
+        ),
+        titles=titles,
+    )
+
+
+# ── Pilot selection ──────────────────────────────────────────
+
+# 5 vote bands the pilot allocates across (R4-2C.3A.3B FINAL CORRECTION
+# §9-11) — inclusive (lo, hi); hi=None means open-ended. Every title in
+# the frozen target has numVotes >= 500 (the target's own vote floor),
+# so these fully partition it — no title falls outside all five.
+_VOTE_BANDS: tuple[tuple[str, int, int | None], ...] = (
+    ("500-999", 500, 999),
+    ("1k-1999", 1000, 1999),
+    ("2k-9999", 2000, 9999),
+    ("10k-49999", 10000, 49999),
+    ("50k+", 50000, None),
+)
+
+_MIN_TVMOVIE_QUOTA = 5
+_MAX_MATCHED_CONTROLS = 2
+
+# Broad diagnostic eras (R4-2C.3A.3B FINAL CLOSURE §8-11) — pilot-only
+# buckets used to guarantee old/middle/new catalog coverage. Not a
+# recommendation/model feature and not claimed as a canonical era
+# taxonomy; inclusive (lo, hi), None = open-ended.
+_ERAS: tuple[tuple[str, int | None, int | None], ...] = (
+    ("PRE-1950", None, 1949),
+    ("1950-1979", 1950, 1979),
+    ("1980-1999", 1980, 1999),
+    ("2000-2009", 2000, 2009),
+    ("2010-2019", 2010, 2019),
+    ("2020+", 2020, None),
+)
+
+
+def _vote_band(votes: int) -> str:
+    for label, lo, hi in _VOTE_BANDS:
+        if votes >= lo and (hi is None or votes <= hi):
+            return label
+    return _VOTE_BANDS[0][0]
+
+
+def _era(start_year: int | None) -> str | None:
+    if start_year is None:
+        return None
+    for label, lo, hi in _ERAS:
+        if (lo is None or start_year >= lo) and (hi is None or start_year <= hi):
+            return label
+    return None
+
+
+@dataclass(frozen=True)
+class PilotSelection:
+    """R4-2C.3A.3B FINAL CORRECTION §9-14: pilot composition report.
+
+    `tconsts` is the full deterministic pilot (matched controls first,
+    then network-attempt titles) — kept for simple "just the ids" use
+    (e.g. printing, or a future write-mode CLI iterating over it).
+    The other fields exist so a caller can report matched controls,
+    tvMovie coverage, and vote-band/decade diversity SEPARATELY rather
+    than folding them into one undifferentiated list, per the
+    correction's explicit requirement.
+    """
+
+    tconsts: tuple[str, ...]
+    network_attempt_tconsts: tuple[str, ...]
+    matched_control_tconsts: tuple[str, ...]
+    movie_count: int
+    tvmovie_count: int
+    unattempted_tvmovie_count: int
+    vote_band_counts: dict[str, int]
+    decade_counts: dict[int | None, int]
+    era_counts: dict[str, int]
+
+
+def _decade(start_year: int | None) -> int | None:
+    return (start_year // 10 * 10) if start_year else None
+
+
+def _decade_diverse_pick(rows: list, n: int, rng) -> list:
+    """Deterministically pick up to `n` rows from `rows`, round-robin
+    across decades (via a seeded per-decade cursor, same rotation
+    scheme as the previous stratified selector) so a band's picks
+    aren't dominated by whichever decade happens to sort first — a
+    natural, population-weighted spread rather than one row per decade
+    regardless of how many titles that decade actually has."""
+    if n <= 0 or not rows:
+        return []
+    by_decade: dict[int | None, list] = {}
+    for r in rows:
+        by_decade.setdefault(_decade(r["startYear"]), []).append(r)
+    for bucket in by_decade.values():
+        bucket.sort(key=lambda r: r["tconst"])
+    decades = sorted(by_decade.keys(), key=lambda d: (d is None, d))
+    cursors = {d: rng.randrange(len(by_decade[d])) for d in decades}
+    picked: list = []
+    picked_ids: set[str] = set()
+    exhausted: set[int | None] = set()
+    while len(picked) < n and len(exhausted) < len(decades):
+        progressed = False
+        for d in decades:
+            if len(picked) >= n:
+                break
+            if d in exhausted:
+                continue
+            bucket = by_decade[d]
+            candidate = bucket[cursors[d] % len(bucket)]
+            cursors[d] += 1
+            if candidate["tconst"] not in picked_ids:
+                picked.append(candidate)
+                picked_ids.add(candidate["tconst"])
+                progressed = True
+            if cursors[d] >= len(bucket) * 2:
+                exhausted.add(d)
+        if not progressed and len(exhausted) >= len(decades):
+            break
+    return picked
+
+
+def _allocate_band_slots(n: int, population_counts: dict[str, int]) -> dict[str, int]:
+    """Largest-remainder allocation of `n` pilot slots across the 5
+    vote bands, proportional to `population_counts` — the bands'
+    actual sizes within the live target (`matching the frozen target's
+    real distribution` per the correction, computed from the target
+    passed in rather than a hardcoded snapshot so it can never drift
+    out of sync with it). Once `n` is large enough to give every
+    nonempty band at least one slot, a strict-proportional rounding
+    that would zero out the thinnest band (50k+) is corrected by
+    borrowing one slot from the currently-largest band — the "small
+    deliberate edge-band oversampling" the correction calls for."""
+    labels = [label for label, _, _ in _VOTE_BANDS]
+    if n <= 0:
+        return {label: 0 for label in labels}
+    total_population = sum(population_counts.get(label, 0) for label in labels)
+    if total_population == 0:
+        return {label: 0 for label in labels}
+
+    raw = {
+        label: n * population_counts.get(label, 0) / total_population
+        for label in labels
+    }
+    base = {label: int(raw[label]) for label in labels}
+    remainder = n - sum(base.values())
+    fracs_desc = sorted(labels, key=lambda l: (-(raw[l] - base[l]), labels.index(l)))
+    i = 0
+    while remainder > 0:
+        base[fracs_desc[i % len(labels)]] += 1
+        remainder -= 1
+        i += 1
+
+    nonempty_labels = [label for label in labels if population_counts.get(label, 0) > 0]
+    if n >= len(nonempty_labels):
+        for label in nonempty_labels:
+            if base[label] == 0:
+                donor = max(nonempty_labels, key=lambda l: base[l])
+                if base[donor] > 1:
+                    base[donor] -= 1
+                    base[label] += 1
+    return base
+
+
+def _repair_era_coverage(
+    selected_rows: list, unattempted_pool: list, *, tvmovie_quota: int,
+) -> list:
+    """R4-2C.3A.3B FINAL CLOSURE §8-11: guarantee every ERA that's
+    actually present in `unattempted_pool` is represented at least once
+    in `selected_rows` — the type/vote/decade-balanced selection built
+    so far can (and in production did) end up entirely pre-1990 simply
+    because `_decade_diverse_pick`'s round-robin, given a small
+    per-band slot budget against a much wider decade span, always
+    finishes its budget while still on the earliest decades it visits
+    first (ascending order) — never a real "no modern titles exist"
+    condition.
+
+    Deliberately simple, not an optimizer: for each missing era, in
+    era order, pick the single highest-vote unselected candidate from
+    that era and swap it in for the most "safely overrepresented"
+    current selection — the pick from whichever vote band currently
+    holds the most selections (ties broken toward the lowest-vote,
+    then highest-tconst pick within it), skipping any candidate whose
+    removal would either zero out its vote band's representation or
+    drop the tvMovie count below `tvmovie_quota`. If no safe eviction
+    exists, that era is left unfilled rather than breaking an
+    already-guaranteed invariant — total size, matched-control count
+    (untouched — controls aren't part of `selected_rows`), the tvMovie
+    floor, and every nonempty vote band's representation all survive
+    this pass unconditionally by construction.
+    """
+    selected_rows = list(selected_rows)
+    selected_ids = {r["tconst"] for r in selected_rows}
+
+    available_eras = {
+        era for era in (_era(r["startYear"]) for r in unattempted_pool) if era is not None
+    }
+
+    for era_label, _, _ in _ERAS:
+        if era_label not in available_eras:
+            continue
+        if any(_era(r["startYear"]) == era_label for r in selected_rows):
+            continue
+
+        newcomer_candidates = sorted(
+            (
+                r for r in unattempted_pool
+                if _era(r["startYear"]) == era_label and r["tconst"] not in selected_ids
+            ),
+            key=lambda r: (-r["numVotes"], r["tconst"]),
+        )
+        if not newcomer_candidates:
+            continue
+        newcomer = newcomer_candidates[0]
+
+        band_counts: dict[str, int] = {}
+        tvmovie_count = 0
+        for r in selected_rows:
+            band_counts[_vote_band(r["numVotes"])] = (
+                band_counts.get(_vote_band(r["numVotes"]), 0) + 1
+            )
+            if r["titleType"] == "tvMovie":
+                tvmovie_count += 1
+
+        def _safe_to_evict(r) -> bool:
+            if band_counts[_vote_band(r["numVotes"])] <= 1:
+                return False
+            if r["titleType"] == "tvMovie" and tvmovie_count <= tvmovie_quota:
+                return False
+            return True
+
+        evict_candidates = sorted(
+            (r for r in selected_rows if _safe_to_evict(r)),
+            key=lambda r: (-band_counts[_vote_band(r["numVotes"])], r["numVotes"], r["tconst"]),
+        )
+        if not evict_candidates:
+            continue
+
+        evicted = evict_candidates[0]
+        selected_rows.remove(evicted)
+        selected_ids.discard(evicted["tconst"])
+        selected_rows.append(newcomer)
+        selected_ids.add(newcomer["tconst"])
+
+    return selected_rows
+
+
+def select_pilot(
+    conn: sqlite3.Connection,
+    target: SemanticTarget,
+    *,
+    size: int = 30,
+    seed: int = 42,
+    tvmovie_quota: int = _MIN_TVMOVIE_QUOTA,
+    max_matched_controls: int = _MAX_MATCHED_CONTROLS,
+) -> PilotSelection:
+    """Deterministic pilot selection over `target.tconsts`, structured
+    per R4-2C.3A.3B's FINAL CORRECTION:
+
+    1. Up to `max_matched_controls` already-TMDB-matched titles are
+       included as controls (exercising the "already covered, skip"
+       path), reported SEPARATELY via `matched_control_tconsts`.
+    2. `tvmovie_quota` unattempted tvMovie titles are reserved next —
+       oversampled deliberately (not proportional to tvMovie's ~8% of
+       the target) because 3,871 tvMovie titles is a small enough
+       population that proportional sampling alone would round to 0-1
+       in a default 30-title pilot, too thin to meaningfully validate
+       that population's TMDB match behavior.
+    3. Remaining slots are allocated across the 5 vote bands
+       proportional to each band's real share of `target.tconsts`
+       (not the unattempted-only subset, so allocation reflects the
+       target's actual composition even as titles get worked through)
+       via `_allocate_band_slots`, then filled within each band with a
+       decade-diverse pick so no single decade dominates.
+    4. Any shortfall from an under-populated band (small pilots, or a
+       target with an unusually thin band) is redistributed to bands
+       with unused candidates, largest population first — deterministic,
+       no silent under-fill when the target could still supply `size`.
+    5. An era-coverage repair pass (`_repair_era_coverage`) then swaps
+       in a representative for any of the 6 broad diagnostic eras
+       (PRE-1950 / 1950-1979 / 1980-1999 / 2000-2009 / 2010-2019 /
+       2020+) still missing, when the target actually has candidates
+       there — without it, step 3's decade-diverse pick can (and in
+       production did) end up entirely pre-1990: a small per-band slot
+       budget against a much wider decade span exhausts itself on the
+       earliest decades it visits first. Never touches matched
+       controls, never breaks the tvMovie floor or vote-band coverage
+       already established (see that function's docstring).
+
+    Only titles with TMDB_UNATTEMPTED state are pulled into the tvMovie
+    quota or vote-band allocation — this pilot exercises the default
+    (non-retry) attempt path; `attempted_no_match`/`FAILED` retries are
+    a separate, explicit opt-in (`--retry-tmdb-no-match` /
+    `--retry-wikidata-failed`) and are intentionally out of scope here.
+
+    Fully reproducible: sorted candidate pools, a fixed `seed`, no
+    wall-clock or DB-iteration-order dependency.
+    """
+    import random as _random
+
+    tconsts = target.tconsts
+    if not tconsts:
+        return PilotSelection((), (), (), 0, 0, 0, {}, {}, {})
+
+    placeholders = ",".join("?" * len(tconsts))
+    rows = conn.execute(
+        f"""SELECT t.tconst AS tconst, t.titleType AS titleType, r.numVotes AS numVotes,
+                   t.startYear AS startYear,
+                   CASE WHEN te.tconst IS NULL THEN ?
+                        WHEN te.tmdb_id IS NULL THEN ?
+                        ELSE ? END AS tmdb_state
+            FROM titles t
+            JOIN ratings r ON r.tconst = t.tconst
+            LEFT JOIN title_enrichment te ON te.tconst = t.tconst
+            WHERE t.tconst IN ({placeholders})""",
+        (TMDB_UNATTEMPTED, TMDB_ATTEMPTED_NO_MATCH, TMDB_MATCHED, *tconsts),
+    ).fetchall()
+
+    unattempted = [r for r in rows if r["tmdb_state"] == TMDB_UNATTEMPTED]
+    matched_pool = sorted(r["tconst"] for r in rows if r["tmdb_state"] == TMDB_MATCHED)
+
+    controls = tuple(matched_pool[: max(0, min(max_matched_controls, len(matched_pool)))])
+    remaining_size = max(0, size - len(controls))
+
+    rng = _random.Random(seed)
+
+    tvmovie_pool = [r for r in unattempted if r["titleType"] == "tvMovie"]
+    tvmovie_take = _decade_diverse_pick(
+        tvmovie_pool, min(tvmovie_quota, remaining_size, len(tvmovie_pool)), rng
+    )
+    tvmovie_ids = {r["tconst"] for r in tvmovie_take}
+
+    band_population = {label: 0 for label, _, _ in _VOTE_BANDS}
+    for r in rows:
+        band_population[_vote_band(r["numVotes"])] += 1
+
+    band_pool_remaining = [r for r in unattempted if r["tconst"] not in tvmovie_ids]
+    slots_for_bands = remaining_size - len(tvmovie_take)
+    band_allocation = _allocate_band_slots(slots_for_bands, band_population)
+
+    band_selected: list = []
+    for label, _, _ in _VOTE_BANDS:
+        n = band_allocation.get(label, 0)
+        band_rows = [r for r in band_pool_remaining if _vote_band(r["numVotes"]) == label]
+        band_selected.extend(_decade_diverse_pick(band_rows, n, rng))
+
+    selected_ids = tvmovie_ids | {r["tconst"] for r in band_selected}
+    shortfall = slots_for_bands - len(band_selected)
+    if shortfall > 0:
+        leftover = [r for r in band_pool_remaining if r["tconst"] not in selected_ids]
+        leftover.sort(key=lambda r: (-r["numVotes"], r["tconst"]))
+        for r in leftover[:shortfall]:
+            band_selected.append(r)
+            selected_ids.add(r["tconst"])
+
+    network_rows = tvmovie_take + band_selected
+    network_rows = _repair_era_coverage(network_rows, unattempted, tvmovie_quota=tvmovie_quota)
+    network_attempt = tuple(sorted({r["tconst"] for r in network_rows}))
+
+    full_tconsts = controls + network_attempt
+
+    row_by_tconst = {r["tconst"]: r for r in rows}
+    vote_band_counts: dict[str, int] = {}
+    decade_counts: dict[int | None, int] = {}
+    era_counts: dict[str, int] = {}
+    movie_count = 0
+    tvmovie_count = 0
+    unattempted_tvmovie_count = 0
+    for t in full_tconsts:
+        r = row_by_tconst[t]
+        vote_band_counts[_vote_band(r["numVotes"])] = (
+            vote_band_counts.get(_vote_band(r["numVotes"]), 0) + 1
+        )
+        decade_counts[_decade(r["startYear"])] = decade_counts.get(_decade(r["startYear"]), 0) + 1
+        era = _era(r["startYear"])
+        if era is not None:
+            era_counts[era] = era_counts.get(era, 0) + 1
+        if r["titleType"] == "tvMovie":
+            tvmovie_count += 1
+            if t in network_attempt:
+                unattempted_tvmovie_count += 1
+        else:
+            movie_count += 1
+
+    return PilotSelection(
+        tconsts=full_tconsts,
+        network_attempt_tconsts=network_attempt,
+        matched_control_tconsts=controls,
+        movie_count=movie_count,
+        tvmovie_count=tvmovie_count,
+        unattempted_tvmovie_count=unattempted_tvmovie_count,
+        vote_band_counts=vote_band_counts,
+        decade_counts=decade_counts,
+        era_counts=era_counts,
+    )
+
+
+# ── Production preflight contract ────────────────────────────
+
+
+@dataclass(frozen=True)
+class PreflightResult:
+    ok: bool
+    reasons: tuple[str, ...]
+
+
+def _external_pids_from_lsof_output(lsof_stdout: str, own_pid: int) -> set[int]:
+    """Parse `lsof -Fp <path>...` machine-readable output (one `p<PID>`
+    line per matching open file) and return every PID other than
+    `own_pid` — the current process's own read connection is expected
+    and not a conflict; a stale/external process holding a handle is
+    (the R3-2C stale-reader incident, `docs/CONTROLLER_HANDOFF.md` §7.E,
+    is exactly what this check exists to catch). Pure/testable without
+    a real lsof binary."""
+    pids: set[int] = set()
+    for line in lsof_stdout.splitlines():
+        line = line.strip()
+        if line.startswith("p"):
+            try:
+                pids.add(int(line[1:]))
+            except ValueError:
+                continue
+    pids.discard(own_pid)
+    return pids
+
+
+def production_preflight(
+    conn: sqlite3.Connection, db_path: str, target: SemanticTarget,
+) -> PreflightResult:
+    """Fail-closed checks a future write-mode CLI run must pass before
+    its first mutation. Read-only / non-destructive throughout — never
+    kills a process, never removes a handle, only reports refusal
+    reasons for a human/caller to act on."""
+    import os
+    import subprocess
+
+    reasons: list[str] = []
+
+    if not target.matches_frozen():
+        reasons.append("target identity does not match the frozen R4-2C.3A.2C snapshot")
+
+    try:
+        result = subprocess.run(
+            ["lsof", "-Fp", db_path, f"{db_path}-wal", f"{db_path}-shm"],
+            capture_output=True, text=True, timeout=10,
+        )
+        external_pids = _external_pids_from_lsof_output(result.stdout, os.getpid())
+        if external_pids:
+            reasons.append(
+                f"external DB handles detected via lsof (PIDs: {sorted(external_pids)}) — refusing to proceed"
+            )
+    except (OSError, subprocess.SubprocessError) as exc:
+        reasons.append(f"could not verify DB handle state: {exc}")
+
+    row = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()
+    schema_version = row[0] if row else None
+    if schema_version != 6:
+        reasons.append(f"unexpected schema_version: {schema_version!r} (expected 6)")
+
+    try:
+        directory = os.path.dirname(os.path.abspath(db_path)) or "."
+        stat = os.statvfs(directory)
+        free_bytes = stat.f_bavail * stat.f_frsize
+        min_free_bytes = 5 * 1024**3
+        if free_bytes < min_free_bytes:
+            reasons.append(f"low disk space: {free_bytes} bytes free (minimum {min_free_bytes})")
+    except OSError as exc:
+        reasons.append(f"could not check disk space: {exc}")
+
+    return PreflightResult(ok=not reasons, reasons=tuple(reasons))
+
+
+# ── CLI (dry-run only) ────────────────────────────────────────
+
+
+def _build_arg_parser():
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog="python -m pipeline.semantic_enrich",
+        description=(
+            "R4-2C.3A.3B semantic-only coverage planner. Dry-run only in "
+            "this batch — no network calls, no DB writes exist yet."
+        ),
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", default=True,
+        help="Plan only. Currently the only supported mode (no flag disables it).",
+    )
+    parser.add_argument("--pilot-size", type=int, default=30)
+    parser.add_argument("--max-titles", type=int, default=None)
+    parser.add_argument("--retry-tmdb-no-match", action="store_true", default=False)
+    parser.add_argument("--retry-wikidata-failed", action="store_true", default=False)
+    parser.add_argument("--db-path", default=None, help="Defaults to config.DB_PATH")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = _build_arg_parser().parse_args(argv)
+    if not args.dry_run:
+        raise SystemExit(
+            "only --dry-run is implemented in this batch — there is no "
+            "write-mode execution path yet"
+        )
+
+    from config import DB_PATH
+
+    db_path = args.db_path or DB_PATH
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    conn.execute("PRAGMA query_only=ON")
+    conn.row_factory = sqlite3.Row
+    try:
+        target = discover_semantic_target(conn)
+        print(
+            f"Target: {target.count} titles "
+            f"({target.movie_count} movie, {target.tvmovie_count} tvMovie)"
+        )
+        print(f"  SHA-256: {target.sha256}")
+        print(f"  Matches frozen R4-2C.3A.2C snapshot: {target.matches_frozen()}")
+
+        try:
+            verify_target_identity(target)
+        except TargetIdentityMismatchError as exc:
+            raise SystemExit(f"target identity mismatch, refusing to plan further: {exc}") from exc
+
+        plan = plan_batch(
+            conn, target,
+            max_titles=args.max_titles,
+            retry_tmdb_no_match=args.retry_tmdb_no_match,
+            retry_wikidata_failed=args.retry_wikidata_failed,
+        )
+        print(
+            f"Batch plan: total={plan.total} unattempted={plan.tmdb_unattempted} "
+            f"attempted_no_match={plan.tmdb_attempted_no_match} matched={plan.tmdb_matched} "
+            f"needs_tmdb={plan.needs_tmdb} needs_wikidata={plan.needs_wikidata} "
+            f"already_covered={plan.already_covered}"
+        )
+
+        pilot = select_pilot(conn, target, size=args.pilot_size)
+        print(f"Pilot: {len(pilot.tconsts)} total titles")
+        print(
+            f"  matched controls ({len(pilot.matched_control_tconsts)}): "
+            f"{pilot.matched_control_tconsts}"
+        )
+        print(
+            f"  network-attempt titles ({len(pilot.network_attempt_tconsts)}): "
+            f"{pilot.network_attempt_tconsts}"
+        )
+        print(
+            f"  movie={pilot.movie_count} tvMovie={pilot.tvmovie_count} "
+            f"(unattempted tvMovie in network-attempt set: {pilot.unattempted_tvmovie_count})"
+        )
+        print(f"  vote bands: {pilot.vote_band_counts}")
+        print(f"  eras: {pilot.era_counts}")
+        print(f"  decades: {pilot.decade_counts}")
+
+        preflight = production_preflight(conn, db_path, target)
+        print(f"Preflight: ok={preflight.ok} reasons={preflight.reasons}")
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":
+    main()
