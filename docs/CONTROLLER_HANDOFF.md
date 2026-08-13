@@ -4,9 +4,11 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-08-12, after R4-2C.2B.2C.1 (human-review UX polish —
-two-level ranking-row/component-breakdown expansion controls,
-implementation commit `4a4d9ac`) and this handoff sync.
+Last updated: 2026-08-12, after R4-2C.2B.2C.2 (explainable Lab ranking
+evidence layer — recommendation identity/clickthrough, per-component
+evidence, Shadow genre coordinate/provenance model, quality
+encoded-vs-context semantics, implementation commit `6b232a4`) and this
+handoff sync.
 
 **Document structure:** §§3, 4, 6, 8, 9, and 10 are the **mutable
 current-state capsule** — updated in place whenever the state they
@@ -213,16 +215,16 @@ recommendation quality. This follows the same evidence discipline as the
 ## 3. Current Git state
 
 **Implementation baseline** (the last commit that changed source/test
-code — treat this as the frozen R4-2C.2B.2C.1 implementation point,
+code — treat this as the frozen R4-2C.2B.2C.2 implementation point,
 independent of how many handoff-only commits sit on top of it):
 
 ```
-4a4d9ac2b9765e7907d184081679b0fe65ed53ce
-fix: add lab bulk breakdown controls
+6b232a4498c05e549efe02f92a14f5d8024a7048
+feat: add explainable lab ranking evidence
 ```
 
 **Handoff docs HEAD:** this file's own commit sits directly on top of the
-implementation baseline above (parent = `4a4d9ac`). Its exact SHA is
+implementation baseline above (parent = `6b232a4`). Its exact SHA is
 deliberately **not** written here — recover it with `git rev-parse HEAD`
 after commit; do not treat an unrecorded current SHA as a discrepancy.
 
@@ -230,11 +232,11 @@ Verified read-only immediately before this handoff-sync commit
 (2026-08-12):
 
 ```
-HEAD (pre-commit): 4a4d9ac2b9765e7907d184081679b0fe65ed53ce
-HEAD^ (pre-commit): 2de2da2e0627cdc08ffe503fa32886aaa9ab97d5
+HEAD (pre-commit): 6b232a4498c05e549efe02f92a14f5d8024a7048
+HEAD^ (pre-commit): 063e0f2c6f79aaeb0f333bb88c1085871f2168bf
 Working tree: clean
 data/ status: clean
-Ahead of origin/main: 23 commits, 0 behind (pre-commit)
+Ahead of origin/main: 25 commits, 0 behind (pre-commit)
 No push performed in any repair batch to date.
 No DB handles (lsof data/film_completion.db*): none.
 ```
@@ -243,15 +245,20 @@ See §7 Deviation I for a procedural note on how the R4-2C.1 commit
 (`fcc6d2f`) was created (commit timing relative to explicit
 authorization) — accepted, no history rewrite. R4-2C.2A's own commit
 (`1a95438`), R4-2C.2B.1A's own commit (`c6822d8`), R4-2C.2B.2B's own
-commit (`d20ed0e`), and R4-2C.2B.2C.1's own commit (`4a4d9ac`) were
-each created only after explicit controller commit authorization — no
-deviation to record for any of these batches.
+commit (`d20ed0e`), R4-2C.2B.2C.1's own commit (`4a4d9ac`), and
+R4-2C.2B.2C.2's own commit (`6b232a4`, which bundles the implementation
+plus all three controller-review correction rounds — R4-2C.2B.2C.2A/
+2B/2C — since none of those rounds were separately committed; the
+controller withheld commit authorization until all four rounds closed)
+were each created only after explicit controller commit authorization —
+no deviation to record for any of these batches.
 
 Frozen/current commit chain below the implementation baseline (newest
 first — does not include this handoff-sync commit itself, by design):
 
 | Commit | Subject |
 |---|---|
+| `6b232a4` | feat: add explainable lab ranking evidence |
 | `4a4d9ac` | fix: add lab bulk breakdown controls |
 | `2de2da2` | docs: freeze deterministic lab evaluation |
 | `d20ed0e` | fix: make lab comparisons deterministic |
@@ -719,6 +726,151 @@ implementation, tests, and browser validation. CODE + TESTS + UI
 ONLY — no production DB mutation, no schema change, no activation, no
 backend/scoring/candidate-selection/search-ranking behavior changed.
 
+**R4-2C.2B.2C.2 — explainable Lab ranking evidence layer (2026-08-12,
+commit `6b232a4`):** while Louise was mid-way through her actual
+R4-2C.2B.2C Current-vs-Shadow evaluation (Train to Busan, Masquerade in
+Vienna, Breakfast at Tiffany's), she found the Lab's ranking results
+themselves too hard to judge: recommendation titles were not
+individually identifiable ("cannot tell which *The Hunt*"), every
+component showed only a bare "sim 0.xx" number with no evidence, and
+Current's results appeared dominated by broad genre+quality with no
+visible text/keyword signal. This batch built a full evidence layer —
+code + tests + UI only, **no production DB mutation, no schema change,
+no activation, no weight/candidate-generator/model change** — closed
+across four controller review rounds (R4-2C.2B.2C.2 → .2A → .2B →
+.2C), all bundled into the single commit above since the controller
+withheld commit authorization until every round passed.
+
+*Recommendation identity/clickthrough.* Ranking rows now show year,
+title type, original title when distinct, country/language, and genre
+summary, with no fabricated values for missing data. The title is a
+link to the existing `/title/{tconst}` route (`frontend/src/App.jsx` —
+no duplicate detail architecture), opened in a new tab so the Lab's
+A/B comparison state is never lost.
+
+*Per-component evidence.* Every scorer component (genre, keyword,
+text, metadata, person, mood, quality) now shows real underlying data
+instead of a bare similarity number, or an explicit honest disclosure
+note where term-level attribution genuinely cannot be reconstructed
+(mood; the legacy watch2vec/nn components, still correctly described
+as non-behavioral per §8's existing wording rule).
+
+*Genre evidence — Shadow's real coordinate model, not a naive
+subtraction.* The first attempt at Shadow genre evidence modeled it as
+"IMDb canonical genres" plus a detached "enriched facets" set
+(`title_genres` minus canonical) — a controller re-review caught that
+this doesn't match how `_build_genre_vectors` actually works: TMDB and
+Wikidata `genre_mapping` crosswalk entries turn ON the SAME canonical
+coordinate an IMDb genre would, so two titles can share a scorer-visible
+coordinate even when they reach it through completely different
+sources. `pipeline/feature_lab.py`'s `_genre_evidence()` was rewritten
+to compute `sharedCanonicalGenres` from actual coordinate membership,
+independent of provenance, while still disclosing per-coordinate source
+tags (IMDb/TMDB/Wikidata, reconstructed from the real `genre_mapping`
+crosswalk) for transparency. Current (legacy, 28d, IMDb-canonical-only
+by construction — §8 P0.B) returns from a dedicated early branch and
+never computes or leaks any Shadow-only key (coordinate provenance, the
+Wikidata-QID layer, or the Wikidata-label TF-IDF-input disclosure) — a
+structural isolation regression proves this, not just a docstring
+claim. Shadow additionally exposes the real Wikidata-QID layer
+(`title_wikidata_genres` rows) and, for the Wikidata-label TF-IDF
+layer, the raw label text it was fit on — disclosed as input text only,
+never as a reconstructed per-term causal contribution (the frozen
+TF-IDF vocabulary/weights are not decoded).
+
+**Masquerade in Vienna cross-provenance proof (`tt0025478`,
+`LIVE DATA CONFIRMED`):** Shadow correctly renders `Comedy, Musical,
+Romance` as shared canonical coordinates against real candidates, with
+the seed reaching "Musical" only via a Wikidata QID (`Q842256 "musical
+film"`) and a real candidate (e.g. Sweeney Todd, Les Misérables, The
+Greatest Showman — all in the base candidate universe) reaching the
+same coordinate directly from raw IMDb genres — rendered as `Musical
+[Wikidata]` / `Musical [IMDb]` side by side. A regression
+(`test_genre_evidence_shadow_coordinate_sharing_agrees_with_decoded_stored_vector`)
+independently decodes the real stored `genre_vector` BLOB via
+`GenreEncoderContract.from_component_spec()` and confirms the
+"Musical" coordinate is genuinely non-zero at the same index for both
+a Wikidata-sourced and an IMDb-sourced title — the explanation is
+proven to agree with the actual stored vector, not merely with source
+rows examined in isolation. This resolves the earlier, misleading "no
+shared enriched facets" rendering.
+
+**Theme/candidate-recall diagnosis — corrected via controller
+challenge, three-state framework.** An initial claim that "nothing
+zombie-specific is left unwatched to recall" was too strong: it
+conflated the audited *labeled* subset with the whole catalog. The
+corrected, precise finding (`LIVE DATA CONFIRMED`, four real Wikidata
+QIDs, never invented): `Q3072049` "zombie film" — 17 tagged titles (16
+`titleType='movie'`, 1 `'video'`), all watched, 0 unwatched;
+`Q1747837` "zombie comedy" — 1 title/movie, watched; `Q47009776`
+"apocalyptic film" — 5, all watched; `Q1341051` "post-apocalyptic
+film" — 18 tagged (17 watched), **1 unwatched — Mad Max: Fury Road**,
+present in the deterministic base candidate universe, ranked #1 by
+Shadow. Correct wording going forward: **zero observed unwatched
+explicit-zombie movies exist in the currently audited Wikidata
+zombie-labelled subset** — this does **not** prove the wider catalog
+contains no unwatched zombie movies; the remainder is "not explicitly
+theme-labelled by the audited enrichment/provenance sources," not
+"unlabeled" in general (IMDb genre coverage itself is broad; detailed
+theme evidence is what's sparse). Mad Max: Fury Road is a separate,
+correctly-classified **post-apocalyptic** observation — it must never
+be presented as zombie-theme recall evidence. Explicit-zombie candidate
+recall cannot currently be meaningfully evaluated from this subset
+because no observed unwatched explicit-zombie title exists to test
+against.
+
+**Masquerade metadata coverage diagnosis (`LIVE DATA CONFIRMED`):** of
+Masquerade's 2,000-title deterministic/paired candidate universe, only
+8 have any known `origin_country`/`original_language` at all; 0 are
+Austrian, 0 are German-language. Current Austria/German-language
+recommendation weakness for this title is therefore primarily a
+**missing-metadata / coverage** problem in the evaluated candidate
+universe, not something a weight change could currently act on — do
+not record it as a proven weighting failure.
+
+**Quality evidence — exact 18d semantics, encoded vs. context.**
+`pipeline/feature_lab.py`'s `_quality_evidence()` was rewritten against
+the real `_build_quality_vectors` source (not just its docstring):
+coordinate 5 is `log(tmdb_vote_count)`, **not** TMDB's average rating;
+coordinates 6-15 are win/nomination flags for exactly the 5 named
+`AWARD_CEREMONY_NAMES` ceremonies (Academy Awards, Golden Globe, BAFTA,
+Cannes, Venice Film Festival), distinct from a generic total award-row
+count; coordinate 17 (`critical_consensus`, internal name unchanged) is
+verified to mean only "Rotten Tomatoes or Metacritic evidence is
+present" — **not** a critic-agreement score. The Lab now renders two
+explicitly separated sections per title: **Encoded quality evidence**
+(the real values that occupy one of the 18 coordinates — IMDb
+rating/votes, composite, RT, Metacritic, TMDB vote volume, the 5
+named-ceremony flags, and coordinate 17 labeled **"RT/Metacritic
+evidence present: yes/no"**, never "Critical consensus") and
+**Additional context — not directly encoded in this quality vector**
+(TMDB's own average rating; total award-row counts across all
+ceremonies, not just the 5 named ones). Missing source data renders as
+`n/a`/`null`, never a fabricated zero.
+
+**Legacy/unmanifested evidence caveat.** A single, page-level note
+above the Current results column — not repeated per row — states that
+Current's evidence values are reconstructed from today's source rows,
+not a frozen legacy build-time manifest, so they should not be read as
+proof of the exact historical inputs that produced the stored legacy
+vectors.
+
+Tests: 196/196 targeted (`test_feature_lab.py`,
+`test_lab_evaluation_correction.py`, `test_lab_api.py`,
+`test_shadow_build.py`), 927/927 full suite (up from the 891 baseline
+at R4-2C.2B.2C.1's close). Frontend `CI=true npm run build` compiled
+successfully (pre-existing informational Browserslist/caniuse-lite
+staleness notices only). Browser validation across all four review
+rounds: 0 console errors, all network traffic GET/HEAD only,
+clickthrough confirmed, Masquerade's Musical cross-provenance proof
+confirmed live, the corrected quality label confirmed live, the legacy
+caveat confirmed live. Production DB byte size and mtime confirmed
+unchanged (50,360,569,856 bytes, mtime unchanged) across the entire
+batch, including all browser-validation sessions; both rollback clones
+(§6) confirmed still present and retained; validation servers were
+stopped before returning each round, no DB handles remained. CODE +
+TESTS + UI ONLY.
+
 **Server:** OFF (next authorized step is a read-only Lab restart for
 Louise's actual human evaluation, R4-2C.2B.2C — see §9). **Wikidata
 long-running batch:** PAUSED.
@@ -829,6 +981,7 @@ R4-2 establishes versioned/shadow-safe semantics.
 | R4-2C.2B.1A | Production shadow-build row-factory defect, root-caused and fixed: `build_core_shadow_features()` now normalizes the caller's connection to `sqlite3.Row` for the duration of shadow-build orchestration and restores the caller's original `row_factory` in a `finally` block on every path (success, FAILED, or unexpected exception); `logger.exception(...)` added to the failure path for full traceback visibility in logs (persisted `failure_reason` stays a concise `str(exc)[:2000]`). Fixed and proven via a real production shadow-build failure (`core_20260812_b017dce6`, see §4) — not a hypothetical. 69/69 targeted, 836/836 full suite. Execution-path correction only — semantic/coordinate contract unchanged (fingerprint, row universe, genre 340, watch2vec/nn disabled all reverified identical post-fix). PASS / COMMITTED / FROZEN. | `c6822d8` |
 | R4-2C.2B.2B | Lab evaluation correctness + original-title UX, all found by Louise's real interactive review of the R4-2C.2B.2 Lab: (1) deterministic, truly paired Current-vs-Shadow candidate universe — `pipeline/feature_lab.py`'s `find_deterministic_candidates()` (no feature-table JOIN, no `random.sample`, replacing the per-side independent draw through `recommender._find_unwatched_candidates()`, which itself is unchanged and still stochastic for the normal app) + `compute_paired_candidates()` (pre-intersects against both stores' real feature-row coverage before either side scores, guaranteeing `scoredCount` equal on both sides — closing a gap a controller re-review found in the first pass, where only the pre-filter *requested* list, not the actually-scored one, was proven equal); (2) `/api/search/title` now matches `originalTitle` as well as `primaryTitle`, with exact matches on either column sharing the same top ranking tier (parity, not primary-outranks-original) — real example: "Maskerade" → *Masquerade in Vienna* (`tt0025478`) moved from result #14 to #2; (3) Shadow auto-selects the newest `COMPLETE` build on Lab load; (4) ranking rows expand independently (Set-based, was single-value) with Expand all/Collapse all; (5) vector diagnostics visible by default. 883/883 full suite (51/51 `test_feature_lab.py`, 11/11 search-targeted). Production read-only proof: Breakfast at Tiffany's, 3 repeated calls, `baseCount=pairedCount=scoredCount=2000` both sides, identical `pairedIdentity`, byte-identical rankings every time. CODE + TESTS + UI ONLY — no production DB mutation, no schema change, no activation. PASS / COMMITTED / FROZEN. | `d20ed0e` |
 | R4-2C.2B.2C.1 | Human-review UX polish, requested by Louise mid-evaluation: (1) confirmed (not introduced — already present from R4-2C.2B.2B) that the Movie Inspector search dropdown shows `startYear · titleType` plus a conditional original title; (2) added a second, independent `expandedBreakdowns` Set (alongside the existing `expandedKeys` for outer rows) and converted the nested "Full component breakdown" from an uncontrolled native `<details>` to a controlled one (`open`/`onToggle`), enabling four distinct bulk controls — Expand/Collapse all results (outer rows only) and Expand/Collapse all breakdowns (opens rows + every nested component list, or closes only the nested lists while rows stay open). Both Sets keyed `${keyPrefix}:${result.tconst}` (generation + tconst, never rank alone). Browser-proven (Train to Busan, 16 rows): Expand all results → 16 rows/0 component lines; Expand all breakdowns → 16 rows/**128** component lines (16×8 exact); Collapse all breakdowns → 16 rows still open/0 component lines; manual per-row toggling unaffected. 891/891 full suite (23/23 `tests/test_lab_evaluation_correction.py`, 8 new). Frontend UI-only — no backend/scoring/candidate/search-ranking change. PASS / COMMITTED / FROZEN. | `4a4d9ac` |
+| R4-2C.2B.2C.2 | Explainable Lab ranking evidence layer, prompted by Louise's own quality judgments exposing that recommendations were unidentifiable and evidence-free: clickable recommendation identity (existing `/title/{tconst}` route, new tab); real per-component evidence for genre/keyword/text/metadata/person/mood/quality; Shadow genre evidence corrected across a controller re-review from a naive "canonical minus effective" model to a real coordinate-overlap model with per-source (IMDb/TMDB/Wikidata) provenance tags, a Wikidata-QID layer, and TF-IDF-input-only disclosure — proven live on Masquerade in Vienna (`Musical` genuinely shared despite different seed/candidate provenance) and against the actual decoded stored Shadow `genre_vector` BLOB; Current/legacy evidence structurally isolated from every Shadow-only key; a three-state theme-recall correction (17 Wikidata zombie-tagged titles / 16 movies, all watched, 0 unwatched — does not prove the wider catalog has none; Mad Max: Fury Road kept correctly separate as post-apocalyptic, not zombie, evidence); a Masquerade metadata-coverage audit (8/2000 candidates have any country/language data) establishing the Austria/German-language weakness as missing-metadata, not weighting; exact 18d quality-vector semantics verified against source and split into Encoded vs. Additional-context sections, with coordinate 17 relabeled "RT/Metacritic evidence present" (was misleadingly "Critical consensus"); a one-time legacy-unmanifested evidence caveat. Closed across four controller review rounds (2C.2/.2A/.2B/.2C), all bundled into one commit. 196/196 targeted, 927/927 full suite. Frontend compiled successfully. Browser: 0 console errors, GET/HEAD only, across all four rounds. CODE + TESTS + UI ONLY — no production DB mutation, no schema change, no activation, no weight/candidate-generator/model change. PASS / COMMITTED / FROZEN. | `6b232a4` |
 
 Do not rewrite these histories — append corrections as new log entries
 instead (§12).
@@ -1524,9 +1677,13 @@ STATUS:          READY TO RESUME. Next authorized step is restarting the
                  architecture already proven in R4-2C.2B.2/2B.2A) and
                  leaving it running for Louise — not another automated
                  comparison script. Louise had already begun this
-                 evaluation once (Train to Busan, Breakfast at Tiffany's)
-                 when she requested the R4-2C.2B.2C.1 UX polish below;
-                 resuming picks up from there.
+                 evaluation once (Train to Busan, Masquerade in Vienna,
+                 Breakfast at Tiffany's) when her own quality judgments
+                 exposed that recommendations were unidentifiable and
+                 evidence-free, motivating the R4-2C.2B.2C.1 UX polish
+                 and then the full R4-2C.2B.2C.2 evidence layer below;
+                 resuming now picks up with the richer evidence UI in
+                 place, at the same titles she was already evaluating.
 Prerequisites satisfied:
                  - R4-2C.2B.1R reached COMPLETE (`core_20260812_b017dce6_r2`,
                    1,636,331 rows, fingerprint-matched, see §4);
@@ -1541,10 +1698,16 @@ Prerequisites satisfied:
                    (§4/§5, commit `4a4d9ac`) — bulk "Expand/Collapse all
                    breakdowns" now lets Louise see every component
                    contribution across both sides in one click;
+                 - R4-2C.2B.2C.2 explainable evidence layer committed
+                   (§4/§5, commit `6b232a4`) — clickable recommendation
+                   identity, real per-component evidence, Shadow genre
+                   coordinate/provenance model proven against Masquerade
+                   and the decoded stored vector, corrected theme-recall
+                   wording, exact quality encoded/context semantics;
                  - ACTIVE=0, BUILDING=0 — no cutover;
                  - protected state proven unchanged (§4);
                  - both rollback clones retained (§4/§6);
-                 - 891/891 tests passing.
+                 - 927/927 tests passing.
 NATURE OF THIS PHASE: this is no longer a technical browser-QA pass —
                  it is a PRODUCT/QUALITY decision gate. Louise compares
                  Current vs. Shadow across several watched anchor titles
@@ -1584,6 +1747,9 @@ R4-2C.2B.2/2B.2A  Read-only Lab shadow review + static-loopback
             serving architecture (browser-QA phase)                    — DONE
 R4-2C.2B.2B Deterministic paired Lab A/B + original-title UX           — DONE (d20ed0e)
 R4-2C.2B.2C.1 Human-review UX polish (bulk breakdown controls)         — DONE (4a4d9ac)
+R4-2C.2B.2C.2 Explainable Lab ranking evidence layer (identity,
+            per-component evidence, genre coordinate/provenance
+            model, quality encoded/context split)                     — DONE (6b232a4)
 R4-2C.2B.2C Human read-only Shadow evaluation (Louise's product/
             quality judgment) — NEXT, READY TO RESUME
 R4-2D     Activation / controlled cutover — requires BOTH automated
@@ -2403,6 +2569,76 @@ Next authorized work: **R4-2C.2B.2C — resume human read-only Shadow
 evaluation** (see §9) — **READY TO RESUME**; requires restarting the
 safe loopback-only Lab and leaving it running for Louise to continue
 exactly where she paused. Activation (R4-2D) remains a separate,
+not-yet-authorized future decision.
+
+### R4-2C.2B.2C.2 — explainable Lab ranking evidence
+
+Arose directly from Louise's first real manual ranking evaluation
+(Train to Busan, Masquerade in Vienna, Breakfast at Tiffany's):
+recommendations were too difficult to identify or judge from titles
+alone ("cannot tell which *The Hunt*"), and every scorer component
+showed only a bare "sim 0.xx" number with no evidence behind it.
+Closed across four controller review rounds (2C.2 → .2A → .2B → .2C),
+bundled into a single commit since the controller withheld
+authorization until every round passed:
+
+- Clickable recommendation identity via the existing `/title/{tconst}`
+  route (new tab, no duplicate detail architecture); year, title type,
+  original title, country/language, genre summary shown where data
+  exists, never fabricated.
+- Real per-component evidence added for genre, keyword, text,
+  metadata, person, mood, and quality — replacing bare similarity
+  numbers with the actual underlying data, or an explicit disclosure
+  note where honest term-level attribution isn't reconstructable.
+- **Genre evidence corrected mid-batch**, per a controller re-review:
+  the first pass modeled Shadow genre evidence as "canonical minus
+  effective facets," which could hide a real scorer-visible coordinate
+  overlap reached through different sources (TMDB/Wikidata crosswalk
+  entries turn on the same canonical coordinate an IMDb genre would).
+  Rewritten to compute shared coordinates from actual coordinate
+  membership, independent of provenance, while still disclosing
+  per-source tags for transparency; Current/legacy evidence
+  structurally isolated (dedicated early branch, regression-proven) so
+  it can never leak a Shadow-only key.
+- **Masquerade in Vienna cross-provenance proof**, live and against
+  the actual decoded stored Shadow `genre_vector` BLOB: "Musical"
+  genuinely shared as a coordinate even though the seed reaches it via
+  Wikidata and real candidates reach it via IMDb directly.
+- **Train to Busan theme-recall wording corrected**, per a controller
+  challenge: the audited Wikidata zombie-labelled subset (17 tagged
+  titles, 16 movies, all watched, 0 unwatched) proves zero *observed*
+  unwatched explicit-zombie recall is currently testable — it does
+  **not** prove the wider catalog contains none. Mad Max: Fury Road is
+  kept correctly separate as a post-apocalyptic, not zombie, match.
+- **Masquerade metadata-sparsity audit**: only 8/2,000 candidates have
+  any known country/language data, 0 Austrian, 0 German-language —
+  established as a missing-metadata problem, not a weighting one.
+- **Quality evidence corrected to exact 18d semantics**, verified
+  against `_build_quality_vectors` source: encoded vs. supplementary
+  "additional context" sections separated (TMDB average rating and
+  total award-row counts are real but never-encoded context); a final
+  round fixed coordinate 17's human-facing label from the misleading
+  "Critical consensus" to "RT/Metacritic evidence present" (internal
+  name unchanged).
+- A one-time legacy/unmanifested evidence caveat added above Current's
+  results.
+
+196/196 targeted tests, 927/927 full suite (up from 891 at
+R4-2C.2B.2C.1's close). Frontend compiled successfully. Browser
+validation across all four rounds: 0 console errors, GET/HEAD-only
+traffic, clickthrough confirmed, Masquerade proof and corrected
+quality label both confirmed live. Production DB byte size/mtime
+confirmed unchanged throughout; both rollback clones confirmed still
+present. CODE + TESTS + UI ONLY — no production mutation, no schema
+change, no activation, no weight/candidate-generator/model change.
+
+Controller verdict: **PASS / COMMITTED / FROZEN.** Implementation
+commit `6b232a4` ("feat: add explainable lab ranking evidence").
+
+Next authorized work: **R4-2C.2B.2C — resume human read-only Shadow
+evaluation** (see §9) — **READY TO RESUME**; restart the safe
+loopback-only Lab and leave it running for Louise to continue with the
+new evidence UI. Activation (R4-2D) remains a separate,
 not-yet-authorized future decision.
 
 ---
