@@ -1598,8 +1598,13 @@ class TestEnrichTitleSemantic:
         )}
         assert "Action" in facets  # from titles.genres, IMDb canonical — untouched and still present
 
-    def test_no_tmdb_match_stores_blank_semantic_record(self, enrich_db):
-        with mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=None):
+    def test_genuine_no_match_stores_blank_semantic_record(self, enrich_db):
+        """A genuine no-match is a SUCCESSFUL /find response with an
+        empty movie_results list — TMDB's /find always returns 200 for
+        a well-formed IMDb ID, never None, when nothing matches. This
+        (not a None find result — see TestTmdbFindFailureVsNoMatch
+        below) is the only case that should durably persist tmdb_id=NULL."""
+        with mock.patch.object(enrich, "tmdb_find_by_imdb", return_value={"movie_results": []}):
             result = enrich.enrich_title_semantic(enrich_db, "tt0000001", force=True)
 
         assert result is not None
@@ -1609,6 +1614,399 @@ class TestEnrichTitleSemantic:
             "SELECT tmdb_id FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
         ).fetchone()
         assert row["tmdb_id"] is None
+
+
+class TestTmdbFindFailureVsNoMatch:
+    """R4-2C.3A.3C.2A: `tmdb_find_by_imdb` returning None is a
+    transport/API failure (retries exhausted or non-200 status) — TMDB's
+    /find endpoint always returns 200 with empty result lists for a
+    genuinely unmatched IMDb ID. Before this correction,
+    enrich_title_semantic collapsed both into the same durable
+    tmdb_id=NULL write, which would have poisoned a transient network
+    blip into a permanent ATTEMPTED_NO_MATCH — silently skipped forever
+    by the planner's default (non-retry) policy. This is exactly the
+    ambiguity the R4-2C.3A.3C.2A executor-implementation order required
+    resolved before building execution logic on top of it."""
+
+    def test_find_failure_with_no_existing_row_creates_nothing(self, enrich_db):
+        with mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=None):
+            result = enrich.enrich_title_semantic(enrich_db, "tt0000001")
+
+        assert result is None, "a failure must not be reported as a completed attempt"
+        row = enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row is None, "no title_enrichment row means TMDB_UNATTEMPTED — retried next run automatically"
+
+    def test_detail_fetch_failure_after_match_with_no_existing_row_creates_nothing(self, enrich_db):
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail_semantic", return_value=None),
+        ):
+            result = enrich.enrich_title_semantic(enrich_db, "tt0000001")
+
+        assert result is None
+        row = enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row is None
+
+    def test_find_failure_with_existing_matched_row_preserves_it_unchanged(self, enrich_db):
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail_semantic", return_value=_tmdb_detail_semantic(999)),
+        ):
+            enrich.enrich_title_semantic(enrich_db, "tt0000001")
+
+        with mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=None):
+            result = enrich.enrich_title_semantic(enrich_db, "tt0000001", force=True)
+
+        assert result is not None
+        assert result["tmdb_id"] == 999
+        row = enrich_db.execute(
+            "SELECT tmdb_id, overview FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["tmdb_id"] == 999
+        assert row["overview"] == "A thrilling story about a hero."
+
+    def test_find_failure_with_existing_no_match_row_preserves_it_unchanged(self, enrich_db):
+        """Generalizes the old force-preserves-matched-data rule: a
+        failed re-fetch must not overwrite ANY prior state, including a
+        prior genuine no-match — not just a prior match."""
+        with mock.patch.object(enrich, "tmdb_find_by_imdb", return_value={"movie_results": []}):
+            enrich.enrich_title_semantic(enrich_db, "tt0000001")
+
+        with mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=None):
+            result = enrich.enrich_title_semantic(enrich_db, "tt0000001", force=True)
+
+        assert result is not None
+        assert result["tmdb_id"] is None
+        row = enrich_db.execute(
+            "SELECT tmdb_id FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row is not None, "the prior genuine no-match row must not be deleted by a failed retry"
+        assert row["tmdb_id"] is None
+
+    def test_genuine_no_match_is_retry_gated_but_failure_is_not(self, enrich_db):
+        """The actual planner-visible consequence of the distinction:
+        a genuine no-match becomes ATTEMPTED_NO_MATCH (ignored by
+        plan_title's default policy, needs --retry-tmdb-no-match); a
+        failure leaves the title TMDB_UNATTEMPTED (always eligible,
+        no flag needed)."""
+        from pipeline.semantic_enrich import tmdb_attempt_state, TMDB_UNATTEMPTED, TMDB_ATTEMPTED_NO_MATCH
+
+        enrich_db.execute(
+            "INSERT INTO titles (tconst, primaryTitle, genres) VALUES (?, ?, ?)",
+            ("tt_failure", "Failure Movie", "Drama"),
+        )
+        enrich_db.execute(
+            "INSERT INTO titles (tconst, primaryTitle, genres) VALUES (?, ?, ?)",
+            ("tt_no_match", "No Match Movie", "Drama"),
+        )
+        enrich_db.commit()
+
+        with mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=None):
+            enrich.enrich_title_semantic(enrich_db, "tt_failure")
+        assert tmdb_attempt_state(enrich_db, "tt_failure") == TMDB_UNATTEMPTED
+
+        with mock.patch.object(enrich, "tmdb_find_by_imdb", return_value={"movie_results": []}):
+            enrich.enrich_title_semantic(enrich_db, "tt_no_match")
+        assert tmdb_attempt_state(enrich_db, "tt_no_match") == TMDB_ATTEMPTED_NO_MATCH
+
+
+class TestEnrichTitleWikidataSemantic:
+    """R4-2C.3A.3C.2A: the pilot executor's Wikidata step. Sibling to
+    enrich_title_semantic's TMDB-side scope discipline — genres (P136)
+    only, never the awards/reviews/assessments/themes enrich_title_wikidata
+    also writes. Requires title_wikidata_attempts to be installed and
+    durably records its own outcome there (enrich_title_wikidata never
+    does either)."""
+
+    @pytest.fixture()
+    def wd_db(self, enrich_db):
+        from pipeline.wikidata_attempts import apply_wikidata_attempts_schema
+        apply_wikidata_attempts_schema(enrich_db)
+        enrich_db.execute(
+            "INSERT INTO title_enrichment (tconst, tmdb_id, wikidata_id) VALUES (?, ?, ?)",
+            ("tt0000001", 999, "Q44578"),
+        )
+        enrich_db.commit()
+        return enrich_db
+
+    def test_requires_attempts_table_installed(self, enrich_db):
+        """enrich_db (unlike wd_db) has NOT installed the attempts
+        table — this must fail closed, not silently fall back to
+        pre-migration inference (that fallback belongs only to the
+        read-side effective_attempt_state planner, never to a write path)."""
+        enrich_db.execute(
+            "INSERT INTO title_enrichment (tconst, tmdb_id, wikidata_id) VALUES (?, ?, ?)",
+            ("tt0000001", 999, "Q44578"),
+        )
+        enrich_db.commit()
+        with pytest.raises(RuntimeError):
+            enrich.enrich_title_wikidata_semantic(enrich_db, "tt0000001")
+
+    def test_no_wikidata_id_returns_none(self, wd_db):
+        wd_db.execute("UPDATE title_enrichment SET wikidata_id = NULL WHERE tconst = ?", ("tt0000001",))
+        wd_db.commit()
+        result = enrich.enrich_title_wikidata_semantic(wd_db, "tt0000001")
+        assert result is None
+        row = wd_db.execute(
+            "SELECT * FROM title_wikidata_attempts WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row is None
+
+    def test_entity_fetch_failure_records_failed(self, wd_db):
+        with mock.patch.object(enrich, "wikidata_get_entity", return_value=None):
+            result = enrich.enrich_title_wikidata_semantic(wd_db, "tt0000001")
+
+        assert result["status"] == "failed"
+        row = wd_db.execute(
+            "SELECT status, attempted_at, completed_at FROM title_wikidata_attempts WHERE tconst = ?",
+            ("tt0000001",),
+        ).fetchone()
+        assert row["status"] == "failed"
+        assert row["completed_at"] is None, "a failure has no completion, only an attempt time"
+
+    def test_entity_fetch_failure_preserves_existing_genre_rows(self, wd_db):
+        wd_db.execute(
+            "INSERT INTO title_wikidata_genres (tconst, genre_qid, genre_label) VALUES (?, ?, ?)",
+            ("tt0000001", "Q200092", "horror film"),
+        )
+        wd_db.commit()
+        with mock.patch.object(enrich, "wikidata_get_entity", return_value=None):
+            enrich.enrich_title_wikidata_semantic(wd_db, "tt0000001", force=True)
+
+        rows = wd_db.execute(
+            "SELECT genre_qid FROM title_wikidata_genres WHERE tconst = ?", ("tt0000001",)
+        ).fetchall()
+        assert [r[0] for r in rows] == ["Q200092"], "a failed retry must never delete prior good genre data"
+
+    def test_entity_with_genres_records_success_and_stores_rows(self, wd_db):
+        entity = {"claims": {"P136": [_wd_qid_claim("Q200092")]}}
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=entity),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value={"Q200092": "horror film"}),
+        ):
+            result = enrich.enrich_title_wikidata_semantic(wd_db, "tt0000001")
+
+        assert result["status"] == "success_with_genres"
+        assert result["genre_count"] == 1
+        genre_rows = wd_db.execute(
+            "SELECT genre_qid, genre_label FROM title_wikidata_genres WHERE tconst = ?", ("tt0000001",)
+        ).fetchall()
+        assert [(r[0], r[1]) for r in genre_rows] == [("Q200092", "horror film")]
+        attempt_row = wd_db.execute(
+            "SELECT status FROM title_wikidata_attempts WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert attempt_row["status"] == "success_with_genres"
+
+    def test_entity_with_zero_genres_records_success_no_genres(self, wd_db):
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value={"claims": {}}),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value={}),
+        ):
+            result = enrich.enrich_title_wikidata_semantic(wd_db, "tt0000001")
+
+        assert result["status"] == "success_no_genres"
+        assert result["genre_count"] == 0
+        n = wd_db.execute(
+            "SELECT COUNT(*) FROM title_wikidata_genres WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()[0]
+        assert n == 0
+        attempt_row = wd_db.execute(
+            "SELECT status FROM title_wikidata_attempts WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert attempt_row["status"] == "success_no_genres"
+
+    def test_never_touches_awards_reviews_or_themes(self, wd_db):
+        """Scope discipline: only P136 genres, never the other
+        properties enrich_title_wikidata also fetches from the same
+        entity payload."""
+        entity = {
+            "claims": {
+                "P136": [_wd_qid_claim("Q200092")],
+                "P166": [_wd_qid_claim("Q123456")],
+                "P921": [_wd_qid_claim("Q789")],
+            }
+        }
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=entity),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value={"Q200092": "horror film"}),
+        ):
+            enrich.enrich_title_wikidata_semantic(wd_db, "tt0000001")
+
+        assert wd_db.execute("SELECT COUNT(*) FROM title_awards").fetchone()[0] == 0
+        assert wd_db.execute("SELECT COUNT(*) FROM title_wikidata_themes").fetchone()[0] == 0
+
+    def test_default_skips_when_attempt_already_exists(self, wd_db):
+        from pipeline.wikidata_attempts import record_attempt, WD_SUCCESS_NO_GENRES
+        record_attempt(wd_db, "tt0000001", WD_SUCCESS_NO_GENRES)
+        wd_db.commit()
+
+        with mock.patch.object(enrich, "wikidata_get_entity") as mock_entity:
+            result = enrich.enrich_title_wikidata_semantic(wd_db, "tt0000001")
+
+        mock_entity.assert_not_called()
+        assert result["status"] == WD_SUCCESS_NO_GENRES
+
+    def test_force_reattempts_despite_existing_attempt(self, wd_db):
+        from pipeline.wikidata_attempts import record_attempt, WD_FAILED
+        record_attempt(wd_db, "tt0000001", WD_FAILED, reason="prior failure")
+        wd_db.commit()
+
+        entity = {"claims": {"P136": [_wd_qid_claim("Q200092")]}}
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=entity),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value={"Q200092": "horror film"}),
+        ):
+            result = enrich.enrich_title_wikidata_semantic(wd_db, "tt0000001", force=True)
+
+        assert result["status"] == "success_with_genres"
+
+    # ── R4-2C.3A.3C.2A CORRECTION §7-9: success must replace stale state ──
+
+    def test_success_with_genres_replaces_stale_prior_genre_rows(self, wd_db):
+        """A successful retry with a different genre set must not leave
+        the old rows behind alongside the new ones."""
+        wd_db.execute(
+            "INSERT INTO title_wikidata_genres (tconst, genre_qid, genre_label) VALUES "
+            "('tt0000001', 'Q_OLD_1', 'old genre one'), ('tt0000001', 'Q_OLD_2', 'old genre two')"
+        )
+        from pipeline.wikidata_attempts import record_attempt, WD_FAILED
+        record_attempt(wd_db, "tt0000001", WD_FAILED, reason="prior failure, rows predate it")
+        wd_db.commit()
+
+        entity = {"claims": {"P136": [_wd_qid_claim("Q_NEW_1"), _wd_qid_claim("Q_NEW_2")]}}
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=entity),
+            mock.patch.object(
+                enrich, "wikidata_get_labels",
+                return_value={"Q_NEW_1": "new genre one", "Q_NEW_2": "new genre two"},
+            ),
+        ):
+            result = enrich.enrich_title_wikidata_semantic(wd_db, "tt0000001", force=True)
+
+        assert result["status"] == "success_with_genres"
+        rows = {
+            r["genre_qid"]: r["genre_label"] for r in wd_db.execute(
+                "SELECT genre_qid, genre_label FROM title_wikidata_genres WHERE tconst = ?",
+                ("tt0000001",),
+            )
+        }
+        assert rows == {"Q_NEW_1": "new genre one", "Q_NEW_2": "new genre two"}, (
+            "old Q_OLD_1/Q_OLD_2 rows must not survive a successful replacement"
+        )
+
+    def test_success_no_genres_clears_stale_prior_genre_rows(self, wd_db):
+        """R4-2C.3A.3C.2A Correction B: the bug this regression locks in
+        — a retry that newly resolves to zero genres must clear old
+        rows, or SUCCESS_NO_GENRES would coexist with real genre rows,
+        which effective_attempt_state's own consistency check rejects."""
+        wd_db.execute(
+            "INSERT INTO title_wikidata_genres (tconst, genre_qid, genre_label) VALUES "
+            "('tt0000001', 'Q_OLD_1', 'old genre one')"
+        )
+        from pipeline.wikidata_attempts import (
+            record_attempt, WD_FAILED, effective_attempt_state, WD_SUCCESS_NO_GENRES,
+        )
+        record_attempt(wd_db, "tt0000001", WD_FAILED, reason="prior failure, row predates it")
+        wd_db.commit()
+
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value={"claims": {}}),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value={}),
+        ):
+            result = enrich.enrich_title_wikidata_semantic(wd_db, "tt0000001", force=True)
+
+        assert result["status"] == WD_SUCCESS_NO_GENRES
+        n = wd_db.execute(
+            "SELECT COUNT(*) FROM title_wikidata_genres WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()[0]
+        assert n == 0, "stale Q_OLD_1 row must be cleared, not left alongside SUCCESS_NO_GENRES"
+        # The consistency helper must accept this state without raising.
+        assert effective_attempt_state(wd_db, "tt0000001") == WD_SUCCESS_NO_GENRES
+
+    # ── R4-2C.3A.3C.2A CORRECTION §10-12: label-lookup semantics ──
+
+    def test_all_labels_resolve(self, wd_db):
+        entity = {"claims": {"P136": [_wd_qid_claim("Q1"), _wd_qid_claim("Q2")]}}
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=entity),
+            mock.patch.object(
+                enrich, "wikidata_get_labels", return_value={"Q1": "genre one", "Q2": "genre two"},
+            ),
+        ):
+            result = enrich.enrich_title_wikidata_semantic(wd_db, "tt0000001")
+
+        assert result["status"] == "success_with_genres"
+        assert result["genre_count"] == 2
+        rows = {
+            r["genre_qid"]: r["genre_label"] for r in wd_db.execute(
+                "SELECT genre_qid, genre_label FROM title_wikidata_genres WHERE tconst = ?",
+                ("tt0000001",),
+            )
+        }
+        assert rows == {"Q1": "genre one", "Q2": "genre two"}
+
+    def test_partial_label_resolution_retains_all_qids(self, wd_db):
+        """One QID's label resolves, the other's doesn't (e.g. a partial
+        Wikidata labels-batch response) — both P136 QIDs must still be
+        stored; the unresolved one falls back to its bare QID string,
+        never a fabricated English label."""
+        entity = {"claims": {"P136": [_wd_qid_claim("Q1"), _wd_qid_claim("Q2")]}}
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=entity),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value={"Q1": "genre one"}),
+        ):
+            result = enrich.enrich_title_wikidata_semantic(wd_db, "tt0000001")
+
+        assert result["status"] == "success_with_genres"
+        assert result["genre_count"] == 2
+        rows = {
+            r["genre_qid"]: r["genre_label"] for r in wd_db.execute(
+                "SELECT genre_qid, genre_label FROM title_wikidata_genres WHERE tconst = ?",
+                ("tt0000001",),
+            )
+        }
+        assert rows == {"Q1": "genre one", "Q2": "Q2"}, (
+            "Q2 must be retained with its bare QID as a fallback label, not dropped"
+        )
+
+    def test_label_helper_total_failure_still_stores_qids_with_qid_fallback(self, wd_db):
+        """wikidata_get_labels never raises or signals failure distinctly
+        — a total label-lookup failure returns {} indistinguishably from
+        'nothing had a label.' The genre QIDs (the real source evidence)
+        must still be stored, and the attempt must still be a success,
+        never downgraded to FAILED because of the label step alone."""
+        entity = {"claims": {"P136": [_wd_qid_claim("Q1"), _wd_qid_claim("Q2")]}}
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=entity),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value={}),
+        ):
+            result = enrich.enrich_title_wikidata_semantic(wd_db, "tt0000001")
+
+        assert result["status"] == "success_with_genres"
+        assert result["genre_count"] == 2
+        rows = {
+            r["genre_qid"]: r["genre_label"] for r in wd_db.execute(
+                "SELECT genre_qid, genre_label FROM title_wikidata_genres WHERE tconst = ?",
+                ("tt0000001",),
+            )
+        }
+        assert rows == {"Q1": "Q1", "Q2": "Q2"}
+
+    def test_no_p136_claims_is_success_no_genres_independent_of_label_helper(self, wd_db):
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value={"claims": {}}),
+            mock.patch.object(
+                enrich, "wikidata_get_labels", side_effect=AssertionError("must not be called"),
+            ),
+        ):
+            result = enrich.enrich_title_wikidata_semantic(wd_db, "tt0000001")
+
+        assert result["status"] == "success_no_genres"
+        assert result["genre_count"] == 0
 
 
 class TestEnrichTitleSemanticEnrichedAtOwnership:
@@ -1662,7 +2060,7 @@ class TestEnrichTitleSemanticEnrichedAtOwnership:
         )
 
     def test_no_match_semantic_attempt_has_null_enriched_at(self, enrich_db):
-        with mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=None):
+        with mock.patch.object(enrich, "tmdb_find_by_imdb", return_value={"movie_results": []}):
             enrich.enrich_title_semantic(enrich_db, "tt0000001", force=True)
 
         row = enrich_db.execute(

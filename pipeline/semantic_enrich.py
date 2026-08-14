@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 from dataclasses import dataclass
+from pathlib import Path
 
 from pipeline.wikidata_attempts import (
     WD_FAILED,
@@ -775,21 +776,14 @@ def _external_pids_from_lsof_output(lsof_stdout: str, own_pid: int) -> set[int]:
     return pids
 
 
-def production_preflight(
-    conn: sqlite3.Connection, db_path: str, target: SemanticTarget,
-) -> PreflightResult:
-    """Fail-closed checks a future write-mode CLI run must pass before
-    its first mutation. Read-only / non-destructive throughout — never
-    kills a process, never removes a handle, only reports refusal
-    reasons for a human/caller to act on."""
+def _external_db_handle_reasons(db_path: str) -> list[str]:
+    """Shared by `production_preflight` and `execute_pilot_preflight` —
+    extracted verbatim (R4-2C.3A.3C.2A), same lsof-based self-vs-external
+    PID detection, same reason-string wording."""
     import os
     import subprocess
 
     reasons: list[str] = []
-
-    if not target.matches_frozen():
-        reasons.append("target identity does not match the frozen R4-2C.3A.2C snapshot")
-
     try:
         result = subprocess.run(
             ["lsof", "-Fp", db_path, f"{db_path}-wal", f"{db_path}-shm"],
@@ -802,12 +796,15 @@ def production_preflight(
             )
     except (OSError, subprocess.SubprocessError) as exc:
         reasons.append(f"could not verify DB handle state: {exc}")
+    return reasons
 
-    row = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()
-    schema_version = row[0] if row else None
-    if schema_version != 6:
-        reasons.append(f"unexpected schema_version: {schema_version!r} (expected 6)")
 
+def _disk_space_reasons(db_path: str) -> list[str]:
+    """Shared by `production_preflight` and `execute_pilot_preflight` —
+    extracted verbatim (R4-2C.3A.3C.2A)."""
+    import os
+
+    reasons: list[str] = []
     try:
         directory = os.path.dirname(os.path.abspath(db_path)) or "."
         stat = os.statvfs(directory)
@@ -817,11 +814,488 @@ def production_preflight(
             reasons.append(f"low disk space: {free_bytes} bytes free (minimum {min_free_bytes})")
     except OSError as exc:
         reasons.append(f"could not check disk space: {exc}")
+    return reasons
+
+
+def production_preflight(
+    conn: sqlite3.Connection, db_path: str, target: SemanticTarget,
+) -> PreflightResult:
+    """Fail-closed checks a future write-mode CLI run must pass before
+    its first mutation. Read-only / non-destructive throughout — never
+    kills a process, never removes a handle, only reports refusal
+    reasons for a human/caller to act on."""
+    reasons: list[str] = []
+
+    if not target.matches_frozen():
+        reasons.append("target identity does not match the frozen R4-2C.3A.2C snapshot")
+
+    reasons.extend(_external_db_handle_reasons(db_path))
+
+    row = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()
+    schema_version = row[0] if row else None
+    if schema_version != 6:
+        reasons.append(f"unexpected schema_version: {schema_version!r} (expected 6)")
+
+    reasons.extend(_disk_space_reasons(db_path))
 
     return PreflightResult(ok=not reasons, reasons=tuple(reasons))
 
 
-# ── CLI (dry-run only) ────────────────────────────────────────
+# ── Pilot execution plan (identity-gated, no rediscovery at run time) ─
+
+
+@dataclass(frozen=True)
+class PilotExecutionPlan:
+    """R4-2C.3A.3C.2A FINAL CORRECTION: a frozen, hash-identified
+    execution plan. `execute_pilot` consumes exactly this — it never
+    rediscovers the target or reselects the pilot itself mid-run.
+
+    Two distinct hashes, not one, per the correction's explicit
+    requirement:
+      `pilot_identity_sha256` — the FULL authorization token. Covers
+          every selected title's tconst AND its role (control vs.
+          network_attempt) plus the full selection config. This is
+          what a write-mode invocation must be handed explicitly
+          (`--expected-pilot-sha`) — it changes if a control
+          disappears, changes role, or is replaced by another matched
+          title, even when the 28 network-attempt titles are
+          byte-identical. This is the only value that should ever gate
+          `--execute-pilot`.
+      `network_attempt_sha256` — an operational/audit-only hash over
+          just the ordered network-attempt tconsts (the titles that may
+          actually generate a source request). NOT a substitute
+          authorization token; it exists so an operator can see "did
+          the set of titles a real request will hit change" separately
+          from "did the pilot's full authorized composition change."
+    """
+
+    target_count: int
+    target_movie_count: int
+    target_tvmovie_count: int
+    target_sha256: str
+    pilot_tconsts: tuple[str, ...]
+    network_attempt_tconsts: tuple[str, ...]
+    matched_control_tconsts: tuple[str, ...]
+    pilot_identity_sha256: str
+    network_attempt_sha256: str
+    profile_version: str
+    pilot_config: dict
+
+
+def _canonical_pilot_membership(pilot: PilotSelection) -> str:
+    """Explicit role-tagged serialization of the full pilot selection —
+    the same tconst appearing under a different role (a control
+    silently replaced by / swapped with a network-attempt pick)
+    produces a different string, and therefore a different identity
+    hash, even if the raw 30-tconst SET were otherwise unchanged.
+    Order-sensitive (no sorting here beyond what `PilotSelection`
+    itself already guarantees deterministically) — a reordering of
+    either role's tuple changes the hash too."""
+    parts = [f"control:{t}" for t in pilot.matched_control_tconsts]
+    parts += [f"network_attempt:{t}" for t in pilot.network_attempt_tconsts]
+    return "|".join(parts)
+
+
+def _pilot_identity_sha256(
+    target: SemanticTarget, pilot: PilotSelection, *,
+    size: int, seed: int, tvmovie_quota: int, max_matched_controls: int,
+) -> str:
+    payload = "|".join([
+        SEMANTIC_PROFILE_VERSION,
+        target.sha256,
+        f"size={size}",
+        f"seed={seed}",
+        f"tvmovie_quota={tvmovie_quota}",
+        f"max_matched_controls={max_matched_controls}",
+        _canonical_pilot_membership(pilot),
+    ])
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _network_attempt_sha256(pilot: PilotSelection) -> str:
+    """Audit-only companion hash — see `PilotExecutionPlan`'s docstring
+    for why this must never be used as an execute-mode authorization
+    token by itself."""
+    return hashlib.sha256(",".join(pilot.network_attempt_tconsts).encode()).hexdigest()
+
+
+def build_pilot_execution_plan(
+    conn: sqlite3.Connection, *,
+    size: int = 30, seed: int = 42,
+    tvmovie_quota: int = _MIN_TVMOVIE_QUOTA,
+    max_matched_controls: int = _MAX_MATCHED_CONTROLS,
+) -> PilotExecutionPlan:
+    """Deterministically (re)derive the exact plan a pilot execution run
+    would act on: rediscovers the target, verifies it against the frozen
+    snapshot (raises `TargetIdentityMismatchError` on drift — fails
+    closed before pilot selection or any network access), then
+    reselects the pilot with the exact configured parameters and
+    computes both identity hashes. Read-only."""
+    target = discover_semantic_target(conn)
+    verify_target_identity(target)
+    pilot = select_pilot(
+        conn, target, size=size, seed=seed,
+        tvmovie_quota=tvmovie_quota, max_matched_controls=max_matched_controls,
+    )
+    identity = _pilot_identity_sha256(
+        target, pilot, size=size, seed=seed,
+        tvmovie_quota=tvmovie_quota, max_matched_controls=max_matched_controls,
+    )
+    return PilotExecutionPlan(
+        target_count=target.count,
+        target_movie_count=target.movie_count,
+        target_tvmovie_count=target.tvmovie_count,
+        target_sha256=target.sha256,
+        pilot_tconsts=pilot.tconsts,
+        network_attempt_tconsts=pilot.network_attempt_tconsts,
+        matched_control_tconsts=pilot.matched_control_tconsts,
+        pilot_identity_sha256=identity,
+        network_attempt_sha256=_network_attempt_sha256(pilot),
+        profile_version=SEMANTIC_PROFILE_VERSION,
+        pilot_config={
+            "size": size, "seed": seed,
+            "tvmovie_quota": tvmovie_quota,
+            "max_matched_controls": max_matched_controls,
+        },
+    )
+
+
+# ── Process hygiene (execute-mode only) ───────────────────────
+
+# R4-2C.3A.3C.1 found a live repo-local frontend dev server that a
+# fixed 3000/8000 port check alone would not have caught (it held no
+# DB handle, so the narrowly-scoped attempt-table install was still
+# safe, but a network-calling pilot run must not rely on that being
+# true by luck). Markers chosen to catch this repo's actual backend
+# (uvicorn/server.py) and frontend (react-scripts/npm start) dev
+# servers specifically — not a blanket "any process that mentions this
+# path" match, which would also flag an editor/LSP window with the
+# repo open.
+_REPO_DEV_SERVER_MARKERS = (
+    "uvicorn", "server:app", "server.py", "react-scripts", "npm start", "npm run start",
+)
+
+
+def _repo_dev_server_processes(ps_aux_stdout: str, repo_path: str) -> tuple[str, ...]:
+    """Pure parser over `ps aux`-style output — testable without a real
+    process table."""
+    matches = []
+    for line in ps_aux_stdout.splitlines():
+        if repo_path not in line:
+            continue
+        if any(marker in line for marker in _REPO_DEV_SERVER_MARKERS):
+            matches.append(line.strip())
+    return tuple(matches)
+
+
+def _current_repo_dev_server_processes(repo_path: str) -> tuple[str, ...]:
+    import subprocess
+
+    try:
+        result = subprocess.run(["ps", "aux"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        # Fail closed: if process state can't be verified, it can't be
+        # proven safe either.
+        return ("<could not run `ps aux` to verify no repo dev server is running>",)
+    return _repo_dev_server_processes(result.stdout, repo_path)
+
+
+# ── Pilot execute-mode preflight ──────────────────────────────
+
+# Hard, non-configurable ceiling for this phase — the executor is
+# pilot-only. There is deliberately no --force bypass; raising this
+# requires a future, separately-authorized batch, not a flag.
+MAX_EXECUTABLE_PILOT_SIZE = 50
+
+
+def execute_pilot_preflight(
+    conn: sqlite3.Connection, db_path: str, plan: PilotExecutionPlan, *,
+    expected_target_sha256: str | None, expected_pilot_sha256: str | None,
+    repo_path: str,
+) -> PreflightResult:
+    """Fail-closed gate a write-mode pilot run must pass before its
+    first network request. Additive to `production_preflight` (its
+    external-DB-handle and disk-space checks are reused verbatim via
+    the two shared helpers above) — this adds everything execute mode
+    needs that a read-only dry-run plan never did: explicit dual-hash
+    authorization (no silent default), the pilot-size ceiling, the
+    Wikidata attempt-table dependency, and the repo dev-server check."""
+    reasons: list[str] = []
+
+    if not expected_target_sha256 or not expected_pilot_sha256:
+        reasons.append(
+            "execute mode requires both an expected target SHA and an "
+            "expected pilot SHA to be supplied explicitly — refusing to "
+            "default silently"
+        )
+    else:
+        if plan.target_sha256 != expected_target_sha256:
+            reasons.append(
+                f"target identity mismatch: live={plan.target_sha256!r} "
+                f"expected={expected_target_sha256!r}"
+            )
+        if plan.pilot_identity_sha256 != expected_pilot_sha256:
+            reasons.append(
+                f"pilot identity mismatch: live={plan.pilot_identity_sha256!r} "
+                f"expected={expected_pilot_sha256!r}"
+            )
+
+    if not (
+        plan.target_count == FROZEN_TARGET_COUNT
+        and plan.target_movie_count == FROZEN_TARGET_MOVIE_COUNT
+        and plan.target_tvmovie_count == FROZEN_TARGET_TVMOVIE_COUNT
+        and plan.target_sha256 == FROZEN_TARGET_SHA256
+    ):
+        reasons.append("target identity does not match the frozen R4-2C.3A.2C snapshot")
+
+    if len(plan.pilot_tconsts) > MAX_EXECUTABLE_PILOT_SIZE:
+        reasons.append(
+            f"pilot size {len(plan.pilot_tconsts)} exceeds the execute-mode "
+            f"maximum of {MAX_EXECUTABLE_PILOT_SIZE} — this phase is pilot-only, "
+            f"there is no --force bypass"
+        )
+
+    # R4-2C.3A.3C.2A FINAL CORRECTION §4: defense in depth alongside the
+    # pilot-identity hash comparison above — an explicit LIVE re-check
+    # that every control is still what a control is supposed to be.
+    # The hash comparison alone already changes if select_pilot's
+    # deterministic algorithm would choose a different control (see
+    # PilotExecutionPlan's docstring), but this makes the failure
+    # reason legible on its own, independent of hash-mismatch
+    # debugging, and catches a control's state changing in a way that
+    # happens not to move it out of the deterministic selection.
+    for control_tconst in plan.matched_control_tconsts:
+        row = conn.execute(
+            "SELECT tmdb_id FROM title_enrichment WHERE tconst = ?", (control_tconst,)
+        ).fetchone()
+        if row is None or row["tmdb_id"] is None:
+            reasons.append(
+                f"control {control_tconst} is no longer TMDB-matched — control state drift"
+            )
+        if control_tconst in plan.network_attempt_tconsts:
+            reasons.append(
+                f"control {control_tconst} also appears in network_attempt_tconsts — role drift"
+            )
+
+    from pipeline.wikidata_attempts import table_exists as _wd_table_exists
+    if not _wd_table_exists(conn):
+        reasons.append("title_wikidata_attempts is not installed")
+
+    row = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()
+    schema_version = row[0] if row else None
+    if schema_version != 6:
+        reasons.append(f"unexpected schema_version: {schema_version!r} (expected 6)")
+
+    reasons.extend(_external_db_handle_reasons(db_path))
+    reasons.extend(_disk_space_reasons(db_path))
+
+    dev_server_matches = _current_repo_dev_server_processes(repo_path)
+    if dev_server_matches:
+        reasons.append(
+            f"repo dev server process(es) detected, refusing to proceed: {dev_server_matches}"
+        )
+
+    return PreflightResult(ok=not reasons, reasons=tuple(reasons))
+
+
+# ── Pilot execution ────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class PilotTitleResult:
+    tconst: str
+    title_type: str
+    role: str  # "control" | "network_attempt"
+    tmdb_prior_state: str
+    tmdb_outcome: str  # "matched" | "no_match" | "failed" | "skipped" | "control"
+    tmdb_id: int | None
+    wikidata_id: str | None
+    wikidata_prior_state: str
+    # "success_with_genres" | "success_no_genres" | "failed" |
+    # "blocked_no_id" | "skipped_existing" | "control"
+    wikidata_outcome: str
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class PilotExecutionResult:
+    plan: PilotExecutionPlan
+    results: tuple[PilotTitleResult, ...]
+    interrupted: bool
+    planned_total: int
+    controls_count: int
+    network_attempt_count: int
+    tmdb_matched: int
+    tmdb_no_match: int
+    tmdb_failed: int
+    tmdb_skipped: int
+    wikidata_success_with_genres: int
+    wikidata_success_no_genres: int
+    wikidata_failed: int
+    wikidata_blocked_no_id: int
+    wikidata_skipped_existing: int
+
+
+def execute_pilot(
+    conn: sqlite3.Connection, plan: PilotExecutionPlan, *,
+    retry_wikidata_failed: bool = False,
+) -> PilotExecutionResult:
+    """Sequential (never parallel — throttling is per-service via
+    `pipeline.enrich`'s existing rate limiter, and this is a small
+    diagnostic pilot, not a throughput job), per-title-durable-commit
+    execution of an already-built, already-authorized
+    `PilotExecutionPlan`. Never rediscovers the target or reselects the
+    pilot — that authorization boundary lives entirely in
+    `build_pilot_execution_plan` + `execute_pilot_preflight`, run once
+    before this is ever called.
+
+    Matched controls (§7): reported with `role="control"` and
+    `tmdb_outcome`/`wikidata_outcome` both `"control"` — their current
+    state is read, never re-fetched or re-attempted, regardless of
+    pilot membership.
+
+    TMDB phase (per network-attempt title): only attempted if the
+    title's current durable state is `TMDB_UNATTEMPTED` — an
+    already-matched or already-no-match title from a prior partial run
+    is skipped by design (resumability), never re-fetched here. Both
+    `enrich_title_semantic`'s outcomes — `None` (transport/API failure,
+    remains retryable) vs. a genuine no-match dict (durably recorded) —
+    are surfaced distinctly as `"failed"` vs. `"no_match"`.
+
+    Wikidata phase (per network-attempt title, independent of the TMDB
+    phase's outcome THIS run — see module docstring §15): blocked if no
+    `wikidata_id` is present yet; otherwise follows
+    `effective_attempt_state`'s existing durable-state policy — eligible
+    if `NOT_ATTEMPTED`, eligible on `FAILED` only if
+    `retry_wikidata_failed=True`, otherwise skipped (`"skipped_existing"`).
+
+    Interruptible: a `KeyboardInterrupt` during the loop is caught,
+    producing a partial result (`interrupted=True`) covering exactly
+    the titles already processed — nothing beyond that point is marked
+    attempted, failed, or skipped. Both source functions commit
+    per-title internally, so a caught interrupt never loses or corrupts
+    already-completed work.
+    """
+    from pipeline.enrich import enrich_title_semantic, enrich_title_wikidata_semantic
+    from pipeline.wikidata_attempts import (
+        WD_FAILED,
+        WD_NOT_ATTEMPTED,
+        effective_attempt_state,
+    )
+
+    def _row_state(tconst: str) -> tuple[str, int | None, str | None]:
+        row = conn.execute(
+            "SELECT tmdb_id, wikidata_id FROM title_enrichment WHERE tconst = ?", (tconst,)
+        ).fetchone()
+        if row is None:
+            return TMDB_UNATTEMPTED, None, None
+        if row["tmdb_id"] is None:
+            return TMDB_ATTEMPTED_NO_MATCH, None, row["wikidata_id"]
+        return TMDB_MATCHED, row["tmdb_id"], row["wikidata_id"]
+
+    def _title_type(tconst: str) -> str:
+        row = conn.execute("SELECT titleType FROM titles WHERE tconst = ?", (tconst,)).fetchone()
+        return row[0] if row else "unknown"
+
+    def _safe_call(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs), None
+        except KeyboardInterrupt:
+            raise
+        except Exception as exc:  # a single title's source failure must never abort the pilot
+            return None, str(exc)
+
+    results: list[PilotTitleResult] = []
+    interrupted = False
+
+    try:
+        for tconst in plan.matched_control_tconsts:
+            tmdb_state, tmdb_id, wikidata_id = _row_state(tconst)
+            wd_state = effective_attempt_state(conn, tconst) if wikidata_id else WD_NOT_ATTEMPTED
+            results.append(PilotTitleResult(
+                tconst=tconst, title_type=_title_type(tconst), role="control",
+                tmdb_prior_state=tmdb_state, tmdb_outcome="control",
+                tmdb_id=tmdb_id, wikidata_id=wikidata_id,
+                wikidata_prior_state=wd_state, wikidata_outcome="control",
+            ))
+
+        for tconst in plan.network_attempt_tconsts:
+            title_type = _title_type(tconst)
+            tmdb_prior, _, _ = _row_state(tconst)
+            error = None
+
+            if tmdb_prior == TMDB_UNATTEMPTED:
+                tmdb_result, error = _safe_call(enrich_title_semantic, conn, tconst)
+                if tmdb_result is None:
+                    tmdb_outcome = "failed"
+                elif tmdb_result.get("matched"):
+                    tmdb_outcome = "matched"
+                else:
+                    tmdb_outcome = "no_match"
+            else:
+                tmdb_outcome = "skipped"
+
+            _, tmdb_id_after, wikidata_id_after = _row_state(tconst)
+
+            wd_prior = (
+                effective_attempt_state(conn, tconst) if wikidata_id_after else WD_NOT_ATTEMPTED
+            )
+            if wikidata_id_after is None:
+                wd_outcome = "blocked_no_id"
+            elif wd_prior == WD_NOT_ATTEMPTED or (wd_prior == WD_FAILED and retry_wikidata_failed):
+                wd_result, wd_error = _safe_call(
+                    enrich_title_wikidata_semantic, conn, tconst,
+                    force=(wd_prior == WD_FAILED),
+                )
+                if wd_result is not None:
+                    wd_outcome = wd_result["status"]
+                else:
+                    wd_outcome = "failed"
+                    error = error or wd_error
+            else:
+                wd_outcome = "skipped_existing"
+
+            results.append(PilotTitleResult(
+                tconst=tconst, title_type=title_type, role="network_attempt",
+                tmdb_prior_state=tmdb_prior, tmdb_outcome=tmdb_outcome,
+                tmdb_id=tmdb_id_after, wikidata_id=wikidata_id_after,
+                wikidata_prior_state=wd_prior, wikidata_outcome=wd_outcome,
+                error=error,
+            ))
+    except KeyboardInterrupt:
+        interrupted = True
+
+    def _count(role: str, field: str, value: str) -> int:
+        return sum(
+            1 for r in results if r.role == role and getattr(r, field) == value
+        )
+
+    return PilotExecutionResult(
+        plan=plan,
+        results=tuple(results),
+        interrupted=interrupted,
+        planned_total=len(plan.pilot_tconsts),
+        controls_count=len(plan.matched_control_tconsts),
+        network_attempt_count=len(plan.network_attempt_tconsts),
+        tmdb_matched=_count("network_attempt", "tmdb_outcome", "matched"),
+        tmdb_no_match=_count("network_attempt", "tmdb_outcome", "no_match"),
+        tmdb_failed=_count("network_attempt", "tmdb_outcome", "failed"),
+        tmdb_skipped=_count("network_attempt", "tmdb_outcome", "skipped"),
+        wikidata_success_with_genres=_count(
+            "network_attempt", "wikidata_outcome", "success_with_genres"
+        ),
+        wikidata_success_no_genres=_count(
+            "network_attempt", "wikidata_outcome", "success_no_genres"
+        ),
+        wikidata_failed=_count("network_attempt", "wikidata_outcome", "failed"),
+        wikidata_blocked_no_id=_count("network_attempt", "wikidata_outcome", "blocked_no_id"),
+        wikidata_skipped_existing=_count(
+            "network_attempt", "wikidata_outcome", "skipped_existing"
+        ),
+    )
+
+
+# ── CLI (dry-run default; --execute-pilot is the explicit write path) ─
 
 
 def _build_arg_parser():
@@ -843,20 +1317,29 @@ def _build_arg_parser():
     parser.add_argument("--retry-tmdb-no-match", action="store_true", default=False)
     parser.add_argument("--retry-wikidata-failed", action="store_true", default=False)
     parser.add_argument("--db-path", default=None, help="Defaults to config.DB_PATH")
+    parser.add_argument(
+        "--execute-pilot", action="store_true", default=False,
+        help=(
+            "Execute the pilot for real: TMDB + Wikidata network calls, DB "
+            "writes. Requires --expected-target-sha and --expected-pilot-sha "
+            "(both, exactly matching the just-computed identities — no "
+            f"silent default). Pilot-only, hard-capped at "
+            f"{MAX_EXECUTABLE_PILOT_SIZE} titles, no --force bypass."
+        ),
+    )
+    parser.add_argument("--expected-target-sha", default=None)
+    parser.add_argument("--expected-pilot-sha", default=None)
     return parser
 
 
 def main(argv: list[str] | None = None) -> None:
     args = _build_arg_parser().parse_args(argv)
-    if not args.dry_run:
-        raise SystemExit(
-            "only --dry-run is implemented in this batch — there is no "
-            "write-mode execution path yet"
-        )
 
     from config import DB_PATH
 
     db_path = args.db_path or DB_PATH
+    repo_path = str(Path(__file__).resolve().parent.parent)
+
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     conn.execute("PRAGMA query_only=ON")
     conn.row_factory = sqlite3.Row
@@ -905,10 +1388,85 @@ def main(argv: list[str] | None = None) -> None:
         print(f"  eras: {pilot.era_counts}")
         print(f"  decades: {pilot.decade_counts}")
 
+        exec_plan = PilotExecutionPlan(
+            target_count=target.count,
+            target_movie_count=target.movie_count,
+            target_tvmovie_count=target.tvmovie_count,
+            target_sha256=target.sha256,
+            pilot_tconsts=pilot.tconsts,
+            network_attempt_tconsts=pilot.network_attempt_tconsts,
+            matched_control_tconsts=pilot.matched_control_tconsts,
+            pilot_identity_sha256=_pilot_identity_sha256(
+                target, pilot, size=args.pilot_size, seed=42,
+                tvmovie_quota=_MIN_TVMOVIE_QUOTA, max_matched_controls=_MAX_MATCHED_CONTROLS,
+            ),
+            network_attempt_sha256=_network_attempt_sha256(pilot),
+            profile_version=SEMANTIC_PROFILE_VERSION,
+            pilot_config={"size": args.pilot_size, "seed": 42},
+        )
+        print("Ordered pilot selection (role-tagged):")
+        for t in exec_plan.matched_control_tconsts:
+            print(f"  CONTROL          {t}")
+        for t in exec_plan.network_attempt_tconsts:
+            print(f"  NETWORK_ATTEMPT  {t}")
+        print(f"Full pilot identity SHA-256 (execute-mode authorization token): {exec_plan.pilot_identity_sha256}")
+        print(f"Network-attempt SHA-256 (audit-only, NOT an authorization token): {exec_plan.network_attempt_sha256}")
+
         preflight = production_preflight(conn, db_path, target)
         print(f"Preflight: ok={preflight.ok} reasons={preflight.reasons}")
+
+        if not args.execute_pilot:
+            return
+
+        exec_preflight = execute_pilot_preflight(
+            conn, db_path, exec_plan,
+            expected_target_sha256=args.expected_target_sha,
+            expected_pilot_sha256=args.expected_pilot_sha,
+            repo_path=repo_path,
+        )
+        print(f"Execute-pilot preflight: ok={exec_preflight.ok} reasons={exec_preflight.reasons}")
+        if not exec_preflight.ok:
+            raise SystemExit("execute-pilot preflight failed — refusing to open a write connection")
     finally:
         conn.close()
+
+    # Preflight passed on the read-only connection above; only now is a
+    # write connection ever opened, and only because every identity/
+    # process/disk/schema check already passed.
+    write_conn = sqlite3.connect(db_path)
+    write_conn.row_factory = sqlite3.Row
+    try:
+        result = execute_pilot(write_conn, exec_plan, retry_wikidata_failed=args.retry_wikidata_failed)
+    finally:
+        write_conn.close()
+
+    # R4-2C.3A.3C.2A FINAL CORRECTION §13-14: an interrupted run must be
+    # unmistakable to the operator, not just an internal dataclass flag
+    # — an explicit banner plus a non-zero, SIGINT-conventional exit
+    # code (130 = 128 + SIGINT), never printed/exited as if it were a
+    # normal completed run.
+    if result.interrupted:
+        print("=" * 70)
+        print("INTERRUPTED — pilot execution did not complete all planned titles.")
+        print(f"  Completed before interrupt: {len(result.results)} / {result.planned_total}")
+        print("=" * 70)
+    print(
+        f"Execution: planned_total={result.planned_total} "
+        f"controls={result.controls_count} network_attempt={result.network_attempt_count} "
+        f"interrupted={result.interrupted}"
+    )
+    print(
+        f"  TMDB: matched={result.tmdb_matched} no_match={result.tmdb_no_match} "
+        f"failed={result.tmdb_failed} skipped={result.tmdb_skipped}"
+    )
+    print(
+        f"  Wikidata: success_with_genres={result.wikidata_success_with_genres} "
+        f"success_no_genres={result.wikidata_success_no_genres} "
+        f"failed={result.wikidata_failed} blocked_no_id={result.wikidata_blocked_no_id} "
+        f"skipped_existing={result.wikidata_skipped_existing}"
+    )
+    if result.interrupted:
+        raise SystemExit(130)
 
 
 if __name__ == "__main__":

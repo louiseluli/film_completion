@@ -1125,6 +1125,24 @@ def enrich_title_semantic(conn: sqlite3.Connection, tconst: str, *, force: bool 
     happened, and is skipped unless `force=True`, mirroring
     `pipeline.semantic_enrich.plan_title`'s own default retry policy
     exactly rather than introducing a second, inconsistent skip rule.
+
+    TMDB failure vs. no-match (R4-2C.3A.3C.2A correction): `tmdb_find_by_imdb`
+    returns `None` ONLY on a transport/API failure (`_tmdb_get` exhausts
+    its retries or gets a non-200 status) — TMDB's /find endpoint always
+    returns 200 with empty result lists for a genuinely unmatched IMDb
+    ID, so a *successful* no-match is a truthy dict with `movie_results:
+    []`, never `None`. A durable ATTEMPTED_NO_MATCH row must only ever
+    be written for that genuine, successful empty result — never for a
+    transport/API failure, which would otherwise poison a merely
+    transient failure into a permanent skip (the planner's default
+    policy treats ATTEMPTED_NO_MATCH as done unless
+    `--retry-tmdb-no-match`). On any failure (find or detail fetch): if
+    a row already exists, it is returned unchanged (whether it was
+    previously matched or a genuine no-match — failure never
+    invalidates prior good state, the same principle already applied to
+    Wikidata's FAILED status); if no row exists yet, none is created —
+    the title stays TMDB_UNATTEMPTED so the very next run retries it
+    automatically, with no `--retry-tmdb-no-match` needed.
     """
     existing = conn.execute(
         "SELECT * FROM title_enrichment WHERE tconst = ?", (tconst,)
@@ -1143,13 +1161,16 @@ def enrich_title_semantic(conn: sqlite3.Connection, tconst: str, *, force: bool 
     log.info("Semantic-enriching title: %s (%s)", title_row["primaryTitle"], tconst)
 
     find_result = tmdb_find_by_imdb(tconst)
+    find_failed = find_result is None
     tmdb_id = None
     detail = None
+    detail_failed = False
     if find_result:
         movies = find_result.get("movie_results", [])
         if movies:
             tmdb_id = movies[0]["id"]
             detail = tmdb_movie_detail_semantic(tmdb_id)
+            detail_failed = detail is None
 
     if detail:
         wikidata_id = (detail.get("external_ids") or {}).get("wikidata_id")
@@ -1160,14 +1181,18 @@ def enrich_title_semantic(conn: sqlite3.Connection, tconst: str, *, force: bool 
         tmdb_genres_json = json.dumps([g["name"] for g in detail.get("genres", [])])
         keywords = detail.get("keywords", {}).get("keywords", [])
         log.info("  TMDB (semantic): %d keywords stored.", len(keywords))
-    elif force and existing is not None and existing["tmdb_id"] is not None:
-        # Re-fetch found nothing (transient failure, rate limit, delisted
-        # title, ...) — keep the previously-fetched good data rather than
-        # overwriting it with blanks. Mirrors enrich_title's own rule.
-        log.warning("  No TMDB data found for %s on re-fetch (semantic); keeping existing enrichment.", tconst)
-        return dict(existing)
+    elif find_failed or detail_failed:
+        # Transport/API failure, not a genuine no-match — never durably
+        # recorded. Preserve any existing state as-is; create nothing new.
+        if existing is not None:
+            log.warning("  TMDB fetch failed for %s (semantic); keeping existing state.", tconst)
+            return dict(existing)
+        log.warning("  TMDB fetch failed for %s (semantic); leaving unattempted for retry.", tconst)
+        return None
     else:
-        log.warning("  No TMDB data found for %s (semantic).", tconst)
+        # find_result was a genuine, successful response with zero
+        # movie_results — a real, durable no-match.
+        log.warning("  No TMDB match found for %s (semantic).", tconst)
         overview = tagline = original_language = ""
         origin_country = "[]"
         tmdb_genres_json = "[]"
@@ -1413,6 +1438,139 @@ def enrich_title_wikidata(conn: sqlite3.Connection, tconst: str, *, force: bool 
 
     conn.commit()
     return True
+
+
+def enrich_title_wikidata_semantic(
+    conn: sqlite3.Connection, tconst: str, *, force: bool = False,
+) -> dict | None:
+    """R4-2C.3A.3C.2A: semantic-only Wikidata enrichment for the pilot
+    executor — genres (P136) only, via the durable `title_wikidata_attempts`
+    table. Sibling to `enrich_title_semantic`, with the same scope
+    discipline: `enrich_title_wikidata` (above) also writes awards,
+    review scores, assessment tests, and thematic tags — none of that
+    is part of the frozen semantic profile (`SEMANTIC_PROFILE_VERSION`),
+    so this function never touches those tables. Unlike
+    `enrich_title_wikidata`, this function also durably records its own
+    outcome (that function never calls `record_attempt` at all).
+
+    Requires `title_wikidata_attempts` to be installed — this function
+    exists to be driven by the pilot executor, which gates on that
+    table's presence before ever calling it; raises RuntimeError if
+    called without it rather than silently skipping the idempotence
+    check that table exists to provide.
+
+    Outcome semantics (mirrors `enrich_title_semantic`'s TMDB-side
+    failure/no-match distinction exactly):
+      entity fetch fails (transport/API, `wikidata_get_entity` returns
+          None — Wikidata's API always returns 200 for a well-formed
+          QID, so None here is never a genuine "no entity" response) ->
+          WD_FAILED recorded; any existing `title_wikidata_genres` rows
+          are left completely untouched — a failure must never
+          invalidate prior good data (the same principle already
+          established for `effective_attempt_state`'s FAILED handling).
+      entity fetched, >=1 P136 genre claim -> WD_SUCCESS_WITH_GENRES
+          recorded; existing genre rows REPLACED with the current
+          response (a success is authoritative for present state).
+      entity fetched, 0 P136 genre claims -> WD_SUCCESS_NO_GENRES
+          recorded; any existing genre rows are CLEARED (a retry that
+          newly resolves to zero genres must not leave stale rows
+          behind — SUCCESS_NO_GENRES's own consistency invariant
+          requires exactly 0 real genre rows).
+      Only WD_FAILED preserves prior rows; both SUCCESS_* outcomes
+      unconditionally clear before (re)writing, so this function's own
+      write never produces a state `effective_attempt_state` would
+      reject as inconsistent.
+
+    Label semantics: `wikidata_get_labels` never raises and never
+    signals failure distinctly from "no label found" — a total network
+    failure returns `{}`, a partial one returns whatever batches
+    succeeded, and both are indistinguishable from a genuinely
+    label-less QID. P136 QIDs are the canonical source evidence; a
+    label is descriptive enrichment on top of them. This function never
+    lets incomplete label resolution block or downgrade an otherwise
+    successful genre fetch: any QID with no resolved English label
+    falls back to storing the bare QID string as `genre_label` (never a
+    fabricated English name), and the attempt outcome is always decided
+    from `genre_qids` alone, before `wikidata_get_labels` is even
+    called — a label-lookup failure can never turn a genre success into
+    WD_FAILED.
+
+    `force` re-attempts even if a durable attempt row already exists,
+    mirroring `enrich_title_semantic`'s own force semantics; default
+    skips a title that already has any attempt row (matched or not).
+    """
+    from pipeline.wikidata_attempts import (
+        WD_FAILED,
+        WD_SUCCESS_NO_GENRES,
+        WD_SUCCESS_WITH_GENRES,
+        record_attempt,
+    )
+    from pipeline.wikidata_attempts import table_exists as _wd_table_exists
+
+    if not _wd_table_exists(conn):
+        raise RuntimeError(
+            "title_wikidata_attempts is not installed — refusing to run "
+            "semantic Wikidata enrichment without durable attempt-state tracking"
+        )
+
+    if not force:
+        existing_attempt = conn.execute(
+            "SELECT status FROM title_wikidata_attempts WHERE tconst = ?", (tconst,)
+        ).fetchone()
+        if existing_attempt is not None:
+            log.debug("Title %s already has a Wikidata attempt, skipping.", tconst)
+            return {"tconst": tconst, "status": existing_attempt["status"], "genre_count": None}
+
+    row = conn.execute(
+        "SELECT wikidata_id FROM title_enrichment WHERE tconst = ?", (tconst,)
+    ).fetchone()
+    if not row or not row["wikidata_id"]:
+        log.debug("No wikidata_id for %s, skipping Wikidata semantic enrichment.", tconst)
+        return None
+
+    wikidata_id = row["wikidata_id"]
+    log.info("Semantic Wikidata enrichment for %s (%s)", tconst, wikidata_id)
+    now = datetime.now(timezone.utc).isoformat()
+    entity = wikidata_get_entity(wikidata_id)
+
+    if entity is None:
+        log.warning("  Wikidata fetch failed for %s (%s).", tconst, wikidata_id)
+        record_attempt(conn, tconst, WD_FAILED, attempted_at=now, reason="entity fetch failed")
+        conn.commit()
+        return {"tconst": tconst, "status": WD_FAILED, "genre_count": None}
+
+    genre_qids = _wd_get_claim_qids(entity, "P136")
+    # A successful response is authoritative for the CURRENT genre-row
+    # state either way — the DELETE is unconditional so a retry that
+    # newly resolves to zero genres can't leave stale rows behind
+    # (which would otherwise contradict SUCCESS_NO_GENRES's own
+    # invariant: exactly 0 real genre rows). Only WD_FAILED (handled
+    # above, before this point) ever preserves prior rows untouched.
+    conn.execute("DELETE FROM title_wikidata_genres WHERE tconst = ?", (tconst,))
+    if genre_qids:
+        # wikidata_get_labels never raises and never signals failure
+        # distinctly — a total or partial label-lookup failure just
+        # returns fewer/no entries. The QID itself (never a fabricated
+        # English label) is the fallback for anything unresolved, so
+        # the P136 evidence is never lost or blocked merely because
+        # label enrichment is incomplete.
+        labels = wikidata_get_labels(genre_qids)
+        for qid in genre_qids:
+            label = labels.get(qid, qid)
+            conn.execute(
+                "INSERT OR IGNORE INTO title_wikidata_genres (tconst, genre_qid, genre_label) VALUES (?, ?, ?)",
+                (tconst, qid, label),
+            )
+        status = WD_SUCCESS_WITH_GENRES
+        log.info("  Wikidata (semantic): %d genres stored.", len(genre_qids))
+    else:
+        status = WD_SUCCESS_NO_GENRES
+        log.info("  Wikidata (semantic): entity found, no P136 genres.")
+
+    record_attempt(conn, tconst, status, attempted_at=now, completed_at=now)
+    sync_title_genres_for_title(conn, tconst)
+    conn.commit()
+    return {"tconst": tconst, "status": status, "genre_count": len(genre_qids)}
 
 
 def enrich_person(conn: sqlite3.Connection, nconst: str, *, force: bool = False) -> dict | None:
