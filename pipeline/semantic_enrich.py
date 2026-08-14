@@ -896,19 +896,36 @@ def _canonical_pilot_membership(pilot: PilotSelection) -> str:
     return "|".join(parts)
 
 
-def _pilot_identity_sha256(
-    target: SemanticTarget, pilot: PilotSelection, *,
-    size: int, seed: int, tvmovie_quota: int, max_matched_controls: int,
+def _pilot_identity_payload(
+    *, profile_version: str, target_sha256: str, size: int, seed: int,
+    tvmovie_quota: int, max_matched_controls: int, membership_str: str,
 ) -> str:
-    payload = "|".join([
-        SEMANTIC_PROFILE_VERSION,
-        target.sha256,
+    """R4-2C.3A.3C.2B: the single canonical payload construction shared
+    by both the live-selection path (`_pilot_identity_sha256`) and the
+    manifest-file path (`_pilot_identity_sha256_from_manifest`) — the
+    manifest is a carrier of this identity contract, not a second,
+    parallel algorithm that could quietly drift from it."""
+    return "|".join([
+        profile_version,
+        target_sha256,
         f"size={size}",
         f"seed={seed}",
         f"tvmovie_quota={tvmovie_quota}",
         f"max_matched_controls={max_matched_controls}",
-        _canonical_pilot_membership(pilot),
+        membership_str,
     ])
+
+
+def _pilot_identity_sha256(
+    target: SemanticTarget, pilot: PilotSelection, *,
+    size: int, seed: int, tvmovie_quota: int, max_matched_controls: int,
+) -> str:
+    payload = _pilot_identity_payload(
+        profile_version=SEMANTIC_PROFILE_VERSION,
+        target_sha256=target.sha256,
+        size=size, seed=seed, tvmovie_quota=tvmovie_quota, max_matched_controls=max_matched_controls,
+        membership_str=_canonical_pilot_membership(pilot),
+    )
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -956,6 +973,285 @@ def build_pilot_execution_plan(
             "size": size, "seed": seed,
             "tvmovie_quota": tvmovie_quota,
             "max_matched_controls": max_matched_controls,
+        },
+    )
+
+
+# ── Pilot manifest (immutable execution-job definition) ────────
+#
+# R4-2C.3A.3C.2B: `build_pilot_execution_plan` reselects the pilot from
+# CURRENT DB state every time it's called — correct for first-time
+# planning, but wrong for resuming a partially-executed pilot, since
+# pilot execution itself durably changes the very TMDB/Wikidata state
+# `select_pilot` reads to decide membership. A title that moves from
+# UNATTEMPTED to MATCHED between two CLI invocations can change which
+# titles the reselection would even choose, silently reauthorizing a
+# DIFFERENT 30-title job under the same-looking flags. The manifest is
+# the fix: a small, versioned, file-based snapshot of the ORIGINAL
+# selection (membership + roles + identity hashes), generated once by
+# the live selector and then treated as immutable ground truth for
+# every subsequent resume — execute mode consumes it instead of ever
+# calling `select_pilot` again.
+
+MANIFEST_VERSION = "pilot-manifest@2"
+# R4-2C.3A.3C.2B controller correction: @2 makes the loader explicitly
+# require manifest.semantic_profile_version == SEMANTIC_PROFILE_VERSION
+# (§10) — a pilot-manifest@1 file predates that check and is rejected
+# as an unsupported schema version, not silently accepted. Note this
+# bump does NOT change pilot_identity_sha256/network_attempt_sha256:
+# `manifest_version` (the JSON schema version) was never part of
+# `_pilot_identity_payload`'s inputs — only `semantic_profile_version`
+# (already present, already hashed as `profile_version`) is.
+
+_MANIFEST_ROLE_CONTROL = "control"
+_MANIFEST_ROLE_NETWORK_ATTEMPT = "network_attempt"
+_VALID_MANIFEST_ROLES = (_MANIFEST_ROLE_CONTROL, _MANIFEST_ROLE_NETWORK_ATTEMPT)
+
+
+class PilotManifestError(Exception):
+    """Raised by `load_pilot_manifest` on any structural problem, role
+    violation, or identity mismatch — always before any network access,
+    since manifest loading happens before `execute_pilot` is ever
+    reachable in the CLI."""
+
+
+@dataclass(frozen=True)
+class PilotManifestMember:
+    tconst: str
+    role: str  # "control" | "network_attempt"
+
+
+@dataclass(frozen=True)
+class PilotManifest:
+    """The frozen execution-job definition. Not a general job-orchestration
+    framework — one local pilot's membership, roles, and identity,
+    nothing else. `members` is ordered exactly as `_canonical_pilot_membership`
+    expects (controls first, then network-attempt titles, each block in
+    its own deterministic order) so `_pilot_identity_sha256_from_manifest`
+    reuses the exact same canonical serialization the live-selection path
+    already uses — the manifest carries the identity contract, it does
+    not define a second one."""
+
+    manifest_version: str
+    semantic_profile_version: str
+    target_sha256: str
+    pilot_size: int
+    seed: int
+    tvmovie_quota: int
+    max_matched_controls: int
+    members: tuple[PilotManifestMember, ...]
+    pilot_identity_sha256: str
+    network_attempt_sha256: str
+
+    @property
+    def matched_control_tconsts(self) -> tuple[str, ...]:
+        return tuple(m.tconst for m in self.members if m.role == _MANIFEST_ROLE_CONTROL)
+
+    @property
+    def network_attempt_tconsts(self) -> tuple[str, ...]:
+        return tuple(m.tconst for m in self.members if m.role == _MANIFEST_ROLE_NETWORK_ATTEMPT)
+
+    @property
+    def pilot_tconsts(self) -> tuple[str, ...]:
+        return tuple(m.tconst for m in self.members)
+
+
+def _canonical_manifest_membership(manifest: PilotManifest) -> str:
+    """Mirrors `_canonical_pilot_membership` exactly, over the
+    manifest's own already role-ordered `members` tuple."""
+    return "|".join(f"{m.role}:{m.tconst}" for m in manifest.members)
+
+
+def _pilot_identity_sha256_from_manifest(manifest: PilotManifest) -> str:
+    payload = _pilot_identity_payload(
+        profile_version=manifest.semantic_profile_version,
+        target_sha256=manifest.target_sha256,
+        size=manifest.pilot_size, seed=manifest.seed,
+        tvmovie_quota=manifest.tvmovie_quota, max_matched_controls=manifest.max_matched_controls,
+        membership_str=_canonical_manifest_membership(manifest),
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _network_attempt_sha256_from_tconsts(network_attempt_tconsts: tuple[str, ...]) -> str:
+    return hashlib.sha256(",".join(network_attempt_tconsts).encode()).hexdigest()
+
+
+def build_pilot_manifest(plan: PilotExecutionPlan) -> PilotManifest:
+    """Construct a manifest from an already-built (live-selected)
+    `PilotExecutionPlan` — the one-time snapshot step. Read-only; takes
+    no connection, performs no I/O."""
+    members = tuple(
+        PilotManifestMember(tconst=t, role=_MANIFEST_ROLE_CONTROL)
+        for t in plan.matched_control_tconsts
+    ) + tuple(
+        PilotManifestMember(tconst=t, role=_MANIFEST_ROLE_NETWORK_ATTEMPT)
+        for t in plan.network_attempt_tconsts
+    )
+    return PilotManifest(
+        manifest_version=MANIFEST_VERSION,
+        semantic_profile_version=plan.profile_version,
+        target_sha256=plan.target_sha256,
+        pilot_size=plan.pilot_config["size"],
+        seed=plan.pilot_config["seed"],
+        tvmovie_quota=plan.pilot_config.get("tvmovie_quota", _MIN_TVMOVIE_QUOTA),
+        max_matched_controls=plan.pilot_config.get("max_matched_controls", _MAX_MATCHED_CONTROLS),
+        members=members,
+        pilot_identity_sha256=plan.pilot_identity_sha256,
+        network_attempt_sha256=plan.network_attempt_sha256,
+    )
+
+
+def pilot_manifest_to_dict(manifest: PilotManifest) -> dict:
+    return {
+        "manifest_version": manifest.manifest_version,
+        "semantic_profile_version": manifest.semantic_profile_version,
+        "target_sha256": manifest.target_sha256,
+        "pilot_size": manifest.pilot_size,
+        "seed": manifest.seed,
+        "tvmovie_quota": manifest.tvmovie_quota,
+        "max_matched_controls": manifest.max_matched_controls,
+        "members": [{"tconst": m.tconst, "role": m.role} for m in manifest.members],
+        "pilot_identity_sha256": manifest.pilot_identity_sha256,
+        "network_attempt_sha256": manifest.network_attempt_sha256,
+    }
+
+
+def write_pilot_manifest(manifest: PilotManifest, path: str) -> None:
+    """Writes the manifest as JSON to an explicit, caller-chosen path.
+    No default location — the caller must say exactly where. No DB
+    access, no network. Production use should target `scratchpad/`,
+    same discipline as every other evidence artifact this session."""
+    import json
+
+    with open(path, "w") as f:
+        json.dump(pilot_manifest_to_dict(manifest), f, indent=2)
+        f.write("\n")
+
+
+def _manifest_from_dict(data: dict) -> PilotManifest:
+    required_keys = {
+        "manifest_version", "semantic_profile_version", "target_sha256",
+        "pilot_size", "seed", "tvmovie_quota", "max_matched_controls",
+        "members", "pilot_identity_sha256", "network_attempt_sha256",
+    }
+    missing = required_keys - data.keys()
+    if missing:
+        raise PilotManifestError(f"manifest missing required keys: {sorted(missing)}")
+
+    if data["manifest_version"] != MANIFEST_VERSION:
+        raise PilotManifestError(
+            f"unsupported manifest_version: {data['manifest_version']!r} "
+            f"(expected {MANIFEST_VERSION!r})"
+        )
+
+    if data["semantic_profile_version"] != SEMANTIC_PROFILE_VERSION:
+        raise PilotManifestError(
+            f"manifest semantic_profile_version {data['semantic_profile_version']!r} does not "
+            f"match the currently supported profile {SEMANTIC_PROFILE_VERSION!r} — the manifest "
+            f"must be self-describing, not inferred from whichever source code happens to be running"
+        )
+
+    members = []
+    for m in data["members"]:
+        if "tconst" not in m or "role" not in m:
+            raise PilotManifestError(f"malformed member entry: {m!r}")
+        if m["role"] not in _VALID_MANIFEST_ROLES:
+            raise PilotManifestError(f"invalid role {m['role']!r} for {m['tconst']!r}")
+        members.append(PilotManifestMember(tconst=m["tconst"], role=m["role"]))
+
+    tconsts = [m.tconst for m in members]
+    if len(tconsts) != len(set(tconsts)):
+        raise PilotManifestError("duplicate tconst across manifest members")
+
+    return PilotManifest(
+        manifest_version=data["manifest_version"],
+        semantic_profile_version=data["semantic_profile_version"],
+        target_sha256=data["target_sha256"],
+        pilot_size=data["pilot_size"],
+        seed=data["seed"],
+        tvmovie_quota=data["tvmovie_quota"],
+        max_matched_controls=data["max_matched_controls"],
+        members=tuple(members),
+        pilot_identity_sha256=data["pilot_identity_sha256"],
+        network_attempt_sha256=data["network_attempt_sha256"],
+    )
+
+
+def load_pilot_manifest(path: str) -> PilotManifest:
+    """Parse and fully validate a manifest file before any network
+    access is reachable: structural completeness, role validity, no
+    duplicate/collided membership, the size ceiling, and — critically —
+    that the file's declared identity hashes are still an honest
+    recomputation of its own declared membership (catches hand-edited
+    or corrupted manifest files, not just malformed ones)."""
+    import json
+
+    with open(path) as f:
+        try:
+            data = json.load(f)
+        except json.JSONDecodeError as exc:
+            raise PilotManifestError(f"manifest is not valid JSON: {exc}") from exc
+
+    manifest = _manifest_from_dict(data)
+
+    controls = set(manifest.matched_control_tconsts)
+    network = set(manifest.network_attempt_tconsts)
+    if not controls.isdisjoint(network):
+        raise PilotManifestError(
+            f"role collision: tconst(s) appear as both control and network_attempt: "
+            f"{sorted(controls & network)}"
+        )
+
+    if len(manifest.pilot_tconsts) > MAX_EXECUTABLE_PILOT_SIZE:
+        raise PilotManifestError(
+            f"manifest pilot size {len(manifest.pilot_tconsts)} exceeds the execute-mode "
+            f"maximum of {MAX_EXECUTABLE_PILOT_SIZE}"
+        )
+
+    recomputed_full = _pilot_identity_sha256_from_manifest(manifest)
+    if recomputed_full != manifest.pilot_identity_sha256:
+        raise PilotManifestError(
+            f"manifest full pilot SHA does not match its own declared membership: "
+            f"declared={manifest.pilot_identity_sha256!r} recomputed={recomputed_full!r}"
+        )
+
+    recomputed_network = _network_attempt_sha256_from_tconsts(manifest.network_attempt_tconsts)
+    if recomputed_network != manifest.network_attempt_sha256:
+        raise PilotManifestError(
+            f"manifest network-attempt SHA does not match its own declared membership: "
+            f"declared={manifest.network_attempt_sha256!r} recomputed={recomputed_network!r}"
+        )
+
+    return manifest
+
+
+def plan_from_manifest_and_target(manifest: PilotManifest, target: SemanticTarget) -> PilotExecutionPlan:
+    """Combine an immutable manifest's frozen membership/roles/identity
+    with a freshly (re)discovered target's live authorization-universe
+    fields. Per the correction's explicit separation of concerns:
+    target discovery is "is this still the same frozen 47,625-title
+    universe" (rediscovered fresh, every call, never weakened);
+    manifest membership is "is this still the same 30-title
+    authorized job" (frozen, never reselected). `target.sha256` here is
+    the LIVE value, not the manifest's own recorded `target_sha256` —
+    `execute_pilot_preflight`'s target-identity checks must see genuine
+    drift if it happens, not a manifest-frozen echo of it."""
+    return PilotExecutionPlan(
+        target_count=target.count,
+        target_movie_count=target.movie_count,
+        target_tvmovie_count=target.tvmovie_count,
+        target_sha256=target.sha256,
+        pilot_tconsts=manifest.pilot_tconsts,
+        network_attempt_tconsts=manifest.network_attempt_tconsts,
+        matched_control_tconsts=manifest.matched_control_tconsts,
+        pilot_identity_sha256=manifest.pilot_identity_sha256,
+        network_attempt_sha256=manifest.network_attempt_sha256,
+        profile_version=manifest.semantic_profile_version,
+        pilot_config={
+            "size": manifest.pilot_size, "seed": manifest.seed,
+            "tvmovie_quota": manifest.tvmovie_quota,
+            "max_matched_controls": manifest.max_matched_controls,
         },
     )
 
@@ -1175,6 +1471,21 @@ def execute_pilot(
     attempted, failed, or skipped. Both source functions commit
     per-title internally, so a caught interrupt never loses or corrupts
     already-completed work.
+
+    Target-stable (R4-2C.3A.3C.2B): both source functions are called
+    with `sync_effective_genres=False` — the only caller in the codebase
+    that ever passes it. TMDB/Wikidata source data, attempt-state, and
+    keywords are written exactly as they would be otherwise; only the
+    effective `title_genres` projection is deferred. Without this, an
+    already-target-member title gaining a new effective genre could, in
+    a saturated per-anchor window, displace a *different*, unrelated
+    target member and change `discover_semantic_target`'s SHA — which
+    `execute_pilot_preflight`'s target-identity check would then
+    correctly (but unhelpfully) refuse to authorize on the very next
+    resume. Deferring keeps the frozen target byte-stable across every
+    interrupt/resume while pilot writes are landing; the deferred
+    titles get an explicit, separately-authorized facet-sync pass after
+    the pilot is reviewed.
     """
     from pipeline.enrich import enrich_title_semantic, enrich_title_wikidata_semantic
     from pipeline.wikidata_attempts import (
@@ -1225,7 +1536,9 @@ def execute_pilot(
             error = None
 
             if tmdb_prior == TMDB_UNATTEMPTED:
-                tmdb_result, error = _safe_call(enrich_title_semantic, conn, tconst)
+                tmdb_result, error = _safe_call(
+                    enrich_title_semantic, conn, tconst, sync_effective_genres=False,
+                )
                 if tmdb_result is None:
                     tmdb_outcome = "failed"
                 elif tmdb_result.get("matched"):
@@ -1245,7 +1558,7 @@ def execute_pilot(
             elif wd_prior == WD_NOT_ATTEMPTED or (wd_prior == WD_FAILED and retry_wikidata_failed):
                 wd_result, wd_error = _safe_call(
                     enrich_title_wikidata_semantic, conn, tconst,
-                    force=(wd_prior == WD_FAILED),
+                    force=(wd_prior == WD_FAILED), sync_effective_genres=False,
                 )
                 if wd_result is not None:
                     wd_outcome = wd_result["status"]
@@ -1329,6 +1642,23 @@ def _build_arg_parser():
     )
     parser.add_argument("--expected-target-sha", default=None)
     parser.add_argument("--expected-pilot-sha", default=None)
+    parser.add_argument(
+        "--write-pilot-manifest", default=None, metavar="PATH",
+        help=(
+            "Dry-run only: write the freshly-selected pilot as an immutable "
+            "JSON manifest to this explicit path (e.g. under scratchpad/). "
+            "No default location, no DB writes, no network."
+        ),
+    )
+    parser.add_argument(
+        "--pilot-manifest", default=None, metavar="PATH",
+        help=(
+            "Required for --execute-pilot: load the frozen pilot membership/"
+            "roles from this manifest file instead of reselecting from "
+            "current (execution-mutated) DB state. Execute mode fails "
+            "closed before any network access if this is missing."
+        ),
+    )
     return parser
 
 
@@ -1370,47 +1700,77 @@ def main(argv: list[str] | None = None) -> None:
             f"already_covered={plan.already_covered}"
         )
 
-        pilot = select_pilot(conn, target, size=args.pilot_size)
-        print(f"Pilot: {len(pilot.tconsts)} total titles")
-        print(
-            f"  matched controls ({len(pilot.matched_control_tconsts)}): "
-            f"{pilot.matched_control_tconsts}"
-        )
-        print(
-            f"  network-attempt titles ({len(pilot.network_attempt_tconsts)}): "
-            f"{pilot.network_attempt_tconsts}"
-        )
-        print(
-            f"  movie={pilot.movie_count} tvMovie={pilot.tvmovie_count} "
-            f"(unattempted tvMovie in network-attempt set: {pilot.unattempted_tvmovie_count})"
-        )
-        print(f"  vote bands: {pilot.vote_band_counts}")
-        print(f"  eras: {pilot.era_counts}")
-        print(f"  decades: {pilot.decade_counts}")
+        if args.execute_pilot:
+            # R4-2C.3A.3C.2B: execute mode NEVER reselects the pilot from
+            # current DB state (that state is exactly what pilot execution
+            # itself mutates) — it loads the frozen manifest instead. This
+            # is the whole fix; do not replace this branch with a
+            # select_pilot() call.
+            if not args.pilot_manifest:
+                raise SystemExit(
+                    "--execute-pilot requires --pilot-manifest — execute mode never "
+                    "reselects the pilot from current (execution-mutated) DB state"
+                )
+            try:
+                manifest = load_pilot_manifest(args.pilot_manifest)
+            except PilotManifestError as exc:
+                raise SystemExit(f"pilot manifest invalid, refusing to proceed: {exc}") from exc
+            exec_plan = plan_from_manifest_and_target(manifest, target)
+            print(f"Loaded pilot manifest: {args.pilot_manifest}")
+            print("Ordered pilot selection (role-tagged, from manifest):")
+            for t in exec_plan.matched_control_tconsts:
+                print(f"  CONTROL          {t}")
+            for t in exec_plan.network_attempt_tconsts:
+                print(f"  NETWORK_ATTEMPT  {t}")
+            print(f"Full pilot identity SHA-256 (from manifest): {exec_plan.pilot_identity_sha256}")
+            print(f"Network-attempt SHA-256 (from manifest): {exec_plan.network_attempt_sha256}")
+        else:
+            pilot = select_pilot(conn, target, size=args.pilot_size)
+            print(f"Pilot: {len(pilot.tconsts)} total titles")
+            print(
+                f"  matched controls ({len(pilot.matched_control_tconsts)}): "
+                f"{pilot.matched_control_tconsts}"
+            )
+            print(
+                f"  network-attempt titles ({len(pilot.network_attempt_tconsts)}): "
+                f"{pilot.network_attempt_tconsts}"
+            )
+            print(
+                f"  movie={pilot.movie_count} tvMovie={pilot.tvmovie_count} "
+                f"(unattempted tvMovie in network-attempt set: {pilot.unattempted_tvmovie_count})"
+            )
+            print(f"  vote bands: {pilot.vote_band_counts}")
+            print(f"  eras: {pilot.era_counts}")
+            print(f"  decades: {pilot.decade_counts}")
 
-        exec_plan = PilotExecutionPlan(
-            target_count=target.count,
-            target_movie_count=target.movie_count,
-            target_tvmovie_count=target.tvmovie_count,
-            target_sha256=target.sha256,
-            pilot_tconsts=pilot.tconsts,
-            network_attempt_tconsts=pilot.network_attempt_tconsts,
-            matched_control_tconsts=pilot.matched_control_tconsts,
-            pilot_identity_sha256=_pilot_identity_sha256(
-                target, pilot, size=args.pilot_size, seed=42,
-                tvmovie_quota=_MIN_TVMOVIE_QUOTA, max_matched_controls=_MAX_MATCHED_CONTROLS,
-            ),
-            network_attempt_sha256=_network_attempt_sha256(pilot),
-            profile_version=SEMANTIC_PROFILE_VERSION,
-            pilot_config={"size": args.pilot_size, "seed": 42},
-        )
-        print("Ordered pilot selection (role-tagged):")
-        for t in exec_plan.matched_control_tconsts:
-            print(f"  CONTROL          {t}")
-        for t in exec_plan.network_attempt_tconsts:
-            print(f"  NETWORK_ATTEMPT  {t}")
-        print(f"Full pilot identity SHA-256 (execute-mode authorization token): {exec_plan.pilot_identity_sha256}")
-        print(f"Network-attempt SHA-256 (audit-only, NOT an authorization token): {exec_plan.network_attempt_sha256}")
+            exec_plan = PilotExecutionPlan(
+                target_count=target.count,
+                target_movie_count=target.movie_count,
+                target_tvmovie_count=target.tvmovie_count,
+                target_sha256=target.sha256,
+                pilot_tconsts=pilot.tconsts,
+                network_attempt_tconsts=pilot.network_attempt_tconsts,
+                matched_control_tconsts=pilot.matched_control_tconsts,
+                pilot_identity_sha256=_pilot_identity_sha256(
+                    target, pilot, size=args.pilot_size, seed=42,
+                    tvmovie_quota=_MIN_TVMOVIE_QUOTA, max_matched_controls=_MAX_MATCHED_CONTROLS,
+                ),
+                network_attempt_sha256=_network_attempt_sha256(pilot),
+                profile_version=SEMANTIC_PROFILE_VERSION,
+                pilot_config={"size": args.pilot_size, "seed": 42},
+            )
+            print("Ordered pilot selection (role-tagged):")
+            for t in exec_plan.matched_control_tconsts:
+                print(f"  CONTROL          {t}")
+            for t in exec_plan.network_attempt_tconsts:
+                print(f"  NETWORK_ATTEMPT  {t}")
+            print(f"Full pilot identity SHA-256 (execute-mode authorization token): {exec_plan.pilot_identity_sha256}")
+            print(f"Network-attempt SHA-256 (audit-only, NOT an authorization token): {exec_plan.network_attempt_sha256}")
+
+            if args.write_pilot_manifest:
+                manifest = build_pilot_manifest(exec_plan)
+                write_pilot_manifest(manifest, args.write_pilot_manifest)
+                print(f"Wrote pilot manifest to: {args.write_pilot_manifest}")
 
         preflight = production_preflight(conn, db_path, target)
         print(f"Preflight: ok={preflight.ok} reasons={preflight.reasons}")

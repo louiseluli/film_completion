@@ -1598,6 +1598,48 @@ class TestEnrichTitleSemantic:
         )}
         assert "Action" in facets  # from titles.genres, IMDb canonical — untouched and still present
 
+    def test_default_still_syncs_effective_genres_unaffected_by_new_parameter(self, enrich_db):
+        """R4-2C.3A.3C.2B: sync_effective_genres defaults to True — every
+        existing/manual caller (not passing the new kwarg at all) must
+        see byte-identical behavior to before this parameter existed."""
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail_semantic", return_value=_tmdb_detail_semantic(999)),
+        ):
+            enrich.enrich_title_semantic(enrich_db, "tt0000001")  # no sync_effective_genres passed
+
+        n = enrich_db.execute(
+            "SELECT COUNT(*) FROM title_genres WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()[0]
+        assert n > 0, "default behavior (no kwarg) must still sync effective genres"
+
+    def test_sync_effective_genres_false_defers_the_projection(self, enrich_db):
+        """The pilot executor's actual contract: TMDB source data and
+        keywords are written normally; only the title_genres projection
+        is deferred."""
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail_semantic", return_value=_tmdb_detail_semantic(999)),
+        ):
+            result = enrich.enrich_title_semantic(enrich_db, "tt0000001", sync_effective_genres=False)
+
+        assert result["tmdb_id"] == 999, "source data must still be written"
+        row = enrich_db.execute(
+            "SELECT tmdb_id, overview, wikidata_id FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["tmdb_id"] == 999
+        assert row["overview"] == "A thrilling story about a hero."
+        assert row["wikidata_id"] == "Q12345"
+        kw = {r["keyword"] for r in enrich_db.execute(
+            "SELECT keyword FROM title_keywords WHERE tconst = ?", ("tt0000001",)
+        )}
+        assert kw == {"hero"}, "keywords must still be written when genre sync is deferred"
+
+        n = enrich_db.execute(
+            "SELECT COUNT(*) FROM title_genres WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()[0]
+        assert n == 0, "the effective-facet projection must be deferred, not written"
+
     def test_genuine_no_match_stores_blank_semantic_record(self, enrich_db):
         """A genuine no-match is a SUCCESSFUL /find response with an
         empty movie_results list — TMDB's /find always returns 200 for
@@ -1800,6 +1842,47 @@ class TestEnrichTitleWikidataSemantic:
             "SELECT status FROM title_wikidata_attempts WHERE tconst = ?", ("tt0000001",)
         ).fetchone()
         assert attempt_row["status"] == "success_with_genres"
+
+    def test_default_still_syncs_effective_genres_unaffected_by_new_parameter(self, wd_db):
+        """R4-2C.3A.3C.2B: default True, byte-identical to prior behavior
+        for every existing/manual caller."""
+        entity = {"claims": {"P136": [_wd_qid_claim("Q200092")]}}
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=entity),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value={"Q200092": "horror film"}),
+        ):
+            enrich.enrich_title_wikidata_semantic(wd_db, "tt0000001")  # no kwarg passed
+
+        n = wd_db.execute(
+            "SELECT COUNT(*) FROM title_genres WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()[0]
+        assert n > 0, "default behavior (no kwarg) must still sync effective genres"
+
+    def test_sync_effective_genres_false_defers_the_projection(self, wd_db):
+        """The pilot executor's actual contract: Wikidata source
+        (title_wikidata_genres) and attempt-state are written normally;
+        only the title_genres projection is deferred."""
+        entity = {"claims": {"P136": [_wd_qid_claim("Q200092")]}}
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=entity),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value={"Q200092": "horror film"}),
+        ):
+            result = enrich.enrich_title_wikidata_semantic(wd_db, "tt0000001", sync_effective_genres=False)
+
+        assert result["status"] == "success_with_genres"
+        genre_rows = wd_db.execute(
+            "SELECT genre_qid FROM title_wikidata_genres WHERE tconst = ?", ("tt0000001",)
+        ).fetchall()
+        assert [r[0] for r in genre_rows] == ["Q200092"], "source Wikidata genre rows must still be written"
+        attempt_row = wd_db.execute(
+            "SELECT status FROM title_wikidata_attempts WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert attempt_row["status"] == "success_with_genres", "attempt state must still be recorded"
+
+        n = wd_db.execute(
+            "SELECT COUNT(*) FROM title_genres WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()[0]
+        assert n == 0, "the effective-facet projection must be deferred, not written"
 
     def test_entity_with_zero_genres_records_success_no_genres(self, wd_db):
         with (

@@ -16,6 +16,7 @@ from pipeline.semantic_enrich import (
     FROZEN_TARGET_MOVIE_COUNT,
     FROZEN_TARGET_SHA256,
     FROZEN_TARGET_TVMOVIE_COUNT,
+    MANIFEST_VERSION,
     MAX_EXECUTABLE_PILOT_SIZE,
     TMDB_ATTEMPTED_NO_MATCH,
     TMDB_MATCHED,
@@ -23,23 +24,33 @@ from pipeline.semantic_enrich import (
     BatchPlan,
     PilotExecutionPlan,
     PilotExecutionResult,
+    PilotManifest,
+    PilotManifestError,
+    PilotManifestMember,
     PilotTitleResult,
     PreflightResult,
     SemanticTarget,
     TargetIdentityMismatchError,
+    _network_attempt_sha256_from_tconsts,
     _pilot_identity_sha256,
+    _pilot_identity_sha256_from_manifest,
     _repo_dev_server_processes,
     build_pilot_execution_plan,
+    build_pilot_manifest,
     discover_semantic_target,
     execute_pilot,
     execute_pilot_preflight,
+    load_pilot_manifest,
+    pilot_manifest_to_dict,
     plan_batch,
+    plan_from_manifest_and_target,
     plan_title,
     production_preflight,
     select_pilot,
     semantic_coverage,
     tmdb_attempt_state,
     verify_target_identity,
+    write_pilot_manifest,
 )
 from pipeline.wikidata_attempts import (
     WD_FAILED,
@@ -221,6 +232,246 @@ class TestVerifyTargetIdentity:
         )
         with pytest.raises(TargetIdentityMismatchError):
             verify_target_identity(target)
+
+
+class TestTargetSelfMutationFromSemanticWrites:
+    """R4-2C.3A.3C.2B §15: does enriching a pilot member's
+    `title_genres` (the semantic write's actual side effect, via
+    `sync_title_genres_for_title`) ever change `discover_semantic_target`'s
+    own membership/hash? Reasoning alone isn't good enough here — a
+    concrete mechanism exists and this fixture is built to trigger it:
+    `discover_semantic_target` unions each anchor's top-`fetch_n=10000`
+    (by numVotes) genre-matching candidates. A title that gains a NEW
+    genre (previously excluded from an anchor's genre_clauses match)
+    can newly enter that anchor's ranked window — and if the anchor's
+    window is already full (>=10000 qualifying candidates), the
+    newly-admitted title's higher vote count displaces the anchor's
+    previous LOWEST-voted candidate out of the LIMIT window entirely.
+    If that displaced title isn't reachable via any other anchor, the
+    union's *membership* changes even though its *count* can stay
+    identical — changing target.sha256."""
+
+    @pytest.fixture()
+    def displacement_db(self, in_memory_db):
+        """One anchor ("Fantasy" — deliberately not one of conftest's
+        default sample-title genres, so this fixture's mechanics aren't
+        contaminated by `in_memory_db`'s own pre-existing watched
+        anchors), exactly 10,000 Fantasy candidates (votes
+        90,001-100,000, so the anchor's fetch_n=10,000 window is
+        already saturated with zero slack), plus one title X with
+        genre "Mystery" only (also not a sample-title genre) and
+        votes=95,000 — high enough to unseat the lowest-voted Fantasy
+        candidate (votes=90,001) the moment X also matches "Fantasy",
+        but currently excluded by genre."""
+        conn = in_memory_db
+        conn.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES ('tt_anchor','Anchor','Anchor','movie',0,2000,NULL,100,'Fantasy',1)"
+        )
+        conn.execute("INSERT INTO title_genres (tconst, genre) VALUES ('tt_anchor', 'Fantasy')")
+
+        title_rows = []
+        rating_rows = []
+        genre_rows = []
+        feature_rows = []
+        for i in range(10000):
+            tconst = f"tt9{i:06d}"
+            votes = 100000 - i  # 100000 down to 90001, all unique
+            title_rows.append((tconst, tconst, tconst, "movie", 0, 2000, None, 100, "Fantasy", 0))
+            rating_rows.append((tconst, 7.0, votes))
+            genre_rows.append((tconst, "Fantasy"))
+            feature_rows.append((tconst, b"\x00"))
+        # X: genre Mystery only (excluded from anchor's Fantasy match
+        # today), votes=95000 (would unseat tt9009999, the lowest-voted
+        # Fantasy candidate at 90001, the instant X also matches
+        # "Fantasy").
+        title_rows.append(("tt_X", "X", "X", "movie", 0, 2000, None, 100, "Mystery", 0))
+        rating_rows.append(("tt_X", 7.0, 95000))
+        genre_rows.append(("tt_X", "Mystery"))
+        feature_rows.append(("tt_X", b"\x00"))
+
+        conn.executemany(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            title_rows,
+        )
+        conn.executemany(
+            "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, ?, ?)", rating_rows,
+        )
+        conn.executemany(
+            "INSERT INTO title_genres (tconst, genre) VALUES (?, ?)", genre_rows,
+        )
+        conn.executemany(
+            "INSERT INTO title_features (tconst, genre_vector) VALUES (?, ?)", feature_rows,
+        )
+        conn.commit()
+        return conn
+
+    def test_adding_a_matching_genre_to_a_non_member_can_displace_a_member(self, displacement_db):
+        """Baseline proof of the mechanism itself (not yet the pilot
+        scenario): before X has a Fantasy row, it's outside the target;
+        the lowest-voted Fantasy candidate (tt9009999, votes=90001) is
+        inside it. After X gains a Fantasy row (simulating what a
+        semantic write's effective-facet sync CAN do), X displaces
+        tt9009999 — same count, different membership, different SHA."""
+        before = discover_semantic_target(displacement_db)
+        assert "tt_X" not in before.tconsts
+        assert "tt9009999" in before.tconsts  # the lowest-voted (90001) Fantasy candidate
+
+        displacement_db.execute("INSERT INTO title_genres (tconst, genre) VALUES ('tt_X', 'Fantasy')")
+        displacement_db.commit()
+
+        after = discover_semantic_target(displacement_db)
+        # count is unchanged (X's admission exactly balances tt9009999's
+        # eviction) — this is precisely why count alone can't reveal drift.
+        assert after.count == before.count
+        assert "tt_X" in after.tconsts
+        assert "tt9009999" not in after.tconsts, "the lowest-voted member was displaced"
+        assert after.sha256 != before.sha256, (
+            "R4-2C.3A.3C.2B: CONFIRMED — a genre write to a non-member title can change "
+            "discover_semantic_target's membership and hash even when count is unchanged"
+        )
+
+    def test_semantic_enrichment_of_an_existing_target_member_does_not_self_displace_it(
+        self, displacement_db,
+    ):
+        """A title's own semantic enrichment never removes ITSELF from
+        the target — the displaced title is always some OTHER,
+        lower-ranked candidate, never the one that gained the genre (a
+        title's own vote count, which determines its LIMIT-window rank,
+        is never touched by semantic writes). NOTE (R4-2C.3A.3C.2B
+        controller correction): "M stays a member" does NOT imply "the
+        target stays unchanged" — see
+        TestPilotMemberCrossAnchorTargetMutation below, which proves the
+        actually dangerous case: an EXISTING member gaining a NEW
+        cross-anchor genre can still displace a DIFFERENT, unrelated
+        member, changing the target even though M itself never leaves."""
+        before = discover_semantic_target(displacement_db)
+        member = "tt9005000"  # an arbitrary existing Fantasy member, well inside the window
+        assert member in before.tconsts
+
+        # Simulate that member's semantic enrichment gaining an
+        # unrelated additional genre row — enrichment is additive-only,
+        # so a member can only ever gain genres, and its own vote count
+        # (the sole ranking factor) is never touched by it.
+        displacement_db.execute(
+            "INSERT INTO title_genres (tconst, genre) VALUES (?, 'Adventure')", (member,)
+        )
+        displacement_db.commit()
+
+        after = discover_semantic_target(displacement_db)
+        assert member in after.tconsts, "a title's OWN enrichment must never remove itself"
+
+
+class TestPilotMemberCrossAnchorTargetMutation:
+    """R4-2C.3A.3C.2B CONTROLLER CORRECTION §1: the dangerous case the
+    prior round's tests didn't cover. A pilot member M is already a
+    target member via anchor A (genre "Alpha"). M does NOT yet have
+    genre "Beta". Anchor B's ("Beta") candidate window is already
+    saturated at fetch_n=10,000, with a unique lowest-ranked member Y
+    reachable ONLY via B. When M's semantic enrichment adds genre
+    "Beta" to its effective facets, M newly qualifies for anchor B's
+    window too — and since M was ALREADY counted in the union (via A),
+    M's admission to B's window doesn't grow the union; it just
+    displaces Y (the previous lowest-ranked member of B's window) with
+    no replacement. Y disappears from the target entirely: the union
+    *shrinks by exactly one*, membership changes, and the SHA changes
+    — even though M, the enriched title, never left the target for even
+    an instant. "M stays a member" does not imply "the target is
+    unchanged"."""
+
+    @pytest.fixture()
+    def cross_anchor_db(self, in_memory_db):
+        conn = in_memory_db
+        # Two anchors with non-colliding genres (conftest's sample
+        # titles use Action/Drama/Comedy/Romance/Horror/Thriller/Sci-Fi).
+        conn.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES ('tt_anchor_a','AnchorA','AnchorA','movie',0,2000,NULL,100,'Alpha',1)"
+        )
+        conn.execute("INSERT INTO title_genres (tconst, genre) VALUES ('tt_anchor_a', 'Alpha')")
+        conn.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES ('tt_anchor_b','AnchorB','AnchorB','movie',0,2000,NULL,100,'Beta',1)"
+        )
+        conn.execute("INSERT INTO title_genres (tconst, genre) VALUES ('tt_anchor_b', 'Beta')")
+
+        # M: pilot member, already in the target via anchor A ("Alpha")
+        # only. High votes (95000) so that, the instant it also matches
+        # "Beta", it outranks Y (the current bottom of B's saturated
+        # window) and displaces it.
+        conn.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES ('tt_M','M','M','movie',0,2000,NULL,100,'Alpha',0)"
+        )
+        conn.execute("INSERT INTO ratings (tconst, averageRating, numVotes) VALUES ('tt_M', 7.0, 95000)")
+        conn.execute("INSERT INTO title_genres (tconst, genre) VALUES ('tt_M', 'Alpha')")
+        conn.execute("INSERT INTO title_features (tconst, genre_vector) VALUES ('tt_M', ?)", (b"\x00",))
+
+        # B's window: exactly 10,000 "Beta" candidates, votes
+        # 90,001-100,000 (fully saturated, zero slack). tt_B0009999 is
+        # the unique lowest-voted (90,001) — Y, reachable only via B.
+        title_rows, rating_rows, genre_rows, feature_rows = [], [], [], []
+        for i in range(10000):
+            tconst = f"tt_B{i:07d}"
+            votes = 100000 - i
+            title_rows.append((tconst, tconst, tconst, "movie", 0, 2000, None, 100, "Beta", 0))
+            rating_rows.append((tconst, 7.0, votes))
+            genre_rows.append((tconst, "Beta"))
+            feature_rows.append((tconst, b"\x00"))
+        conn.executemany(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            title_rows,
+        )
+        conn.executemany(
+            "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, ?, ?)", rating_rows,
+        )
+        conn.executemany("INSERT INTO title_genres (tconst, genre) VALUES (?, ?)", genre_rows)
+        conn.executemany(
+            "INSERT INTO title_features (tconst, genre_vector) VALUES (?, ?)", feature_rows,
+        )
+        conn.commit()
+        return conn
+
+    def test_existing_member_gaining_cross_anchor_genre_displaces_a_different_member(
+        self, cross_anchor_db,
+    ):
+        y_tconst = "tt_B0009999"  # votes=90001, the lowest-ranked, unique to B's window
+
+        before = discover_semantic_target(cross_anchor_db)
+        assert "tt_M" in before.tconsts, "M must already be a member via anchor A"
+        assert y_tconst in before.tconsts, "Y must already be a member via anchor B"
+
+        # Simulate M's semantic enrichment adding the "Beta" effective
+        # facet (e.g. a Wikidata-mapped genre TMDB/Wikidata newly
+        # supplies) — M keeps "Alpha" too; this is purely additive.
+        cross_anchor_db.execute("INSERT INTO title_genres (tconst, genre) VALUES ('tt_M', 'Beta')")
+        cross_anchor_db.commit()
+
+        after = discover_semantic_target(cross_anchor_db)
+
+        assert "tt_M" in after.tconsts, "M (the enriched title) never left the target — that's not the danger"
+        assert y_tconst not in after.tconsts, (
+            "Y (a completely different, unrelated title) was displaced from B's "
+            "saturated window because M's admission there didn't grow the union — "
+            "M was already counted via A"
+        )
+        assert after.count == before.count - 1, (
+            "the union SHRANK by exactly one: M's cross-anchor admission added no new "
+            "slot (already present via A), so Y disappeared with no replacement"
+        )
+        assert after.sha256 != before.sha256, (
+            "R4-2C.3A.3C.2B CONTROLLER CORRECTION: CONFIRMED — an EXISTING pilot member "
+            "gaining a new cross-anchor genre changes the target's membership and hash "
+            "even though the member itself is never removed"
+        )
 
 
 class TestTmdbAttemptState:
@@ -888,6 +1139,45 @@ class TestCLIDryRun:
         after = db_path.stat().st_mtime
         assert before == after, "dry-run must not modify the DB file"
 
+    def test_write_pilot_manifest_real_cli_path(self, target_db, tmp_path):
+        """R4-2C.3A.3C.2B CONTROLLER CORRECTION §13: the real
+        `--write-pilot-manifest` CLI surface, not the scratch helper
+        script used to generate the previous evidence — dry-run only
+        (no --execute-pilot), no HTTP, no DB writes; the manifest file
+        is the only side effect."""
+        import pipeline.semantic_enrich as se_module
+        from pipeline.semantic_enrich import main
+
+        _ensure_semantic_columns(target_db)
+        target_db.commit()
+        db_path = tmp_path / "write_manifest_test.db"
+        disk_conn = sqlite3.connect(str(db_path))
+        target_db.backup(disk_conn)
+        disk_conn.close()
+        db_mtime_before = db_path.stat().st_mtime
+
+        manifest_path = tmp_path / "written_pilot.json"
+
+        def boom(*a, **kw):
+            raise AssertionError("dry-run manifest-write must never call TMDB/Wikidata")
+
+        with (
+            mock.patch.object(se_module, "verify_target_identity", return_value=None),
+            mock.patch("pipeline.enrich.tmdb_find_by_imdb", side_effect=boom),
+            mock.patch("pipeline.enrich.wikidata_get_entity", side_effect=boom),
+        ):
+            main(["--db-path", str(db_path), "--write-pilot-manifest", str(manifest_path)])
+
+        assert db_path.stat().st_mtime == db_mtime_before, "manifest write must not touch the DB file"
+        assert manifest_path.exists()
+
+        loaded = load_pilot_manifest(str(manifest_path))
+        assert loaded.manifest_version == MANIFEST_VERSION
+        assert loaded.semantic_profile_version == "semantic-only@1"
+        assert len(loaded.members) > 0
+        # Identity self-consistency already re-verified inside
+        # load_pilot_manifest itself (it would have raised otherwise).
+
 
 class TestCLIInterruptVisibility:
     """R4-2C.3A.3C.2A FINAL CORRECTION §13-14: the internal
@@ -918,6 +1208,19 @@ class TestCLIInterruptVisibility:
             wikidata_failed=0, wikidata_blocked_no_id=0, wikidata_skipped_existing=0,
         )
 
+    def _fake_manifest(self):
+        return PilotManifest(
+            manifest_version="pilot-manifest@1", semantic_profile_version="semantic-only@1",
+            target_sha256="irrelevant-for-this-test", pilot_size=30, seed=42,
+            tvmovie_quota=5, max_matched_controls=2,
+            members=(
+                PilotManifestMember(tconst="tt_ctrl1", role="control"),
+                PilotManifestMember(tconst="tt_net1", role="network_attempt"),
+            ),
+            pilot_identity_sha256="irrelevant-for-this-test",
+            network_attempt_sha256="irrelevant-for-this-test",
+        )
+
     def test_interrupted_execution_prints_banner_and_exits_130(self, target_db, tmp_path, capsys):
         import pipeline.semantic_enrich as se_module
         from pipeline.semantic_enrich import main
@@ -926,6 +1229,7 @@ class TestCLIInterruptVisibility:
 
         with (
             mock.patch.object(se_module, "verify_target_identity", return_value=None),
+            mock.patch.object(se_module, "load_pilot_manifest", return_value=self._fake_manifest()),
             mock.patch.object(
                 se_module, "execute_pilot_preflight",
                 return_value=PreflightResult(ok=True, reasons=()),
@@ -935,6 +1239,7 @@ class TestCLIInterruptVisibility:
             with pytest.raises(SystemExit) as exc_info:
                 main([
                     "--db-path", str(db_path), "--execute-pilot",
+                    "--pilot-manifest", str(tmp_path / "unused.json"),
                     "--expected-target-sha", "irrelevant", "--expected-pilot-sha", "irrelevant",
                 ])
 
@@ -950,6 +1255,7 @@ class TestCLIInterruptVisibility:
 
         with (
             mock.patch.object(se_module, "verify_target_identity", return_value=None),
+            mock.patch.object(se_module, "load_pilot_manifest", return_value=self._fake_manifest()),
             mock.patch.object(
                 se_module, "execute_pilot_preflight",
                 return_value=PreflightResult(ok=True, reasons=()),
@@ -958,12 +1264,36 @@ class TestCLIInterruptVisibility:
         ):
             main([
                 "--db-path", str(db_path), "--execute-pilot",
+                "--pilot-manifest", str(tmp_path / "unused.json"),
                 "--expected-target-sha", "irrelevant", "--expected-pilot-sha", "irrelevant",
             ])  # must complete normally — no SystemExit at all
 
         out = capsys.readouterr().out
         assert "INTERRUPTED" not in out
         assert "interrupted=False" in out
+
+    def test_execute_pilot_without_manifest_flag_fails_closed(self, target_db, tmp_path):
+        """The missing-manifest fail-closed check itself — no mocking of
+        load_pilot_manifest needed since it should never even be called."""
+        import pipeline.semantic_enrich as se_module
+        from pipeline.semantic_enrich import main
+
+        db_path = self._persist(target_db, tmp_path, "no_manifest_test.db")
+
+        with (
+            mock.patch.object(se_module, "verify_target_identity", return_value=None),
+            mock.patch.object(
+                se_module, "load_pilot_manifest",
+                side_effect=AssertionError("must not be called without --pilot-manifest"),
+            ),
+        ):
+            with pytest.raises(SystemExit) as exc_info:
+                main([
+                    "--db-path", str(db_path), "--execute-pilot",
+                    "--expected-target-sha", "irrelevant", "--expected-pilot-sha", "irrelevant",
+                ])
+
+        assert "--pilot-manifest" in str(exc_info.value)
 
 
 class TestRepoDevServerProcesses:
@@ -1197,6 +1527,926 @@ class TestBuildPilotExecutionPlan:
             fake_target, fake_pilot, size=10, seed=1, tvmovie_quota=5, max_matched_controls=2,
         )
         assert plan.network_attempt_sha256 == se_module._network_attempt_sha256(fake_pilot)
+
+
+def _semantic_find_result(tmdb_id: int) -> dict:
+    return {"movie_results": [{"id": tmdb_id}]}
+
+
+def _semantic_detail(tmdb_id: int, *, wikidata_id: str | None = None) -> dict:
+    return {
+        "id": tmdb_id, "overview": "A thrilling story.", "tagline": "Nothing is as it seems.",
+        "genres": [{"name": "Action"}], "origin_country": ["US"], "original_language": "en",
+        "external_ids": {"wikidata_id": wikidata_id}, "keywords": {"keywords": []},
+    }
+
+
+class TestEndToEndCliResume:
+    """R4-2C.3A.3C.2B §11, §13, §14: the critical regression the prior
+    resume tests didn't cover — the REAL `main()`/CLI execute branch,
+    invoked TWICE (or three times) against a persisted temp DB and a
+    real manifest FILE on disk, not merely `execute_pilot(plan)` called
+    directly. `discover_semantic_target` is mocked to return the frozen
+    constants (so both `verify_target_identity`, run for real, and
+    `execute_pilot_preflight`'s own hardcoded frozen-target check pass)
+    — the manifest's membership, not target.tconsts, is what actually
+    drives which titles get processed."""
+
+    def _build_db(self, tmp_path, name):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript("""
+            CREATE TABLE titles (
+                tconst TEXT PRIMARY KEY, primaryTitle TEXT, originalTitle TEXT,
+                titleType TEXT, isAdult INTEGER, startYear INTEGER, endYear INTEGER,
+                runtimeMinutes INTEGER, genres TEXT, isWatched INTEGER DEFAULT 0
+            );
+            CREATE TABLE ratings (tconst TEXT PRIMARY KEY, averageRating REAL, numVotes INTEGER);
+            CREATE TABLE title_genres (tconst TEXT NOT NULL, genre TEXT NOT NULL, PRIMARY KEY (tconst, genre));
+            CREATE TABLE title_enrichment (
+                tconst TEXT PRIMARY KEY, tmdb_id INTEGER, overview TEXT, tagline TEXT,
+                tmdb_genres TEXT, origin_country TEXT, original_language TEXT,
+                wikidata_id TEXT, composite_rating REAL, enriched_at TEXT
+            );
+            CREATE TABLE title_keywords (
+                tconst TEXT NOT NULL, keyword_id INTEGER NOT NULL, keyword TEXT NOT NULL,
+                PRIMARY KEY (tconst, keyword_id)
+            );
+            CREATE TABLE title_wikidata_genres (tconst TEXT, genre_qid TEXT, genre_label TEXT);
+            CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT);
+            INSERT INTO schema_version (version, applied_at) VALUES (6, datetime('now'));
+        """)
+        apply_wikidata_attempts_schema(conn)
+
+        conn.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, isAdult, "
+            "startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES ('tt_ctrl','Ctrl','Ctrl','movie',0,2000,NULL,100,'Drama',0)"
+        )
+        conn.execute("INSERT INTO title_enrichment (tconst, tmdb_id) VALUES ('tt_ctrl', 555)")
+
+        for tconst in ("tt_a", "tt_b", "tt_c"):
+            conn.execute(
+                "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, isAdult, "
+                "startYear, endYear, runtimeMinutes, genres, isWatched) "
+                "VALUES (?,?,?,?,0,2000,NULL,100,'Drama',0)",
+                (tconst, tconst, tconst, "movie"),
+            )
+        conn.commit()
+
+        db_path = tmp_path / name
+        disk_conn = sqlite3.connect(str(db_path))
+        conn.backup(disk_conn)
+        disk_conn.close()
+        conn.close()
+        return db_path
+
+    def _build_manifest_file(
+        self, tmp_path, name, *, network_tconsts, control_tconsts=("tt_ctrl",),
+        size=4, seed=42, tvmovie_quota=0, max_matched_controls=1,
+    ):
+        members = tuple(PilotManifestMember(t, "control") for t in control_tconsts) + tuple(
+            PilotManifestMember(t, "network_attempt") for t in network_tconsts
+        )
+        draft = PilotManifest(
+            manifest_version=MANIFEST_VERSION, semantic_profile_version="semantic-only@1",
+            target_sha256=FROZEN_TARGET_SHA256, pilot_size=size, seed=seed,
+            tvmovie_quota=tvmovie_quota, max_matched_controls=max_matched_controls,
+            members=members, pilot_identity_sha256="", network_attempt_sha256="",
+        )
+        full_sha = _pilot_identity_sha256_from_manifest(draft)
+        network_sha = _network_attempt_sha256_from_tconsts(tuple(network_tconsts))
+        manifest = PilotManifest(
+            manifest_version=draft.manifest_version, semantic_profile_version=draft.semantic_profile_version,
+            target_sha256=draft.target_sha256, pilot_size=draft.pilot_size, seed=draft.seed,
+            tvmovie_quota=draft.tvmovie_quota, max_matched_controls=draft.max_matched_controls,
+            members=draft.members, pilot_identity_sha256=full_sha, network_attempt_sha256=network_sha,
+        )
+        path = tmp_path / name
+        write_pilot_manifest(manifest, str(path))
+        return path, manifest
+
+    def _build_cross_anchor_db(self, tmp_path, name):
+        """Same cross-anchor mechanism as
+        TestExecutePilotTargetStability/TestPilotMemberCrossAnchorTargetMutation
+        (anchor A "Alpha" / anchor B "Beta" saturated at fetch_n=10,000),
+        plus the full enrich schema, persisted to a real file so the
+        REAL CLI's own `sqlite3.connect` calls can open it. tt_M carries
+        the cross-anchor risk (already a member via A, would displace a
+        different member if it ever gained "Beta"); tt_C is an ordinary
+        second network title with no special risk, used for the
+        interrupt/resume mechanics."""
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript("""
+            CREATE TABLE titles (
+                tconst TEXT PRIMARY KEY, primaryTitle TEXT, originalTitle TEXT,
+                titleType TEXT, isAdult INTEGER, startYear INTEGER, endYear INTEGER,
+                runtimeMinutes INTEGER, genres TEXT, isWatched INTEGER DEFAULT 0
+            );
+            CREATE TABLE ratings (tconst TEXT PRIMARY KEY, averageRating REAL, numVotes INTEGER);
+            CREATE TABLE title_genres (tconst TEXT NOT NULL, genre TEXT NOT NULL, PRIMARY KEY (tconst, genre));
+            CREATE TABLE title_features (tconst TEXT PRIMARY KEY, genre_vector BLOB);
+            CREATE TABLE title_enrichment (
+                tconst TEXT PRIMARY KEY, tmdb_id INTEGER, overview TEXT, tagline TEXT,
+                tmdb_genres TEXT, origin_country TEXT, original_language TEXT,
+                wikidata_id TEXT, composite_rating REAL, enriched_at TEXT
+            );
+            CREATE TABLE title_keywords (
+                tconst TEXT NOT NULL, keyword_id INTEGER NOT NULL, keyword TEXT NOT NULL,
+                PRIMARY KEY (tconst, keyword_id)
+            );
+            CREATE TABLE title_wikidata_genres (tconst TEXT, genre_qid TEXT, genre_label TEXT);
+            CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT);
+            INSERT INTO schema_version (version, applied_at) VALUES (6, datetime('now'));
+        """)
+        apply_wikidata_attempts_schema(conn)
+
+        conn.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES ('tt_anchor_a','AnchorA','AnchorA','movie',0,2000,NULL,100,'Alpha',1)"
+        )
+        conn.execute("INSERT INTO title_genres (tconst, genre) VALUES ('tt_anchor_a', 'Alpha')")
+        conn.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES ('tt_anchor_b','AnchorB','AnchorB','movie',0,2000,NULL,100,'Beta',1)"
+        )
+        conn.execute("INSERT INTO title_genres (tconst, genre) VALUES ('tt_anchor_b', 'Beta')")
+
+        for tconst, votes in (("tt_M", 95000), ("tt_C", 10000)):
+            conn.execute(
+                "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+                "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+                "VALUES (?,?,?,?,0,2000,NULL,100,'Alpha',0)",
+                (tconst, tconst, tconst, "movie"),
+            )
+            conn.execute(
+                "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, 7.0, ?)", (tconst, votes),
+            )
+            conn.execute("INSERT INTO title_genres (tconst, genre) VALUES (?, 'Alpha')", (tconst,))
+            conn.execute("INSERT INTO title_features (tconst, genre_vector) VALUES (?, ?)", (tconst, b"\x00"))
+
+        title_rows, rating_rows, genre_rows, feature_rows = [], [], [], []
+        for i in range(10000):
+            tconst = f"tt_B{i:07d}"
+            votes = 100000 - i
+            title_rows.append((tconst, tconst, tconst, "movie", 0, 2000, None, 100, "Beta", 0))
+            rating_rows.append((tconst, 7.0, votes))
+            genre_rows.append((tconst, "Beta"))
+            feature_rows.append((tconst, b"\x00"))
+        conn.executemany(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            title_rows,
+        )
+        conn.executemany(
+            "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, ?, ?)", rating_rows,
+        )
+        conn.executemany("INSERT INTO title_genres (tconst, genre) VALUES (?, ?)", genre_rows)
+        conn.executemany(
+            "INSERT INTO title_features (tconst, genre_vector) VALUES (?, ?)", feature_rows,
+        )
+        conn.commit()
+
+        db_path = tmp_path / name
+        disk_conn = sqlite3.connect(str(db_path))
+        conn.backup(disk_conn)
+        disk_conn.close()
+        conn.close()
+        return db_path
+
+    def test_interrupted_then_resumed_with_real_unmocked_target_check(self, tmp_path, monkeypatch):
+        """R4-2C.3A.3C.2B CONTROLLER CORRECTION §8: strengthens the
+        original resume test — `discover_semantic_target` is REAL here,
+        never mocked. Only the FROZEN_TARGET_* constants are narrowly
+        patched to this fixture's own real, precomputed target identity
+        (the same technique the frozen-target contract itself uses,
+        applied to a synthetic fixture instead of the real 47,625-title
+        production universe). Proves BOTH manifest-membership stability
+        AND real target-authorization stability across a genuine
+        interrupt + resume, using a fixture where target drift would be
+        structurally possible if sync ever ran."""
+        import pipeline.semantic_enrich as se_module
+
+        db_path = self._build_cross_anchor_db(tmp_path, "cross_anchor_e2e.db")
+
+        # Precompute this fixture's own real, deterministic target and
+        # adopt it as "the frozen constants" for the duration of this
+        # test only — verify_target_identity and
+        # execute_pilot_preflight's hardcoded checks then run for real,
+        # unmocked, against it.
+        probe_conn = sqlite3.connect(str(db_path))
+        probe_conn.row_factory = sqlite3.Row
+        real_target = discover_semantic_target(probe_conn)
+        probe_conn.close()
+        assert "tt_M" in real_target.tconsts
+        assert "tt_C" in real_target.tconsts
+
+        monkeypatch.setattr(se_module, "FROZEN_TARGET_COUNT", real_target.count)
+        monkeypatch.setattr(se_module, "FROZEN_TARGET_MOVIE_COUNT", real_target.movie_count)
+        monkeypatch.setattr(se_module, "FROZEN_TARGET_TVMOVIE_COUNT", real_target.tvmovie_count)
+        monkeypatch.setattr(se_module, "FROZEN_TARGET_SHA256", real_target.sha256)
+        monkeypatch.setattr(se_module, "_external_db_handle_reasons", lambda db_path: [])
+        monkeypatch.setattr(se_module, "_disk_space_reasons", lambda db_path: [])
+        monkeypatch.setattr(se_module, "_current_repo_dev_server_processes", lambda repo_path: ())
+
+        manifest_path, manifest = self._build_manifest_file(
+            tmp_path, "cross_anchor_pilot.json",
+            network_tconsts=("tt_M", "tt_C"), control_tconsts=(),
+        )
+        # The manifest was built against FROZEN_TARGET_SHA256 (the real
+        # constant at import time) via the helper's default — override
+        # its target_sha256 to this fixture's real value and recompute
+        # its own self-consistent hashes accordingly.
+        object.__setattr__(manifest, "target_sha256", real_target.sha256)
+        recomputed_full = _pilot_identity_sha256_from_manifest(manifest)
+        object.__setattr__(manifest, "pilot_identity_sha256", recomputed_full)
+        write_pilot_manifest(manifest, str(manifest_path))
+
+        cli_args = [
+            "--db-path", str(db_path), "--execute-pilot",
+            "--pilot-manifest", str(manifest_path),
+            "--expected-target-sha", real_target.sha256,
+            "--expected-pilot-sha", manifest.pilot_identity_sha256,
+        ]
+
+        def find_side_run1(tconst):
+            if tconst == "tt_M":
+                return _semantic_find_result(701)
+            if tconst == "tt_C":
+                raise KeyboardInterrupt()
+            raise AssertionError(f"unexpected tconst {tconst}")
+
+        from pipeline.semantic_enrich import main
+
+        with (
+            mock.patch("pipeline.enrich.tmdb_find_by_imdb", side_effect=find_side_run1),
+            mock.patch(
+                "pipeline.enrich.tmdb_movie_detail_semantic",
+                return_value=_semantic_detail(701, wikidata_id="Q_M"),
+            ),
+            mock.patch(
+                "pipeline.enrich.wikidata_get_entity",
+                return_value={"claims": {"P136": [{"mainsnak": {
+                    "datatype": "wikibase-item", "datavalue": {"value": {"id": "Q_BETA"}},
+                }}]}},
+            ),
+            mock.patch("pipeline.enrich.wikidata_get_labels", return_value={"Q_BETA": "beta genre"}),
+        ):
+            with pytest.raises(SystemExit) as exc_info:
+                main(cli_args)
+        assert exc_info.value.code == 130
+
+        check_conn = sqlite3.connect(str(db_path))
+        check_conn.row_factory = sqlite3.Row
+        target_after_interrupt = discover_semantic_target(check_conn)
+        check_conn.close()
+        assert target_after_interrupt.sha256 == real_target.sha256, (
+            "the REAL target must be byte-identical immediately after the interrupted "
+            "run's partial writes (sync_effective_genres=False held even mid-batch)"
+        )
+
+        def find_side_run2(tconst):
+            if tconst == "tt_C":
+                return _semantic_find_result(702)
+            raise AssertionError(f"tt_M must not be re-called on resume, got {tconst}")
+
+        with (
+            mock.patch("pipeline.enrich.tmdb_find_by_imdb", side_effect=find_side_run2),
+            mock.patch(
+                "pipeline.enrich.tmdb_movie_detail_semantic",
+                return_value=_semantic_detail(702),
+            ),
+        ):
+            main(cli_args)  # must complete normally: real target gate passes on resume
+
+        check_conn = sqlite3.connect(str(db_path))
+        check_conn.row_factory = sqlite3.Row
+        row_m = check_conn.execute("SELECT tmdb_id FROM title_enrichment WHERE tconst='tt_M'").fetchone()
+        row_c = check_conn.execute("SELECT tmdb_id FROM title_enrichment WHERE tconst='tt_C'").fetchone()
+        target_final = discover_semantic_target(check_conn)
+        check_conn.close()
+        assert row_m["tmdb_id"] == 701, "M unchanged from run 1"
+        assert row_c["tmdb_id"] == 702, "C completed on the resumed run"
+        assert target_final.sha256 == real_target.sha256, (
+            "the REAL target is still byte-identical after full completion"
+        )
+
+    def test_interrupted_then_resumed_end_to_end(self, tmp_path):
+        """§11: A matches+succeeds, B genuinely no-matches, C is
+        interrupted before it's ever attempted. CLI exits 130. A SECOND
+        real CLI invocation with the SAME manifest file and SAME
+        expected hashes must: pass preflight, leave A/B untouched, and
+        only call the network for C."""
+        import pipeline.semantic_enrich as se_module
+        from pipeline.semantic_enrich import main
+
+        db_path = self._build_db(tmp_path, "resume_e2e.db")
+        manifest_path, manifest = self._build_manifest_file(
+            tmp_path, "pilot.json", network_tconsts=("tt_a", "tt_b", "tt_c"),
+        )
+        cli_args = [
+            "--db-path", str(db_path), "--execute-pilot",
+            "--pilot-manifest", str(manifest_path),
+            "--expected-target-sha", FROZEN_TARGET_SHA256,
+            "--expected-pilot-sha", manifest.pilot_identity_sha256,
+        ]
+
+        def find_side_run1(tconst):
+            if tconst == "tt_a":
+                return _semantic_find_result(101)
+            if tconst == "tt_b":
+                return {"movie_results": []}
+            if tconst == "tt_c":
+                raise KeyboardInterrupt()
+            raise AssertionError(f"unexpected tconst {tconst}")
+
+        with (
+            mock.patch.object(se_module, "discover_semantic_target", return_value=SemanticTarget(
+                tconsts=(), count=FROZEN_TARGET_COUNT, movie_count=FROZEN_TARGET_MOVIE_COUNT,
+                tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT, sha256=FROZEN_TARGET_SHA256,
+            )),
+            mock.patch.object(se_module, "_external_db_handle_reasons", return_value=[]),
+            mock.patch.object(se_module, "_disk_space_reasons", return_value=[]),
+            mock.patch.object(se_module, "_current_repo_dev_server_processes", return_value=()),
+            mock.patch("pipeline.enrich.tmdb_find_by_imdb", side_effect=find_side_run1),
+            mock.patch("pipeline.enrich.tmdb_movie_detail_semantic", return_value=_semantic_detail(101)),
+        ):
+            with pytest.raises(SystemExit) as exc_info:
+                main(cli_args)
+        assert exc_info.value.code == 130
+
+        check_conn = sqlite3.connect(str(db_path))
+        check_conn.row_factory = sqlite3.Row
+        row_a = check_conn.execute("SELECT tmdb_id FROM title_enrichment WHERE tconst='tt_a'").fetchone()
+        row_b = check_conn.execute("SELECT tmdb_id FROM title_enrichment WHERE tconst='tt_b'").fetchone()
+        row_c = check_conn.execute("SELECT * FROM title_enrichment WHERE tconst='tt_c'").fetchone()
+        check_conn.close()
+        assert row_a is not None and row_a["tmdb_id"] == 101, "A must be durably matched"
+        assert row_b is not None and row_b["tmdb_id"] is None, "B must be durably no-matched"
+        assert row_c is None, "C was never reached — must remain fully unattempted"
+
+        def find_side_run2(tconst):
+            if tconst == "tt_c":
+                return _semantic_find_result(103)
+            raise AssertionError(f"A/B must not be re-called on resume, got {tconst}")
+
+        with (
+            mock.patch.object(se_module, "discover_semantic_target", return_value=SemanticTarget(
+                tconsts=(), count=FROZEN_TARGET_COUNT, movie_count=FROZEN_TARGET_MOVIE_COUNT,
+                tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT, sha256=FROZEN_TARGET_SHA256,
+            )),
+            mock.patch.object(se_module, "_external_db_handle_reasons", return_value=[]),
+            mock.patch.object(se_module, "_disk_space_reasons", return_value=[]),
+            mock.patch.object(se_module, "_current_repo_dev_server_processes", return_value=()),
+            mock.patch("pipeline.enrich.tmdb_find_by_imdb", side_effect=find_side_run2),
+            mock.patch("pipeline.enrich.tmdb_movie_detail_semantic", return_value=_semantic_detail(103)),
+        ):
+            main(cli_args)  # must complete normally, no SystemExit
+
+        check_conn = sqlite3.connect(str(db_path))
+        check_conn.row_factory = sqlite3.Row
+        row_a2 = check_conn.execute("SELECT tmdb_id FROM title_enrichment WHERE tconst='tt_a'").fetchone()
+        row_b2 = check_conn.execute("SELECT tmdb_id FROM title_enrichment WHERE tconst='tt_b'").fetchone()
+        row_c2 = check_conn.execute("SELECT tmdb_id FROM title_enrichment WHERE tconst='tt_c'").fetchone()
+        check_conn.close()
+        assert row_a2["tmdb_id"] == 101, "A unchanged from run 1"
+        assert row_b2["tmdb_id"] is None, "B unchanged from run 1"
+        assert row_c2["tmdb_id"] == 103, "C completed on the resumed run"
+
+    def test_tmdb_transport_failure_resumed_without_retry_flag(self, tmp_path):
+        """§13: a manifest-backed network title whose first attempt is a
+        transport/API failure (find returns None) must be retried
+        automatically on the next CLI invocation with the SAME manifest
+        — no --retry-tmdb-no-match needed, since it was never durably
+        recorded as a no-match in the first place."""
+        import pipeline.semantic_enrich as se_module
+        from pipeline.semantic_enrich import main
+
+        db_path = self._build_db(tmp_path, "tmdb_failure_resume.db")
+        manifest_path, manifest = self._build_manifest_file(
+            tmp_path, "pilot_single.json", network_tconsts=("tt_a",),
+        )
+        cli_args = [
+            "--db-path", str(db_path), "--execute-pilot",
+            "--pilot-manifest", str(manifest_path),
+            "--expected-target-sha", FROZEN_TARGET_SHA256,
+            "--expected-pilot-sha", manifest.pilot_identity_sha256,
+        ]
+        fake_target = SemanticTarget(
+            tconsts=(), count=FROZEN_TARGET_COUNT, movie_count=FROZEN_TARGET_MOVIE_COUNT,
+            tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT, sha256=FROZEN_TARGET_SHA256,
+        )
+
+        with (
+            mock.patch.object(se_module, "discover_semantic_target", return_value=fake_target),
+            mock.patch.object(se_module, "_external_db_handle_reasons", return_value=[]),
+            mock.patch.object(se_module, "_disk_space_reasons", return_value=[]),
+            mock.patch.object(se_module, "_current_repo_dev_server_processes", return_value=()),
+            mock.patch("pipeline.enrich.tmdb_find_by_imdb", return_value=None),
+        ):
+            main(cli_args)  # a transport failure alone is not interrupted or fatal
+
+        check_conn = sqlite3.connect(str(db_path))
+        row = check_conn.execute("SELECT * FROM title_enrichment WHERE tconst='tt_a'").fetchone()
+        check_conn.close()
+        assert row is None, "a transport failure must not create a durable row"
+
+        with (
+            mock.patch.object(se_module, "discover_semantic_target", return_value=fake_target),
+            mock.patch.object(se_module, "_external_db_handle_reasons", return_value=[]),
+            mock.patch.object(se_module, "_disk_space_reasons", return_value=[]),
+            mock.patch.object(se_module, "_current_repo_dev_server_processes", return_value=()),
+            mock.patch("pipeline.enrich.tmdb_find_by_imdb", return_value=_semantic_find_result(201)),
+            mock.patch("pipeline.enrich.tmdb_movie_detail_semantic", return_value=_semantic_detail(201)),
+        ):
+            main(cli_args)  # no --retry-tmdb-no-match passed
+
+        check_conn = sqlite3.connect(str(db_path))
+        check_conn.row_factory = sqlite3.Row
+        row2 = check_conn.execute("SELECT tmdb_id FROM title_enrichment WHERE tconst='tt_a'").fetchone()
+        check_conn.close()
+        assert row2["tmdb_id"] == 201, "the transport-failed title must be retried automatically"
+
+    def test_wikidata_failed_resumed_only_with_retry_flag(self, tmp_path):
+        """§14: TMDB already matched (with a wikidata_id); Wikidata
+        fetch fails. Default resume: both skipped. Resume with
+        --retry-wikidata-failed: only Wikidata is retried. Full manifest
+        identity is unchanged throughout — no reselection anywhere."""
+        import pipeline.semantic_enrich as se_module
+        from pipeline.semantic_enrich import main
+
+        db_path = self._build_db(tmp_path, "wikidata_failed_resume.db")
+        # Pre-seed tt_a as already TMDB-matched with a wikidata_id, so
+        # this scenario starts exactly at "TMDB done, Wikidata pending".
+        seed_conn = sqlite3.connect(str(db_path))
+        seed_conn.execute(
+            "INSERT INTO title_enrichment (tconst, tmdb_id, wikidata_id) VALUES ('tt_a', 301, 'Q999')"
+        )
+        seed_conn.commit()
+        seed_conn.close()
+
+        manifest_path, manifest = self._build_manifest_file(
+            tmp_path, "pilot_wd.json", network_tconsts=("tt_a",),
+        )
+        cli_args = [
+            "--db-path", str(db_path), "--execute-pilot",
+            "--pilot-manifest", str(manifest_path),
+            "--expected-target-sha", FROZEN_TARGET_SHA256,
+            "--expected-pilot-sha", manifest.pilot_identity_sha256,
+        ]
+        fake_target = SemanticTarget(
+            tconsts=(), count=FROZEN_TARGET_COUNT, movie_count=FROZEN_TARGET_MOVIE_COUNT,
+            tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT, sha256=FROZEN_TARGET_SHA256,
+        )
+
+        with (
+            mock.patch.object(se_module, "discover_semantic_target", return_value=fake_target),
+            mock.patch.object(se_module, "_external_db_handle_reasons", return_value=[]),
+            mock.patch.object(se_module, "_disk_space_reasons", return_value=[]),
+            mock.patch.object(se_module, "_current_repo_dev_server_processes", return_value=()),
+            mock.patch(
+                "pipeline.enrich.tmdb_find_by_imdb",
+                side_effect=AssertionError("TMDB already matched, must not be called"),
+            ),
+            mock.patch("pipeline.enrich.wikidata_get_entity", return_value=None),
+        ):
+            main(cli_args)  # Wikidata fetch fails -> WD_FAILED recorded
+
+        # Default resume: Wikidata skipped, no flag.
+        with (
+            mock.patch.object(se_module, "discover_semantic_target", return_value=fake_target),
+            mock.patch.object(se_module, "_external_db_handle_reasons", return_value=[]),
+            mock.patch.object(se_module, "_disk_space_reasons", return_value=[]),
+            mock.patch.object(se_module, "_current_repo_dev_server_processes", return_value=()),
+            mock.patch(
+                "pipeline.enrich.tmdb_find_by_imdb",
+                side_effect=AssertionError("TMDB already matched, must not be called"),
+            ),
+            mock.patch(
+                "pipeline.enrich.wikidata_get_entity",
+                side_effect=AssertionError("must not be called without --retry-wikidata-failed"),
+            ),
+        ):
+            main(cli_args)
+
+        check_conn = sqlite3.connect(str(db_path))
+        n = check_conn.execute(
+            "SELECT COUNT(*) FROM title_wikidata_genres WHERE tconst='tt_a'"
+        ).fetchone()[0]
+        check_conn.close()
+        assert n == 0, "still no genres — the retry flag was never passed"
+
+        # Resume with --retry-wikidata-failed: only Wikidata retried, succeeds.
+        with (
+            mock.patch.object(se_module, "discover_semantic_target", return_value=fake_target),
+            mock.patch.object(se_module, "_external_db_handle_reasons", return_value=[]),
+            mock.patch.object(se_module, "_disk_space_reasons", return_value=[]),
+            mock.patch.object(se_module, "_current_repo_dev_server_processes", return_value=()),
+            mock.patch(
+                "pipeline.enrich.tmdb_find_by_imdb",
+                side_effect=AssertionError("TMDB already matched, must not be called"),
+            ),
+            mock.patch(
+                "pipeline.enrich.wikidata_get_entity",
+                return_value={"claims": {"P136": [{"mainsnak": {
+                    "datatype": "wikibase-item", "datavalue": {"value": {"id": "Q200092"}},
+                }}]}},
+            ),
+            mock.patch("pipeline.enrich.wikidata_get_labels", return_value={"Q200092": "horror film"}),
+        ):
+            main(cli_args + ["--retry-wikidata-failed"])
+
+        check_conn = sqlite3.connect(str(db_path))
+        rows = check_conn.execute(
+            "SELECT genre_qid FROM title_wikidata_genres WHERE tconst='tt_a'"
+        ).fetchall()
+        check_conn.close()
+        assert [r[0] for r in rows] == ["Q200092"], "the retried Wikidata fetch succeeded"
+
+
+class TestNoReselectionOnResume:
+    """R4-2C.3A.3C.2B §1, §12: the reproduction of the controller's core
+    concern, and the fix demonstrated side-by-side. `select_pilot` (and
+    therefore `build_pilot_execution_plan`, which calls it) reads
+    CURRENT `title_enrichment` state — exactly what pilot execution
+    itself mutates. Given identical size/seed/config, reselecting after
+    a durable state change can produce a DIFFERENT pilot membership.
+    A manifest, frozen before that mutation, is immune to it."""
+
+    @pytest.fixture()
+    def resume_db(self, in_memory_db):
+        conn = in_memory_db
+        _ensure_semantic_columns(conn)
+        # A small, deliberately tight pool: 3 unattempted candidates,
+        # pilot size 2 — small enough that mutating any one candidate's
+        # TMDB state forces select_pilot to fill its slot with the
+        # remaining, previously-unselected candidate.
+        for tconst in ("tt_net_a", "tt_net_b", "tt_net_c"):
+            conn.execute(
+                "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+                "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+                "VALUES (?,?,?,?,0,2000,NULL,100,'Drama',0)",
+                (tconst, tconst, tconst, "movie"),
+            )
+            conn.execute(
+                "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, 7.0, 1000)", (tconst,)
+            )
+        conn.commit()
+        target = SemanticTarget(
+            tconsts=("tt_net_a", "tt_net_b", "tt_net_c"), count=3, movie_count=3, tvmovie_count=0,
+            sha256="irrelevant-for-this-test",
+        )
+        return conn, target
+
+    def test_reselection_changes_after_state_mutation(self, resume_db):
+        conn, target = resume_db
+
+        pilot_1 = select_pilot(conn, target, size=2, seed=42, tvmovie_quota=0, max_matched_controls=0)
+        assert len(pilot_1.network_attempt_tconsts) == 2
+
+        # Simulate real pilot progress: one of the ORIGINALLY-SELECTED
+        # network titles becomes TMDB_MATCHED, exactly as execute_pilot's
+        # own writes would do.
+        matched_title = pilot_1.network_attempt_tconsts[0]
+        conn.execute("INSERT INTO title_enrichment (tconst, tmdb_id) VALUES (?, 999)", (matched_title,))
+        conn.commit()
+
+        pilot_2 = select_pilot(conn, target, size=2, seed=42, tvmovie_quota=0, max_matched_controls=0)
+
+        assert pilot_2.network_attempt_tconsts != pilot_1.network_attempt_tconsts, (
+            "R4-2C.3A.3C.2B §1: CONFIRMED — reselecting after durable state changes "
+            "produces a DIFFERENT pilot membership, even with identical size/seed/config. "
+            "This is exactly why execute mode must never call select_pilot() on resume."
+        )
+
+    def test_manifest_backed_membership_is_unaffected_by_the_same_mutation(self, resume_db):
+        """The fix, side-by-side with the reproduction above: freeze
+        pilot_1 into a manifest BEFORE the mutation; after the identical
+        state change that changed reselection above, the manifest's own
+        membership is untouched."""
+        conn, target = resume_db
+
+        pilot_1 = select_pilot(conn, target, size=2, seed=42, tvmovie_quota=0, max_matched_controls=0)
+        exec_plan = PilotExecutionPlan(
+            target_count=target.count, target_movie_count=target.movie_count,
+            target_tvmovie_count=target.tvmovie_count, target_sha256=target.sha256,
+            pilot_tconsts=pilot_1.tconsts, network_attempt_tconsts=pilot_1.network_attempt_tconsts,
+            matched_control_tconsts=pilot_1.matched_control_tconsts,
+            pilot_identity_sha256=_pilot_identity_sha256(
+                target, pilot_1, size=2, seed=42, tvmovie_quota=0, max_matched_controls=0,
+            ),
+            network_attempt_sha256=_network_attempt_sha256_from_tconsts(pilot_1.network_attempt_tconsts),
+            profile_version="semantic-only@1",
+            pilot_config={"size": 2, "seed": 42, "tvmovie_quota": 0, "max_matched_controls": 0},
+        )
+        manifest = build_pilot_manifest(exec_plan)
+
+        matched_title = pilot_1.network_attempt_tconsts[0]
+        conn.execute("INSERT INTO title_enrichment (tconst, tmdb_id) VALUES (?, 999)", (matched_title,))
+        conn.commit()
+
+        assert manifest.network_attempt_tconsts == pilot_1.network_attempt_tconsts, (
+            "the manifest's membership must be immune to the exact mutation that broke reselection above"
+        )
+
+
+class TestPilotManifest:
+    """R4-2C.3A.3C.2B §3-4, §7: the immutable execution-job definition
+    — a carrier of the accepted identity contract, not a second
+    algorithm. Round-trip, structural validation, and identity
+    preservation."""
+
+    def _plan(self, **overrides):
+        defaults = dict(
+            target_count=100, target_movie_count=90, target_tvmovie_count=10,
+            target_sha256="target-sha-abc",
+            pilot_tconsts=("tt_ctrl1", "tt_ctrl2", "tt_net1", "tt_net2", "tt_net3"),
+            network_attempt_tconsts=("tt_net1", "tt_net2", "tt_net3"),
+            matched_control_tconsts=("tt_ctrl1", "tt_ctrl2"),
+            profile_version="semantic-only@1",
+            pilot_config={"size": 5, "seed": 42, "tvmovie_quota": 5, "max_matched_controls": 2},
+        )
+        defaults.update(overrides)
+        target = SemanticTarget(
+            tconsts=(), count=defaults["target_count"], movie_count=defaults["target_movie_count"],
+            tvmovie_count=defaults["target_tvmovie_count"], sha256=defaults["target_sha256"],
+        )
+        import pipeline.semantic_enrich as se_module
+        pilot = se_module.PilotSelection(
+            tconsts=defaults["pilot_tconsts"],
+            network_attempt_tconsts=defaults["network_attempt_tconsts"],
+            matched_control_tconsts=defaults["matched_control_tconsts"],
+            movie_count=0, tvmovie_count=0, unattempted_tvmovie_count=0,
+            vote_band_counts={}, decade_counts={}, era_counts={},
+        )
+        identity = _pilot_identity_sha256(
+            target, pilot, size=defaults["pilot_config"]["size"], seed=defaults["pilot_config"]["seed"],
+            tvmovie_quota=defaults["pilot_config"]["tvmovie_quota"],
+            max_matched_controls=defaults["pilot_config"]["max_matched_controls"],
+        )
+        return PilotExecutionPlan(
+            target_count=defaults["target_count"], target_movie_count=defaults["target_movie_count"],
+            target_tvmovie_count=defaults["target_tvmovie_count"], target_sha256=defaults["target_sha256"],
+            pilot_tconsts=defaults["pilot_tconsts"],
+            network_attempt_tconsts=defaults["network_attempt_tconsts"],
+            matched_control_tconsts=defaults["matched_control_tconsts"],
+            pilot_identity_sha256=identity,
+            network_attempt_sha256=_network_attempt_sha256_from_tconsts(defaults["network_attempt_tconsts"]),
+            profile_version=defaults["profile_version"], pilot_config=defaults["pilot_config"],
+        )
+
+    def test_build_manifest_preserves_identity_from_plan(self):
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        assert manifest.pilot_identity_sha256 == plan.pilot_identity_sha256
+        assert manifest.network_attempt_sha256 == plan.network_attempt_sha256
+        assert manifest.matched_control_tconsts == plan.matched_control_tconsts
+        assert manifest.network_attempt_tconsts == plan.network_attempt_tconsts
+        assert manifest.pilot_tconsts == plan.pilot_tconsts
+
+    def test_recomputed_identity_from_manifest_matches_declared(self):
+        """The core identity-preservation guarantee (§4): loading a
+        manifest recomputes the SAME full-pilot SHA the live-selection
+        path would have produced for the same underlying selection —
+        not a parallel, potentially-divergent algorithm."""
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        assert _pilot_identity_sha256_from_manifest(manifest) == plan.pilot_identity_sha256
+
+    def test_write_then_load_round_trip(self, tmp_path):
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        path = tmp_path / "pilot.json"
+        write_pilot_manifest(manifest, str(path))
+
+        loaded = load_pilot_manifest(str(path))
+        assert loaded.pilot_identity_sha256 == manifest.pilot_identity_sha256
+        assert loaded.network_attempt_sha256 == manifest.network_attempt_sha256
+        assert loaded.matched_control_tconsts == manifest.matched_control_tconsts
+        assert loaded.network_attempt_tconsts == manifest.network_attempt_tconsts
+        assert loaded.pilot_tconsts == manifest.pilot_tconsts
+        assert loaded.manifest_version == MANIFEST_VERSION
+
+    def test_write_requires_explicit_path_no_default_location(self, tmp_path):
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        explicit = tmp_path / "nested" / "dir" / "pilot.json"
+        explicit.parent.mkdir(parents=True)
+        write_pilot_manifest(manifest, str(explicit))
+        assert explicit.exists()
+
+    def test_missing_required_key_raises(self, tmp_path):
+        path = tmp_path / "bad.json"
+        path.write_text('{"manifest_version": "pilot-manifest@1"}')
+        with pytest.raises(PilotManifestError, match="missing required keys"):
+            load_pilot_manifest(str(path))
+
+    def test_wrong_manifest_version_raises(self, tmp_path):
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        d = pilot_manifest_to_dict(manifest)
+        d["manifest_version"] = "some-other-version@99"
+        path = tmp_path / "wrong_version.json"
+        import json
+        path.write_text(json.dumps(d))
+        with pytest.raises(PilotManifestError, match="unsupported manifest_version"):
+            load_pilot_manifest(str(path))
+
+    def test_invalid_role_raises(self, tmp_path):
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        d = pilot_manifest_to_dict(manifest)
+        d["members"][0]["role"] = "supervisor"
+        path = tmp_path / "bad_role.json"
+        import json
+        path.write_text(json.dumps(d))
+        with pytest.raises(PilotManifestError, match="invalid role"):
+            load_pilot_manifest(str(path))
+
+    def test_duplicate_tconst_raises(self, tmp_path):
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        d = pilot_manifest_to_dict(manifest)
+        d["members"].append(dict(d["members"][0]))
+        path = tmp_path / "dup.json"
+        import json
+        path.write_text(json.dumps(d))
+        with pytest.raises(PilotManifestError, match="duplicate tconst"):
+            load_pilot_manifest(str(path))
+
+    def test_role_collision_same_tconst_both_roles_raises(self, tmp_path):
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        d = pilot_manifest_to_dict(manifest)
+        # Give the duplicate a different role than its first occurrence
+        # so it passes the (tconst, role) dedup check above but still
+        # collides at the role-partition level.
+        d["members"].append({"tconst": d["members"][0]["tconst"], "role": "network_attempt"})
+        path = tmp_path / "collision.json"
+        import json
+        path.write_text(json.dumps(d))
+        with pytest.raises(PilotManifestError, match="duplicate tconst"):
+            load_pilot_manifest(str(path))
+
+    def test_size_over_max_raises(self, tmp_path):
+        big_tconsts = tuple(f"tt{i:07d}" for i in range(MAX_EXECUTABLE_PILOT_SIZE + 1))
+        plan = self._plan(
+            pilot_tconsts=big_tconsts, network_attempt_tconsts=big_tconsts, matched_control_tconsts=(),
+        )
+        manifest = build_pilot_manifest(plan)
+        path = tmp_path / "too_big.json"
+        write_pilot_manifest(manifest, str(path))
+        with pytest.raises(PilotManifestError, match="exceeds the execute-mode maximum"):
+            load_pilot_manifest(str(path))
+
+    def test_tampered_full_sha_raises(self, tmp_path):
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        d = pilot_manifest_to_dict(manifest)
+        d["pilot_identity_sha256"] = "0" * 64
+        path = tmp_path / "tampered_full.json"
+        import json
+        path.write_text(json.dumps(d))
+        with pytest.raises(PilotManifestError, match="full pilot SHA does not match"):
+            load_pilot_manifest(str(path))
+
+    def test_tampered_network_sha_raises(self, tmp_path):
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        d = pilot_manifest_to_dict(manifest)
+        d["network_attempt_sha256"] = "0" * 64
+        path = tmp_path / "tampered_network.json"
+        import json
+        path.write_text(json.dumps(d))
+        with pytest.raises(PilotManifestError, match="network-attempt SHA does not match"):
+            load_pilot_manifest(str(path))
+
+    def test_tampered_membership_after_valid_hashes_is_caught(self, tmp_path):
+        """A hand-edited member (e.g. swapping in a different tconst)
+        without also updating the declared hashes must be rejected —
+        this is the entire point of recomputing rather than trusting
+        the file's own declared hashes at face value."""
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        d = pilot_manifest_to_dict(manifest)
+        d["members"][-1]["tconst"] = "tt_swapped_in"
+        path = tmp_path / "tampered_member.json"
+        import json
+        path.write_text(json.dumps(d))
+        with pytest.raises(PilotManifestError):
+            load_pilot_manifest(str(path))
+
+    def test_invalid_json_raises(self, tmp_path):
+        path = tmp_path / "notjson.json"
+        path.write_text("{not valid json")
+        with pytest.raises(PilotManifestError, match="not valid JSON"):
+            load_pilot_manifest(str(path))
+
+    # ── R4-2C.3A.3C.2B CONTROLLER CORRECTION §10-12: self-describing profile ──
+
+    def test_current_profile_version_loads_successfully(self, tmp_path):
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        assert manifest.semantic_profile_version == "semantic-only@1"
+        path = tmp_path / "current_profile.json"
+        write_pilot_manifest(manifest, str(path))
+        loaded = load_pilot_manifest(str(path))
+        assert loaded.semantic_profile_version == "semantic-only@1"
+
+    def test_missing_semantic_profile_version_key_raises(self, tmp_path):
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        d = pilot_manifest_to_dict(manifest)
+        del d["semantic_profile_version"]
+        path = tmp_path / "missing_profile.json"
+        import json
+        path.write_text(json.dumps(d))
+        with pytest.raises(PilotManifestError, match="missing required keys"):
+            load_pilot_manifest(str(path))
+
+    def test_wrong_semantic_profile_version_raises(self, tmp_path):
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        d = pilot_manifest_to_dict(manifest)
+        d["semantic_profile_version"] = "some-future-profile@2"
+        path = tmp_path / "wrong_profile.json"
+        import json
+        path.write_text(json.dumps(d))
+        with pytest.raises(PilotManifestError, match="semantic_profile_version"):
+            load_pilot_manifest(str(path))
+
+    def test_old_pilot_manifest_v1_schema_rejected_as_unsupported(self, tmp_path):
+        """A pilot-manifest@1 file (this correction's predecessor —
+        predates the semantic_profile_version validation) must fail
+        clearly as an unsupported schema version, not be silently
+        accepted or misinterpreted."""
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        d = pilot_manifest_to_dict(manifest)
+        d["manifest_version"] = "pilot-manifest@1"
+        path = tmp_path / "old_v1.json"
+        import json
+        path.write_text(json.dumps(d))
+        with pytest.raises(PilotManifestError, match="unsupported manifest_version"):
+            load_pilot_manifest(str(path))
+
+    def test_v2_round_trip_preserves_roles_order_and_hashes(self, tmp_path):
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        assert manifest.manifest_version == "pilot-manifest@2"
+        path = tmp_path / "v2_roundtrip.json"
+        write_pilot_manifest(manifest, str(path))
+        loaded = load_pilot_manifest(str(path))
+        assert loaded.manifest_version == "pilot-manifest@2"
+        assert loaded.members == manifest.members
+        assert loaded.matched_control_tconsts == manifest.matched_control_tconsts
+        assert loaded.network_attempt_tconsts == manifest.network_attempt_tconsts
+        assert loaded.pilot_identity_sha256 == manifest.pilot_identity_sha256
+        assert loaded.network_attempt_sha256 == manifest.network_attempt_sha256
+
+    def test_v2_bump_does_not_change_identity_hashes(self):
+        """§11: manifest_version is not part of _pilot_identity_payload's
+        inputs — only semantic_profile_version is, and it was already
+        present. Bumping the JSON schema version must not retire any
+        previously-accepted authorization hash."""
+        plan = self._plan()
+        manifest_v2 = build_pilot_manifest(plan)
+        assert manifest_v2.manifest_version == MANIFEST_VERSION == "pilot-manifest@2"
+        # Recompute what the hash would be with a hypothetical different
+        # manifest_version string — proves manifest_version genuinely
+        # never enters the payload.
+        hypothetical_v1 = PilotManifest(
+            manifest_version="pilot-manifest@1", semantic_profile_version=manifest_v2.semantic_profile_version,
+            target_sha256=manifest_v2.target_sha256, pilot_size=manifest_v2.pilot_size,
+            seed=manifest_v2.seed, tvmovie_quota=manifest_v2.tvmovie_quota,
+            max_matched_controls=manifest_v2.max_matched_controls, members=manifest_v2.members,
+            pilot_identity_sha256="placeholder", network_attempt_sha256="placeholder",
+        )
+        assert (
+            _pilot_identity_sha256_from_manifest(hypothetical_v1)
+            == _pilot_identity_sha256_from_manifest(manifest_v2)
+            == plan.pilot_identity_sha256
+        )
+
+    def test_plan_from_manifest_and_target_uses_live_target_not_manifest_target(self):
+        """§8's separation of concerns: target_sha256 in the resulting
+        plan must come from the freshly-discovered target, not the
+        manifest's own recorded value — so a genuine target drift is
+        still visible to execute_pilot_preflight's checks."""
+        plan = self._plan()
+        manifest = build_pilot_manifest(plan)
+        live_target = SemanticTarget(
+            tconsts=(), count=999, movie_count=999, tvmovie_count=0, sha256="fresh-live-sha",
+        )
+        result = plan_from_manifest_and_target(manifest, live_target)
+        assert result.target_sha256 == "fresh-live-sha"
+        assert result.target_sha256 != manifest.target_sha256
+        assert result.pilot_tconsts == manifest.pilot_tconsts
+        assert result.pilot_identity_sha256 == manifest.pilot_identity_sha256
 
 
 class TestExecutePilotPreflight:
@@ -1846,3 +3096,142 @@ class TestExecutePilot:
         ):
             plan_batch(exec_db, target)
             select_pilot(exec_db, target, size=4)
+
+
+class TestExecutePilotTargetStability:
+    """R4-2C.3A.3C.2B CONTROLLER CORRECTION §7: proves `execute_pilot`'s
+    real `sync_effective_genres=False` wiring keeps the frozen target
+    byte-stable across an actual pilot source write, using the exact
+    cross-anchor mechanism from `TestPilotMemberCrossAnchorTargetMutation`
+    — but exercised here through the real TMDB/Wikidata write path
+    (mocked only at the HTTP boundary), not a raw SQL INSERT."""
+
+    @pytest.fixture()
+    def cross_anchor_exec_db(self, in_memory_db):
+        conn = in_memory_db
+        _ensure_semantic_columns(conn)
+        apply_wikidata_attempts_schema(conn)
+
+        conn.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES ('tt_anchor_a','AnchorA','AnchorA','movie',0,2000,NULL,100,'Alpha',1)"
+        )
+        conn.execute("INSERT INTO title_genres (tconst, genre) VALUES ('tt_anchor_a', 'Alpha')")
+        conn.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES ('tt_anchor_b','AnchorB','AnchorB','movie',0,2000,NULL,100,'Beta',1)"
+        )
+        conn.execute("INSERT INTO title_genres (tconst, genre) VALUES ('tt_anchor_b', 'Beta')")
+
+        # M: the pilot member — already a target member via anchor A
+        # ("Alpha") only, votes high enough (95000) to outrank the
+        # bottom of B's saturated window the instant it also matches
+        # "Beta".
+        conn.execute(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES ('tt_M','M','M','movie',0,2000,NULL,100,'Alpha',0)"
+        )
+        conn.execute("INSERT INTO ratings (tconst, averageRating, numVotes) VALUES ('tt_M', 7.0, 95000)")
+        conn.execute("INSERT INTO title_genres (tconst, genre) VALUES ('tt_M', 'Alpha')")
+        conn.execute("INSERT INTO title_features (tconst, genre_vector) VALUES ('tt_M', ?)", (b"\x00",))
+
+        title_rows, rating_rows, genre_rows, feature_rows = [], [], [], []
+        for i in range(10000):
+            tconst = f"tt_B{i:07d}"
+            votes = 100000 - i
+            title_rows.append((tconst, tconst, tconst, "movie", 0, 2000, None, 100, "Beta", 0))
+            rating_rows.append((tconst, 7.0, votes))
+            genre_rows.append((tconst, "Beta"))
+            feature_rows.append((tconst, b"\x00"))
+        conn.executemany(
+            "INSERT INTO titles (tconst, primaryTitle, originalTitle, titleType, "
+            "isAdult, startYear, endYear, runtimeMinutes, genres, isWatched) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            title_rows,
+        )
+        conn.executemany(
+            "INSERT INTO ratings (tconst, averageRating, numVotes) VALUES (?, ?, ?)", rating_rows,
+        )
+        conn.executemany("INSERT INTO title_genres (tconst, genre) VALUES (?, ?)", genre_rows)
+        conn.executemany(
+            "INSERT INTO title_features (tconst, genre_vector) VALUES (?, ?)", feature_rows,
+        )
+        conn.commit()
+        return conn
+
+    def test_direct_sync_changes_the_target_baseline(self, cross_anchor_exec_db):
+        """Baseline: confirms the mechanism is live in this exact
+        fixture — a direct title_genres write for M changes the target,
+        same as TestPilotMemberCrossAnchorTargetMutation. Establishes
+        that the NEXT test's stability isn't just an artifact of a
+        fixture where nothing could displace anything anyway."""
+        before = discover_semantic_target(cross_anchor_exec_db)
+        cross_anchor_exec_db.execute("INSERT INTO title_genres (tconst, genre) VALUES ('tt_M', 'Beta')")
+        cross_anchor_exec_db.commit()
+        after = discover_semantic_target(cross_anchor_exec_db)
+        assert after.sha256 != before.sha256
+
+    def test_execute_pilot_sync_false_keeps_target_byte_stable(self, cross_anchor_exec_db):
+        """The actual regression: run the REAL execute_pilot() TMDB +
+        Wikidata source write for M (mocked only at the HTTP boundary)
+        and confirm the frozen target is completely unaffected —
+        source data and attempt-state land normally; title_genres does
+        not change at all."""
+        conn = cross_anchor_exec_db
+        before = discover_semantic_target(conn)
+
+        plan = PilotExecutionPlan(
+            target_count=before.count, target_movie_count=0, target_tvmovie_count=0,
+            target_sha256=before.sha256,
+            pilot_tconsts=("tt_M",), network_attempt_tconsts=("tt_M",),
+            matched_control_tconsts=(),
+            pilot_identity_sha256="x", network_attempt_sha256="y",
+            profile_version="semantic-only@1", pilot_config={},
+        )
+
+        with (
+            mock.patch("pipeline.enrich.tmdb_find_by_imdb", return_value=_semantic_find_result(500)),
+            mock.patch(
+                "pipeline.enrich.tmdb_movie_detail_semantic",
+                return_value=_semantic_detail(500, wikidata_id="Q555"),
+            ),
+            mock.patch(
+                "pipeline.enrich.wikidata_get_entity",
+                return_value={"claims": {"P136": [{"mainsnak": {
+                    "datatype": "wikibase-item", "datavalue": {"value": {"id": "Q_BETA"}},
+                }}]}},
+            ),
+            mock.patch("pipeline.enrich.wikidata_get_labels", return_value={"Q_BETA": "beta genre"}),
+        ):
+            result = execute_pilot(conn, plan)
+
+        assert result.results[0].tmdb_outcome == "matched"
+        assert result.results[0].wikidata_outcome == "success_with_genres"
+
+        # Source data and attempt-state DID get written normally...
+        row = conn.execute(
+            "SELECT tmdb_id, wikidata_id FROM title_enrichment WHERE tconst='tt_M'"
+        ).fetchone()
+        assert row["tmdb_id"] == 500
+        wd_rows = conn.execute(
+            "SELECT genre_qid FROM title_wikidata_genres WHERE tconst='tt_M'"
+        ).fetchall()
+        assert [r[0] for r in wd_rows] == ["Q_BETA"]
+
+        # ...but the effective title_genres projection was not touched.
+        n = conn.execute(
+            "SELECT COUNT(*) FROM title_genres WHERE tconst='tt_M' AND genre != 'Alpha'"
+        ).fetchone()[0]
+        assert n == 0, "no new effective genre facet was added for M"
+
+        after = discover_semantic_target(conn)
+        assert after.count == before.count
+        assert after.tconsts == before.tconsts
+        assert after.sha256 == before.sha256, (
+            "R4-2C.3A.3C.2B: the target must remain byte-stable across a real pilot "
+            "source write when sync_effective_genres=False (execute_pilot's actual "
+            "wiring, not a hypothetical)"
+        )

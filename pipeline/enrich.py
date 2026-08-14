@@ -1082,7 +1082,9 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
     return enrichment
 
 
-def enrich_title_semantic(conn: sqlite3.Connection, tconst: str, *, force: bool = False) -> dict | None:
+def enrich_title_semantic(
+    conn: sqlite3.Connection, tconst: str, *, force: bool = False, sync_effective_genres: bool = True,
+) -> dict | None:
     """R4-2C.3A.3B: semantic-only enrichment for the bulk coverage job.
 
     Separate, explicit write path from `enrich_title` above — that
@@ -1125,6 +1127,24 @@ def enrich_title_semantic(conn: sqlite3.Connection, tconst: str, *, force: bool 
     happened, and is skipped unless `force=True`, mirroring
     `pipeline.semantic_enrich.plan_title`'s own default retry policy
     exactly rather than introducing a second, inconsistent skip rule.
+
+    `sync_effective_genres` (R4-2C.3A.3C.2B, default True — unchanged
+    for every existing caller): the pilot executor is the only caller
+    that ever passes `False`. `discover_semantic_target`'s per-anchor
+    candidate ranking reads `title_genres` (the effective-facet
+    projection this flag controls, not `titles.genres`, IMDb-canonical
+    and never touched here) — an existing target member gaining a new
+    effective genre can, in a saturated per-anchor window, displace a
+    *different*, unrelated member out of the frozen target, changing
+    its SHA (proven in
+    `tests/test_semantic_enrich.py::TestPilotMemberCrossAnchorTargetMutation`).
+    A pilot run must stay target-stable across every interrupt/resume
+    while its own writes are still landing, so it defers this
+    projection; TMDB/Wikidata source data, attempt-state, and keywords
+    are written exactly as normal either way. The deferred titles get a
+    separate, explicitly-authorized facet-sync pass after the pilot is
+    reviewed — never silently, and never by widening this flag into a
+    CLI switch.
 
     TMDB failure vs. no-match (R4-2C.3A.3C.2A correction): `tmdb_find_by_imdb`
     returns `None` ONLY on a transport/API failure (`_tmdb_get` exhausts
@@ -1226,8 +1246,12 @@ def enrich_title_semantic(conn: sqlite3.Connection, tconst: str, *, force: bool 
             )
 
     # Refresh the derived effective-facet layer, same as enrich_title —
-    # titles.genres (IMDb canonical) is never touched here either.
-    sync_title_genres_for_title(conn, tconst)
+    # titles.genres (IMDb canonical) is never touched here either. The
+    # pilot executor defers this (sync_effective_genres=False) to keep
+    # the frozen semantic target stable across interrupt/resume — see
+    # this function's docstring.
+    if sync_effective_genres:
+        sync_title_genres_for_title(conn, tconst)
 
     conn.commit()
     return {
@@ -1441,7 +1465,7 @@ def enrich_title_wikidata(conn: sqlite3.Connection, tconst: str, *, force: bool 
 
 
 def enrich_title_wikidata_semantic(
-    conn: sqlite3.Connection, tconst: str, *, force: bool = False,
+    conn: sqlite3.Connection, tconst: str, *, force: bool = False, sync_effective_genres: bool = True,
 ) -> dict | None:
     """R4-2C.3A.3C.2A: semantic-only Wikidata enrichment for the pilot
     executor — genres (P136) only, via the durable `title_wikidata_attempts`
@@ -1498,6 +1522,11 @@ def enrich_title_wikidata_semantic(
     `force` re-attempts even if a durable attempt row already exists,
     mirroring `enrich_title_semantic`'s own force semantics; default
     skips a title that already has any attempt row (matched or not).
+
+    `sync_effective_genres` (R4-2C.3A.3C.2B, default True): see
+    `enrich_title_semantic`'s docstring — same deferral, same reason
+    (target-stability across pilot interrupt/resume), same "pilot
+    executor is the only caller that ever passes False" contract.
     """
     from pipeline.wikidata_attempts import (
         WD_FAILED,
@@ -1568,7 +1597,8 @@ def enrich_title_wikidata_semantic(
         log.info("  Wikidata (semantic): entity found, no P136 genres.")
 
     record_attempt(conn, tconst, status, attempted_at=now, completed_at=now)
-    sync_title_genres_for_title(conn, tconst)
+    if sync_effective_genres:
+        sync_title_genres_for_title(conn, tconst)
     conn.commit()
     return {"tconst": tconst, "status": status, "genre_count": len(genre_qids)}
 
