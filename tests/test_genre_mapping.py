@@ -268,3 +268,226 @@ class TestLegacyWikidataDictCompoundGenres:
 
     def test_action_adventure_film_maps_to_both_genres(self):
         assert enrich._WD_GENRE_MAP["Q78461348"] == ("Action", "Adventure")
+
+
+class TestR4_2C_FacetPolicyClosure:
+    """R4-2C.3A.3C closure: two facet-policy decisions made directly by
+    the controller from the R4-2C.3A.3C.3D audit evidence, implemented at
+    the crosswalk-seed layer (_TMDB_GENRE_MAP/_WD_GENRE_MAP) so any
+    future populate_genre_mapping() rebuild or title_genres sync produces
+    the intended policy automatically, without a manual per-row deletion:
+
+    1. Wikidata Q18450913 ("high school film") no longer maps to Family —
+       confirmed mapping-authoring error (carriers: American Pie,
+       Superbad, Not Another Teen Movie — R-rated teen comedies with no
+       relation to the Family genre).
+    2. TMDB "TV Movie" (id 10770) and Wikidata Q506240 ("television
+       film") no longer materialize into effective title_genres — both
+       are release-format information, not content genre, and 10770
+       alone already duplicated titles.titleType for 122/131 titles.
+
+    Uses the REAL, non-monkeypatched _TMDB_GENRE_MAP/_WD_GENRE_MAP (via a
+    real populate_genre_mapping() call) throughout, so these tests prove
+    the actual production seed content, not a substitute fixture."""
+
+    @pytest.fixture()
+    def conn(self):
+        c = sqlite3.connect(":memory:")
+        c.row_factory = sqlite3.Row
+        c.executescript("""
+            CREATE TABLE titles (
+                tconst TEXT PRIMARY KEY, titleType TEXT, genres TEXT,
+                isWatched INTEGER DEFAULT 0
+            );
+        """)
+        enrich.ensure_schema(c)
+        c.commit()
+        enrich.populate_genre_mapping(c)
+        c.commit()
+        yield c
+        c.close()
+
+    def _insert_title(self, conn, tconst, imdb_genres=None):
+        conn.execute(
+            "INSERT INTO titles (tconst, titleType, genres) VALUES (?, 'movie', ?)",
+            (tconst, imdb_genres),
+        )
+
+    def _insert_tmdb(self, conn, tconst, tmdb_genre_names):
+        conn.execute(
+            "INSERT INTO title_enrichment (tconst, tmdb_genres) VALUES (?, ?)",
+            (tconst, json.dumps(tmdb_genre_names)),
+        )
+
+    def _insert_wikidata_genre(self, conn, tconst, qid, label):
+        conn.execute(
+            "INSERT INTO title_wikidata_genres (tconst, genre_qid, genre_label) VALUES (?, ?, ?)",
+            (tconst, qid, label),
+        )
+
+    # A. Q18450913 source evidence exists -> Family NOT emitted
+    def test_q18450913_no_longer_maps_to_family_in_effective_projection(self, conn):
+        import pipeline.genre_facets as genre_facets
+
+        self._insert_title(conn, "tt_hs", imdb_genres="Comedy")
+        self._insert_wikidata_genre(conn, "tt_hs", "Q18450913", "high school film")
+        conn.commit()
+
+        genre_facets.sync_title_genres_for_title(conn, "tt_hs")
+        conn.commit()
+
+        effective = {
+            r[0] for r in conn.execute(
+                "SELECT genre FROM title_genres WHERE tconst='tt_hs'"
+            ).fetchall()
+        }
+        assert "Family" not in effective
+        assert effective == {"Comedy"}, "only the real IMDb genre should remain effective"
+
+    def test_q18450913_is_unmapped_in_the_real_crosswalk(self, conn):
+        assert "Q18450913" not in enrich._WD_GENRE_MAP
+        row = conn.execute(
+            "SELECT 1 FROM genre_mapping WHERE source='wikidata' AND source_id='Q18450913'"
+        ).fetchone()
+        assert row is None
+
+    # B. TMDB "TV Movie" source data -> TV Movie NOT emitted
+    def test_tmdb_tv_movie_not_emitted_into_effective_title_genres(self, conn):
+        import pipeline.genre_facets as genre_facets
+
+        self._insert_title(conn, "tt_tvm", imdb_genres="Drama")
+        self._insert_tmdb(conn, "tt_tvm", ["Drama", "TV Movie"])
+        conn.commit()
+
+        genre_facets.sync_title_genres_for_title(conn, "tt_tvm")
+        conn.commit()
+
+        effective = {
+            r[0] for r in conn.execute(
+                "SELECT genre FROM title_genres WHERE tconst='tt_tvm'"
+            ).fetchall()
+        }
+        assert "TV Movie" not in effective
+        assert effective == {"Drama"}
+
+    # C. Wikidata TV Movie source evidence -> TV Movie NOT emitted
+    def test_wikidata_tv_movie_not_emitted_into_effective_title_genres(self, conn):
+        import pipeline.genre_facets as genre_facets
+
+        self._insert_title(conn, "tt_tvm_wd", imdb_genres="Drama")
+        self._insert_wikidata_genre(conn, "tt_tvm_wd", "Q506240", "television film")
+        conn.commit()
+
+        genre_facets.sync_title_genres_for_title(conn, "tt_tvm_wd")
+        conn.commit()
+
+        effective = {
+            r[0] for r in conn.execute(
+                "SELECT genre FROM title_genres WHERE tconst='tt_tvm_wd'"
+            ).fetchall()
+        }
+        assert "TV Movie" not in effective
+        assert effective == {"Drama"}
+
+    def test_tv_movie_is_unmapped_in_the_real_crosswalk_both_sources(self, conn):
+        assert 10770 not in enrich._TMDB_GENRE_MAP
+        assert "Q506240" not in enrich._WD_GENRE_MAP
+        rows = conn.execute(
+            "SELECT source, source_id FROM genre_mapping WHERE canonical_name='TV Movie'"
+        ).fetchall()
+        assert rows == [], "no genre_mapping row should produce the TV Movie canonical facet"
+
+    # D. source-native evidence remains stored (both A and B/C scenarios)
+    def test_source_native_evidence_survives_policy_exclusion(self, conn):
+        import pipeline.genre_facets as genre_facets
+
+        self._insert_title(conn, "tt_prov", imdb_genres="Comedy")
+        self._insert_tmdb(conn, "tt_prov", ["Comedy", "TV Movie"])
+        self._insert_wikidata_genre(conn, "tt_prov", "Q506240", "television film")
+        self._insert_wikidata_genre(conn, "tt_prov", "Q18450913", "high school film")
+        conn.commit()
+
+        genre_facets.sync_title_genres_for_title(conn, "tt_prov")
+        conn.commit()
+
+        # Raw TMDB source data untouched.
+        tmdb_genres = json.loads(
+            conn.execute(
+                "SELECT tmdb_genres FROM title_enrichment WHERE tconst='tt_prov'"
+            ).fetchone()[0]
+        )
+        assert "TV Movie" in tmdb_genres
+
+        # Raw Wikidata source rows untouched.
+        wd_qids = {
+            r[0] for r in conn.execute(
+                "SELECT genre_qid FROM title_wikidata_genres WHERE tconst='tt_prov'"
+            ).fetchall()
+        }
+        assert wd_qids == {"Q506240", "Q18450913"}
+
+        # Only the derived effective projection excludes the policy-suppressed facets.
+        effective = {
+            r[0] for r in conn.execute(
+                "SELECT genre FROM title_genres WHERE tconst='tt_prov'"
+            ).fetchall()
+        }
+        assert effective == {"Comedy"}
+
+    # E. Silent Film still emits normally (unaffected by this closure)
+    def test_silent_film_still_emits_normally(self, conn):
+        import pipeline.genre_facets as genre_facets
+
+        self._insert_title(conn, "tt_silent", imdb_genres="Drama")
+        self._insert_wikidata_genre(conn, "tt_silent", "Q226730", "silent film")
+        conn.commit()
+
+        genre_facets.sync_title_genres_for_title(conn, "tt_silent")
+        conn.commit()
+
+        effective = {
+            r[0] for r in conn.execute(
+                "SELECT genre FROM title_genres WHERE tconst='tt_silent'"
+            ).fetchall()
+        }
+        assert effective == {"Drama", "Silent Film"}
+
+    # F. ordinary content facets still work (IMDb + TMDB + Wikidata, unrelated to this closure)
+    def test_ordinary_content_facets_unaffected(self, conn):
+        import pipeline.genre_facets as genre_facets
+
+        self._insert_title(conn, "tt_ordinary", imdb_genres="Action")
+        self._insert_tmdb(conn, "tt_ordinary", ["Action", "Thriller"])
+        self._insert_wikidata_genre(conn, "tt_ordinary", "Q188473", "action film")
+        self._insert_wikidata_genre(conn, "tt_ordinary", "Q959790", "crime film")
+        conn.commit()
+
+        genre_facets.sync_title_genres_for_title(conn, "tt_ordinary")
+        conn.commit()
+
+        effective = {
+            r[0] for r in conn.execute(
+                "SELECT genre FROM title_genres WHERE tconst='tt_ordinary'"
+            ).fetchall()
+        }
+        assert effective == {"Action", "Thriller", "Crime"}
+
+    # G. Q2137852 -> Horror remains unchanged (controller explicitly kept this mapping)
+    def test_q2137852_vampire_film_still_maps_to_horror(self, conn):
+        import pipeline.genre_facets as genre_facets
+
+        assert enrich._WD_GENRE_MAP["Q2137852"] == "Horror"
+
+        self._insert_title(conn, "tt_vamp", imdb_genres="Crime")
+        self._insert_wikidata_genre(conn, "tt_vamp", "Q2137852", "vampire film")
+        conn.commit()
+
+        genre_facets.sync_title_genres_for_title(conn, "tt_vamp")
+        conn.commit()
+
+        effective = {
+            r[0] for r in conn.execute(
+                "SELECT genre FROM title_genres WHERE tconst='tt_vamp'"
+            ).fetchall()
+        }
+        assert effective == {"Crime", "Horror"}

@@ -44,8 +44,73 @@ TMDB_MATCHED = "matched"
 
 class TargetIdentityMismatchError(Exception):
     """Raised by `verify_target_identity` when a live-discovered target
-    doesn't match the frozen R4-2C.3A.2C snapshot — fail closed before
-    any planned network access or mutation."""
+    doesn't match the expected target snapshot — fail closed before any
+    planned network access or mutation."""
+
+
+class UnknownTargetSnapshotError(Exception):
+    """Raised by `get_target_snapshot` for a version id not present in
+    `TARGET_SNAPSHOT_HISTORY` — fail closed rather than silently treating
+    an unrecognized snapshot reference as "current"."""
+
+
+# ── Target snapshot lifecycle (R4-2C.3A.3C.3D design, this batch's impl) ──
+#
+# A TargetSnapshot is an execution-job authorization boundary, not a claim
+# about permanent product truth (R4-2C.3A.3C.3D §L audit finding). Cutting
+# a new one is always a deliberate append to TARGET_SNAPSHOT_HISTORY, never
+# a mutation of an existing entry — so old pilot manifests keep resolving
+# against the exact snapshot they were authorized under, even after a
+# later generation moves CURRENT_TARGET_SNAPSHOT forward.
+
+
+@dataclass(frozen=True)
+class TargetSnapshot:
+    version: str
+    count: int
+    movie_count: int
+    tvmovie_count: int
+    sha256: str
+    profile_version: str
+
+
+# The R4-2C.3A.2C snapshot that authorized the R4-2C.3A.3C.3A production
+# pilot. Wraps the original FROZEN_TARGET_* constants verbatim — this
+# refactor changes no behavior for the existing pilot generation.
+_HISTORICAL_TARGET_SNAPSHOT = TargetSnapshot(
+    version="R4-2C.3A.2C",
+    count=FROZEN_TARGET_COUNT,
+    movie_count=FROZEN_TARGET_MOVIE_COUNT,
+    tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT,
+    sha256=FROZEN_TARGET_SHA256,
+    profile_version=SEMANTIC_PROFILE_VERSION,
+)
+
+# Append-only. A future generation (after a deliberate effective-facet
+# projection transition) adds a new entry here and moves
+# CURRENT_TARGET_SNAPSHOT forward — this batch does not do that; see
+# module docstring / R4-2C.3A.3C.3D §9.
+TARGET_SNAPSHOT_HISTORY: tuple[TargetSnapshot, ...] = (_HISTORICAL_TARGET_SNAPSHOT,)
+CURRENT_TARGET_SNAPSHOT: TargetSnapshot = TARGET_SNAPSHOT_HISTORY[-1]
+
+
+def get_target_snapshot(version: str) -> TargetSnapshot:
+    """Look up a snapshot by its version id. Fails closed (never returns
+    "current" as a silent fallback) for an unrecognized version."""
+    for snapshot in TARGET_SNAPSHOT_HISTORY:
+        if snapshot.version == version:
+            return snapshot
+    raise UnknownTargetSnapshotError(f"unknown target snapshot version: {version!r}")
+
+
+def _target_snapshot_for_sha256(sha256: str) -> TargetSnapshot | None:
+    """Best-effort reverse lookup used only to backfill
+    `target_snapshot_version` when loading a legacy manifest that
+    predates the field — never used for authorization decisions."""
+    for snapshot in TARGET_SNAPSHOT_HISTORY:
+        if snapshot.sha256 == sha256:
+            return snapshot
+    return None
 
 
 # ── Target discovery ─────────────────────────────────────────
@@ -59,13 +124,17 @@ class SemanticTarget:
     tvmovie_count: int
     sha256: str
 
-    def matches_frozen(self) -> bool:
+    def matches(self, snapshot: TargetSnapshot) -> bool:
         return (
-            self.count == FROZEN_TARGET_COUNT
-            and self.movie_count == FROZEN_TARGET_MOVIE_COUNT
-            and self.tvmovie_count == FROZEN_TARGET_TVMOVIE_COUNT
-            and self.sha256 == FROZEN_TARGET_SHA256
+            self.count == snapshot.count
+            and self.movie_count == snapshot.movie_count
+            and self.tvmovie_count == snapshot.tvmovie_count
+            and self.sha256 == snapshot.sha256
         )
+
+    def matches_frozen(self) -> bool:
+        """Back-compat shim — equivalent to `matches(CURRENT_TARGET_SNAPSHOT)`."""
+        return self.matches(CURRENT_TARGET_SNAPSHOT)
 
 
 def discover_semantic_target(conn: sqlite3.Connection) -> SemanticTarget:
@@ -158,18 +227,25 @@ def discover_semantic_target(conn: sqlite3.Connection) -> SemanticTarget:
     )
 
 
-def verify_target_identity(target: SemanticTarget) -> None:
+def verify_target_identity(
+    target: SemanticTarget, snapshot: TargetSnapshot | None = None,
+) -> None:
     """Fail closed: raises `TargetIdentityMismatchError` if `target`
-    doesn't match the frozen R4-2C.3A.2C snapshot. Call before any
+    doesn't match `snapshot` (defaults to the current snapshot, resolved
+    dynamically — not bound at function-definition time — so tests can
+    monkeypatch `CURRENT_TARGET_SNAPSHOT` the same way earlier tests
+    monkeypatched the bare `FROZEN_TARGET_*` constants). Call before any
     planned network access — never silently proceed against a drifted
     target."""
-    if not target.matches_frozen():
+    if snapshot is None:
+        snapshot = CURRENT_TARGET_SNAPSHOT
+    if not target.matches(snapshot):
         raise TargetIdentityMismatchError(
             f"live target (count={target.count}, movie={target.movie_count}, "
             f"tvMovie={target.tvmovie_count}, sha256={target.sha256}) does not "
-            f"match the frozen R4-2C.3A.2C snapshot (count={FROZEN_TARGET_COUNT}, "
-            f"movie={FROZEN_TARGET_MOVIE_COUNT}, tvMovie={FROZEN_TARGET_TVMOVIE_COUNT}, "
-            f"sha256={FROZEN_TARGET_SHA256})"
+            f"match target snapshot {snapshot.version!r} (count={snapshot.count}, "
+            f"movie={snapshot.movie_count}, tvMovie={snapshot.tvmovie_count}, "
+            f"sha256={snapshot.sha256})"
         )
 
 
@@ -819,15 +895,18 @@ def _disk_space_reasons(db_path: str) -> list[str]:
 
 def production_preflight(
     conn: sqlite3.Connection, db_path: str, target: SemanticTarget,
+    *, snapshot: TargetSnapshot | None = None,
 ) -> PreflightResult:
     """Fail-closed checks a future write-mode CLI run must pass before
     its first mutation. Read-only / non-destructive throughout — never
     kills a process, never removes a handle, only reports refusal
     reasons for a human/caller to act on."""
+    if snapshot is None:
+        snapshot = CURRENT_TARGET_SNAPSHOT
     reasons: list[str] = []
 
-    if not target.matches_frozen():
-        reasons.append("target identity does not match the frozen R4-2C.3A.2C snapshot")
+    if not target.matches(snapshot):
+        reasons.append(f"target identity does not match target snapshot {snapshot.version!r}")
 
     reasons.extend(_external_db_handle_reasons(db_path))
 
@@ -880,6 +959,12 @@ class PilotExecutionPlan:
     network_attempt_sha256: str
     profile_version: str
     pilot_config: dict
+    # Additive (R4-2C.3A.3C.3D/closure): which TargetSnapshot this plan's
+    # target fields were validated against. Defaults to "current" so
+    # every pre-existing keyword-argument construction site (tests,
+    # scratch scripts) keeps working byte-identically without needing to
+    # know this field exists.
+    target_snapshot_version: str = CURRENT_TARGET_SNAPSHOT.version
 
 
 def _canonical_pilot_membership(pilot: PilotSelection) -> str:
@@ -963,6 +1048,7 @@ def build_pilot_execution_plan(
         target_movie_count=target.movie_count,
         target_tvmovie_count=target.tvmovie_count,
         target_sha256=target.sha256,
+        target_snapshot_version=CURRENT_TARGET_SNAPSHOT.version,
         pilot_tconsts=pilot.tconsts,
         network_attempt_tconsts=pilot.network_attempt_tconsts,
         matched_control_tconsts=pilot.matched_control_tconsts,
@@ -1042,6 +1128,9 @@ class PilotManifest:
     members: tuple[PilotManifestMember, ...]
     pilot_identity_sha256: str
     network_attempt_sha256: str
+    # Additive (R4-2C.3A.3C.3D/closure) — see PilotExecutionPlan's field
+    # of the same name. Defaults to "current" for the same reason.
+    target_snapshot_version: str = CURRENT_TARGET_SNAPSHOT.version
 
     @property
     def matched_control_tconsts(self) -> tuple[str, ...]:
@@ -1092,6 +1181,7 @@ def build_pilot_manifest(plan: PilotExecutionPlan) -> PilotManifest:
         manifest_version=MANIFEST_VERSION,
         semantic_profile_version=plan.profile_version,
         target_sha256=plan.target_sha256,
+        target_snapshot_version=plan.target_snapshot_version,
         pilot_size=plan.pilot_config["size"],
         seed=plan.pilot_config["seed"],
         tvmovie_quota=plan.pilot_config.get("tvmovie_quota", _MIN_TVMOVIE_QUOTA),
@@ -1107,6 +1197,7 @@ def pilot_manifest_to_dict(manifest: PilotManifest) -> dict:
         "manifest_version": manifest.manifest_version,
         "semantic_profile_version": manifest.semantic_profile_version,
         "target_sha256": manifest.target_sha256,
+        "target_snapshot_version": manifest.target_snapshot_version,
         "pilot_size": manifest.pilot_size,
         "seed": manifest.seed,
         "tvmovie_quota": manifest.tvmovie_quota,
@@ -1130,6 +1221,11 @@ def write_pilot_manifest(manifest: PilotManifest, path: str) -> None:
 
 
 def _manifest_from_dict(data: dict) -> PilotManifest:
+    # NOTE: "target_snapshot_version" is deliberately NOT in required_keys.
+    # It's additive (R4-2C.3A.3C closure) — a legacy pilot-manifest@2 file
+    # written before TargetSnapshot existed (e.g. the production
+    # pilot_manifest_v2.json) predates the field and must keep loading
+    # unchanged; see the backfill-by-target_sha256 resolution below.
     required_keys = {
         "manifest_version", "semantic_profile_version", "target_sha256",
         "pilot_size", "seed", "tvmovie_quota", "max_matched_controls",
@@ -1164,10 +1260,24 @@ def _manifest_from_dict(data: dict) -> PilotManifest:
     if len(tconsts) != len(set(tconsts)):
         raise PilotManifestError("duplicate tconst across manifest members")
 
+    target_snapshot_version = data.get("target_snapshot_version")
+    if target_snapshot_version is None:
+        # Legacy file predating this field — backfill from whichever
+        # registered snapshot's sha256 matches, since that's exactly what
+        # authorized this manifest at the time it was written. If no
+        # registered snapshot matches (a manifest older than the
+        # registry itself), fall back to an explicit "unknown" label
+        # rather than guessing — this field is informational/audit-only,
+        # never part of the identity-hash payload, so it's safe to leave
+        # unresolved without invalidating the manifest.
+        resolved = _target_snapshot_for_sha256(data["target_sha256"])
+        target_snapshot_version = resolved.version if resolved else "unknown"
+
     return PilotManifest(
         manifest_version=data["manifest_version"],
         semantic_profile_version=data["semantic_profile_version"],
         target_sha256=data["target_sha256"],
+        target_snapshot_version=target_snapshot_version,
         pilot_size=data["pilot_size"],
         seed=data["seed"],
         tvmovie_quota=data["tvmovie_quota"],
@@ -1242,6 +1352,7 @@ def plan_from_manifest_and_target(manifest: PilotManifest, target: SemanticTarge
         target_movie_count=target.movie_count,
         target_tvmovie_count=target.tvmovie_count,
         target_sha256=target.sha256,
+        target_snapshot_version=manifest.target_snapshot_version,
         pilot_tconsts=manifest.pilot_tconsts,
         network_attempt_tconsts=manifest.network_attempt_tconsts,
         matched_control_tconsts=manifest.matched_control_tconsts,
@@ -1336,13 +1447,25 @@ def execute_pilot_preflight(
                 f"expected={expected_pilot_sha256!r}"
             )
 
-    if not (
-        plan.target_count == FROZEN_TARGET_COUNT
-        and plan.target_movie_count == FROZEN_TARGET_MOVIE_COUNT
-        and plan.target_tvmovie_count == FROZEN_TARGET_TVMOVIE_COUNT
-        and plan.target_sha256 == FROZEN_TARGET_SHA256
+    # Validates against the JOB's own snapshot lineage (plan.target_snapshot_version
+    # — carried from the manifest that authorized this pilot, see
+    # plan_from_manifest_and_target), not an implicit "whatever is
+    # current" global — this is what makes a manifest from an older
+    # snapshot generation keep validating against the snapshot it was
+    # actually authorized under, per R4-2C.3A.3C.3D §L/§M.
+    try:
+        job_snapshot = get_target_snapshot(plan.target_snapshot_version)
+    except UnknownTargetSnapshotError as exc:
+        reasons.append(str(exc))
+        job_snapshot = None
+
+    if job_snapshot is not None and not (
+        plan.target_count == job_snapshot.count
+        and plan.target_movie_count == job_snapshot.movie_count
+        and plan.target_tvmovie_count == job_snapshot.tvmovie_count
+        and plan.target_sha256 == job_snapshot.sha256
     ):
-        reasons.append("target identity does not match the frozen R4-2C.3A.2C snapshot")
+        reasons.append(f"target identity does not match target snapshot {job_snapshot.version!r}")
 
     if len(plan.pilot_tconsts) > MAX_EXECUTABLE_PILOT_SIZE:
         reasons.append(
@@ -1748,6 +1871,7 @@ def main(argv: list[str] | None = None) -> None:
                 target_movie_count=target.movie_count,
                 target_tvmovie_count=target.tvmovie_count,
                 target_sha256=target.sha256,
+                target_snapshot_version=CURRENT_TARGET_SNAPSHOT.version,
                 pilot_tconsts=pilot.tconsts,
                 network_attempt_tconsts=pilot.network_attempt_tconsts,
                 matched_control_tconsts=pilot.matched_control_tconsts,

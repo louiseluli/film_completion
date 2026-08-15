@@ -2155,6 +2155,15 @@ def complete_person_filmography(conn: sqlite3.Connection, nconst: str) -> int:
 # ── Genre mapping ──────────────────────────────────────────
 
 # TMDB genre ID → name mapping (movie + TV)
+#
+# 10770 ("TV Movie") and Wikidata Q506240 ("television film") are
+# deliberately excluded (R4-2C.3A.3C closure): both are release-format
+# information, not content genre, and 10770 alone already duplicates
+# titles.titleType for 122 of 131 titles that would otherwise carry it.
+# Raw source data is unaffected — title_enrichment.tmdb_genres and
+# title_wikidata_genres still record "TV Movie" verbatim when a
+# provider reports it; only the derived effective title_genres
+# projection stops materializing it as a facet.
 _TMDB_GENRE_MAP = {
     # Movie genres
     28: "Action",
@@ -2172,7 +2181,6 @@ _TMDB_GENRE_MAP = {
     9648: "Mystery",
     10749: "Romance",
     878: "Science Fiction",
-    10770: "TV Movie",
     53: "Thriller",
     10752: "War",
     37: "Western",
@@ -2533,7 +2541,6 @@ _WD_GENRE_MAP = {
     "Q2724311":  "LGBTQ+",             # new queer cinema
     "Q223770":   "B Movie",             # B movie
     "Q1117103":  "B Movie",             # Z movie
-    "Q506240":   "TV Movie",            # television film
     "Q226730":   "Silent Film",         # silent film
     "Q20667187": "Silent Film",         # silent short film
     "Q731194":   "Crime",               # yakuza film
@@ -2692,7 +2699,6 @@ _WD_GENRE_MAP = {
     "Q1550219":     'Exploitation',  # mo lei tau
     "Q96405489":    'Exploitation',  # sharksploitation
     "Q24905792":    'Exploitation',  # vansploitation
-    "Q18450913":    'Family',  # high school film
     "Q11857634":    'Fantasy',  # animal fantasy
     "Q1957385":     'Fantasy',  # cinematic fairy tale
     "Q133454450":   'Fantasy',  # fantastique film
@@ -2820,6 +2826,17 @@ _WD_GENRE_MAP = {
     # Q16861950 mysticism, Q2116008 psychological experiment, Q21192427
     # crossover fiction, Q21401869 flashback film, Q52162262 film based on
     # a literary work, Q52207310 film based on book, Q60753838 screenlife.
+    #
+    # Q506240 (television film) — deliberately unmapped (R4-2C.3A.3C
+    # closure), see _TMDB_GENRE_MAP's note on TMDB 10770: release-format,
+    # not content genre.
+    #
+    # Q18450913 (high school film) — was mapped to "Family", removed
+    # (R4-2C.3A.3C.3D audit finding): its stored carriers are R-rated
+    # teen comedies (American Pie, Superbad, Not Another Teen Movie),
+    # nothing like the Family genre. A crosswalk-authoring error, not a
+    # defensible judgment call — confirmed via stored IMDb/TMDB evidence,
+    # no re-mapping to a different canonical name proposed.
 }
 
 

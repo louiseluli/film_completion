@@ -12,12 +12,15 @@ from unittest import mock
 import pytest
 
 from pipeline.semantic_enrich import (
+    CURRENT_TARGET_SNAPSHOT,
     FROZEN_TARGET_COUNT,
     FROZEN_TARGET_MOVIE_COUNT,
     FROZEN_TARGET_SHA256,
     FROZEN_TARGET_TVMOVIE_COUNT,
     MANIFEST_VERSION,
     MAX_EXECUTABLE_PILOT_SIZE,
+    SEMANTIC_PROFILE_VERSION,
+    TARGET_SNAPSHOT_HISTORY,
     TMDB_ATTEMPTED_NO_MATCH,
     TMDB_MATCHED,
     TMDB_UNATTEMPTED,
@@ -31,6 +34,9 @@ from pipeline.semantic_enrich import (
     PreflightResult,
     SemanticTarget,
     TargetIdentityMismatchError,
+    TargetSnapshot,
+    UnknownTargetSnapshotError,
+    get_target_snapshot,
     _network_attempt_sha256_from_tconsts,
     _pilot_identity_sha256,
     _pilot_identity_sha256_from_manifest,
@@ -1749,6 +1755,20 @@ class TestEndToEndCliResume:
         monkeypatch.setattr(se_module, "FROZEN_TARGET_MOVIE_COUNT", real_target.movie_count)
         monkeypatch.setattr(se_module, "FROZEN_TARGET_TVMOVIE_COUNT", real_target.tvmovie_count)
         monkeypatch.setattr(se_module, "FROZEN_TARGET_SHA256", real_target.sha256)
+        # R4-2C.3A.3C closure: verify_target_identity/execute_pilot_preflight
+        # now validate against a TargetSnapshot (looked up dynamically via
+        # TARGET_SNAPSHOT_HISTORY/CURRENT_TARGET_SNAPSHOT at call time, not
+        # the bare FROZEN_TARGET_* constants above) — patch the snapshot
+        # registry the same way, under the same historical version id, so
+        # this fixture's own real target is what "R4-2C.3A.2C" resolves to
+        # for the duration of this test.
+        fake_snapshot = se_module.TargetSnapshot(
+            version="R4-2C.3A.2C", count=real_target.count,
+            movie_count=real_target.movie_count, tvmovie_count=real_target.tvmovie_count,
+            sha256=real_target.sha256, profile_version=se_module.SEMANTIC_PROFILE_VERSION,
+        )
+        monkeypatch.setattr(se_module, "TARGET_SNAPSHOT_HISTORY", (fake_snapshot,))
+        monkeypatch.setattr(se_module, "CURRENT_TARGET_SNAPSHOT", fake_snapshot)
         monkeypatch.setattr(se_module, "_external_db_handle_reasons", lambda db_path: [])
         monkeypatch.setattr(se_module, "_disk_space_reasons", lambda db_path: [])
         monkeypatch.setattr(se_module, "_current_repo_dev_server_processes", lambda repo_path: ())
@@ -2548,7 +2568,7 @@ class TestExecutePilotPreflight:
             repo_path="/repo",
         )
         assert result.ok is False
-        assert any("frozen" in r for r in result.reasons)
+        assert any("does not match target snapshot" in r for r in result.reasons)
 
     def test_pilot_size_over_max_fails(self, wd_db, clean_external_checks):
         big = tuple(f"tt{i:07d}" for i in range(MAX_EXECUTABLE_PILOT_SIZE + 1))
@@ -3235,3 +3255,261 @@ class TestExecutePilotTargetStability:
             "source write when sync_effective_genres=False (execute_pilot's actual "
             "wiring, not a hypothetical)"
         )
+
+
+class TestTargetSnapshot:
+    """R4-2C.3A.3C.3D/closure: the versioned TargetSnapshot lifecycle.
+    A snapshot is an execution-job authorization boundary, not a claim
+    about permanent product truth — cutting a new one is always a
+    deliberate append to TARGET_SNAPSHOT_HISTORY, never a mutation of an
+    existing entry (proven here by the historical entry's exact values
+    matching the original bare FROZEN_TARGET_* constants byte-for-byte)."""
+
+    def _target(self, **overrides):
+        defaults = dict(
+            tconsts=(), count=FROZEN_TARGET_COUNT, movie_count=FROZEN_TARGET_MOVIE_COUNT,
+            tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT, sha256=FROZEN_TARGET_SHA256,
+        )
+        defaults.update(overrides)
+        return SemanticTarget(**defaults)
+
+    def test_historical_snapshot_wraps_frozen_constants_verbatim(self):
+        snap = CURRENT_TARGET_SNAPSHOT
+        assert snap.version == "R4-2C.3A.2C"
+        assert snap.count == FROZEN_TARGET_COUNT
+        assert snap.movie_count == FROZEN_TARGET_MOVIE_COUNT
+        assert snap.tvmovie_count == FROZEN_TARGET_TVMOVIE_COUNT
+        assert snap.sha256 == FROZEN_TARGET_SHA256
+        assert snap.profile_version == SEMANTIC_PROFILE_VERSION
+
+    def test_history_is_append_only_tuple_containing_the_historical_snapshot(self):
+        assert isinstance(TARGET_SNAPSHOT_HISTORY, tuple)
+        assert CURRENT_TARGET_SNAPSHOT in TARGET_SNAPSHOT_HISTORY
+        assert TARGET_SNAPSHOT_HISTORY[-1] == CURRENT_TARGET_SNAPSHOT
+
+    def test_get_target_snapshot_looks_up_by_version(self):
+        snap = get_target_snapshot("R4-2C.3A.2C")
+        assert snap == CURRENT_TARGET_SNAPSHOT
+
+    def test_get_target_snapshot_unknown_version_fails_clearly(self):
+        with pytest.raises(UnknownTargetSnapshotError, match="unknown target snapshot version"):
+            get_target_snapshot("R4-2C.3A.99Z-does-not-exist")
+
+    def test_semantic_target_matches_snapshot_success(self):
+        target = self._target()
+        assert target.matches(CURRENT_TARGET_SNAPSHOT) is True
+        assert target.matches_frozen() is True, "back-compat shim must agree with .matches()"
+
+    def test_count_mismatch_fails(self):
+        target = self._target(count=FROZEN_TARGET_COUNT - 1)
+        assert target.matches(CURRENT_TARGET_SNAPSHOT) is False
+
+    def test_movie_count_mismatch_fails(self):
+        target = self._target(movie_count=FROZEN_TARGET_MOVIE_COUNT - 1)
+        assert target.matches(CURRENT_TARGET_SNAPSHOT) is False
+
+    def test_tvmovie_count_mismatch_fails(self):
+        target = self._target(tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT + 1)
+        assert target.matches(CURRENT_TARGET_SNAPSHOT) is False
+
+    def test_sha_mismatch_fails(self):
+        target = self._target(sha256="not-the-real-hash")
+        assert target.matches(CURRENT_TARGET_SNAPSHOT) is False
+
+    def test_matches_against_an_arbitrary_non_current_snapshot(self):
+        """.matches() takes any snapshot, not just the current one — the
+        primitive is snapshot-agnostic; only the *default* resolves to
+        CURRENT_TARGET_SNAPSHOT."""
+        other = TargetSnapshot(
+            version="future-generation", count=1, movie_count=1, tvmovie_count=0,
+            sha256="deadbeef", profile_version=SEMANTIC_PROFILE_VERSION,
+        )
+        target = self._target(count=1, movie_count=1, tvmovie_count=0, sha256="deadbeef")
+        assert target.matches(other) is True
+        assert target.matches(CURRENT_TARGET_SNAPSHOT) is False
+
+    def test_verify_target_identity_uses_explicitly_supplied_snapshot(self):
+        """A target that does NOT match CURRENT_TARGET_SNAPSHOT must still
+        pass when an explicit matching snapshot is supplied — proving the
+        function validates against the passed snapshot, not an implicit
+        global default, when one is given."""
+        other = TargetSnapshot(
+            version="future-generation", count=1, movie_count=1, tvmovie_count=0,
+            sha256="deadbeef", profile_version=SEMANTIC_PROFILE_VERSION,
+        )
+        target = self._target(count=1, movie_count=1, tvmovie_count=0, sha256="deadbeef")
+
+        verify_target_identity(target, snapshot=other)  # must not raise
+
+        with pytest.raises(TargetIdentityMismatchError, match="R4-2C.3A.2C"):
+            verify_target_identity(target)  # default snapshot: real mismatch
+
+    def test_production_preflight_uses_explicitly_supplied_snapshot(self, in_memory_db, monkeypatch):
+        import pipeline.semantic_enrich as se_module
+
+        monkeypatch.setattr(se_module, "_external_db_handle_reasons", lambda db_path: [])
+        monkeypatch.setattr(se_module, "_disk_space_reasons", lambda db_path: [])
+        in_memory_db.execute(
+            "INSERT INTO schema_version (version, applied_at) VALUES (6, datetime('now'))"
+        )
+        in_memory_db.commit()
+
+        other = TargetSnapshot(
+            version="future-generation", count=1, movie_count=1, tvmovie_count=0,
+            sha256="deadbeef", profile_version=SEMANTIC_PROFILE_VERSION,
+        )
+        target = self._target(count=1, movie_count=1, tvmovie_count=0, sha256="deadbeef")
+
+        result = production_preflight(in_memory_db, "irrelevant.db", target, snapshot=other)
+        assert result.ok is True
+
+        result_default = production_preflight(in_memory_db, "irrelevant.db", target)
+        assert result_default.ok is False
+        assert any("target snapshot" in r for r in result_default.reasons)
+
+
+class TestExecutePilotPreflightUsesJobSnapshot:
+    """R4-2C.3A.3C.3D/closure §11: execute_pilot_preflight must validate
+    against the JOB's own snapshot lineage (plan.target_snapshot_version)
+    rather than always defaulting to whatever CURRENT_TARGET_SNAPSHOT
+    happens to be — a manifest built against an older snapshot generation
+    must keep validating against exactly that snapshot."""
+
+    def _plan(self, **overrides):
+        defaults = dict(
+            target_count=FROZEN_TARGET_COUNT,
+            target_movie_count=FROZEN_TARGET_MOVIE_COUNT,
+            target_tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT,
+            target_sha256=FROZEN_TARGET_SHA256,
+            pilot_tconsts=tuple(f"tt{i:07d}" for i in range(30)),
+            network_attempt_tconsts=tuple(f"tt{i:07d}" for i in range(28)),
+            matched_control_tconsts=("tt0000028", "tt0000029"),
+            pilot_identity_sha256="pilotsha",
+            network_attempt_sha256="networksha",
+            profile_version="semantic-only@1",
+            pilot_config={},
+        )
+        defaults.update(overrides)
+        return PilotExecutionPlan(**defaults)
+
+    @pytest.fixture()
+    def wd_db(self, in_memory_db):
+        in_memory_db.execute(
+            "INSERT INTO schema_version (version, applied_at) VALUES (6, datetime('now'))"
+        )
+        apply_wikidata_attempts_schema(in_memory_db)
+        in_memory_db.execute(
+            "INSERT INTO title_enrichment (tconst, tmdb_id) VALUES ('tt0000028', 9028), ('tt0000029', 9029)"
+        )
+        in_memory_db.commit()
+        return in_memory_db
+
+    @pytest.fixture()
+    def clean_external_checks(self, monkeypatch):
+        import pipeline.semantic_enrich as se_module
+        monkeypatch.setattr(se_module, "_external_db_handle_reasons", lambda db_path: [])
+        monkeypatch.setattr(se_module, "_disk_space_reasons", lambda db_path: [])
+        monkeypatch.setattr(se_module, "_current_repo_dev_server_processes", lambda repo_path: ())
+
+    def test_unknown_job_snapshot_fails_closed(self, wd_db, clean_external_checks):
+        plan = self._plan(target_snapshot_version="does-not-exist")
+        result = execute_pilot_preflight(
+            wd_db, "irrelevant.db", plan,
+            expected_target_sha256=FROZEN_TARGET_SHA256, expected_pilot_sha256="pilotsha",
+            repo_path="/repo",
+        )
+        assert result.ok is False
+        assert any("unknown target snapshot version" in r for r in result.reasons)
+
+    def test_plan_validated_against_its_own_job_snapshot_not_current(
+        self, wd_db, clean_external_checks, monkeypatch,
+    ):
+        """Register a second, non-current snapshot in the history and
+        point the plan at it — the plan's own target fields match THAT
+        snapshot (not CURRENT_TARGET_SNAPSHOT), and preflight must still
+        pass, proving the lookup is job-scoped rather than always
+        defaulting to "whatever is current"."""
+        import pipeline.semantic_enrich as se_module
+
+        older = TargetSnapshot(
+            version="older-generation", count=100, movie_count=90, tvmovie_count=10,
+            sha256="oldsha", profile_version="semantic-only@1",
+        )
+        monkeypatch.setattr(
+            se_module, "TARGET_SNAPSHOT_HISTORY", (older, CURRENT_TARGET_SNAPSHOT),
+        )
+
+        plan = self._plan(
+            target_count=100, target_movie_count=90, target_tvmovie_count=10,
+            target_sha256="oldsha", target_snapshot_version="older-generation",
+        )
+        result = execute_pilot_preflight(
+            wd_db, "irrelevant.db", plan,
+            expected_target_sha256="oldsha", expected_pilot_sha256="pilotsha",
+            repo_path="/repo",
+        )
+        assert result.ok is True, result.reasons
+
+    def test_plan_target_mismatched_against_its_own_job_snapshot_fails(
+        self, wd_db, clean_external_checks, monkeypatch,
+    ):
+        import pipeline.semantic_enrich as se_module
+
+        older = TargetSnapshot(
+            version="older-generation", count=100, movie_count=90, tvmovie_count=10,
+            sha256="oldsha", profile_version="semantic-only@1",
+        )
+        monkeypatch.setattr(
+            se_module, "TARGET_SNAPSHOT_HISTORY", (older, CURRENT_TARGET_SNAPSHOT),
+        )
+
+        # Plan claims the "older-generation" snapshot but carries CURRENT's
+        # target fields — a genuine drift the job-scoped check must catch.
+        plan = self._plan(target_snapshot_version="older-generation")
+        result = execute_pilot_preflight(
+            wd_db, "irrelevant.db", plan,
+            expected_target_sha256=FROZEN_TARGET_SHA256, expected_pilot_sha256="pilotsha",
+            repo_path="/repo",
+        )
+        assert result.ok is False
+        assert any("does not match target snapshot 'older-generation'" in r for r in result.reasons)
+
+
+class TestHistoricalManifestRegression:
+    """R4-2C.3A.3C.3D/closure §12: the real, already-executed production
+    manifest must keep loading unchanged through the real parser, and
+    resolve to the historical target snapshot via the backfill-by-sha256
+    path in _manifest_from_dict (this file predates target_snapshot_version
+    entirely — no HTTP, no DB write, this is pure parsing)."""
+
+    MANIFEST_PATH = "scratchpad/r4_2c_3a3c2b_pilot_manifest/pilot_manifest_v2.json"
+
+    def test_real_production_manifest_still_loads_unchanged(self):
+        import os
+        if not os.path.exists(self.MANIFEST_PATH):
+            pytest.skip(f"{self.MANIFEST_PATH} not present in this checkout")
+
+        manifest = load_pilot_manifest(self.MANIFEST_PATH)
+
+        assert len(manifest.members) == 30
+        assert len(manifest.matched_control_tconsts) == 2
+        assert len(manifest.network_attempt_tconsts) == 28
+        assert manifest.pilot_identity_sha256 == (
+            "fc29614812c028a762b3483e91db7e0cd1947a0aab24bb884368d3d92f0fa535"
+        )
+        assert manifest.network_attempt_sha256 == (
+            "e591c4e81070087e67037a5044fe150d79bff0b6d834af37d777c14d8bd9cdb6"
+        )
+
+    def test_real_production_manifest_resolves_to_historical_snapshot(self):
+        import os
+        if not os.path.exists(self.MANIFEST_PATH):
+            pytest.skip(f"{self.MANIFEST_PATH} not present in this checkout")
+
+        manifest = load_pilot_manifest(self.MANIFEST_PATH)
+
+        # The file itself predates target_snapshot_version — backfilled
+        # via target_sha256 lookup against TARGET_SNAPSHOT_HISTORY.
+        assert manifest.target_sha256 == FROZEN_TARGET_SHA256
+        assert manifest.target_snapshot_version == "R4-2C.3A.2C"
+        assert manifest.target_snapshot_version == CURRENT_TARGET_SNAPSHOT.version
