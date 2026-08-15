@@ -218,11 +218,25 @@ class TestNoDriftFromRecommender:
 
 class TestVerifyTargetIdentity:
     def test_matching_identity_does_not_raise(self):
+        """Built from CURRENT_TARGET_SNAPSHOT's own live fields (not the
+        bare FROZEN_TARGET_* constants, which describe the historical
+        R4-2C.3A.2C generation specifically) so this test keeps testing
+        "does a target matching the default snapshot pass" across future
+        snapshot generations too."""
+        target = SemanticTarget(
+            tconsts=(), count=CURRENT_TARGET_SNAPSHOT.count,
+            movie_count=CURRENT_TARGET_SNAPSHOT.movie_count,
+            tvmovie_count=CURRENT_TARGET_SNAPSHOT.tvmovie_count,
+            sha256=CURRENT_TARGET_SNAPSHOT.sha256,
+        )
+        verify_target_identity(target)  # must not raise
+
+    def test_matching_historical_identity_does_not_raise_against_that_snapshot(self):
         target = SemanticTarget(
             tconsts=(), count=FROZEN_TARGET_COUNT, movie_count=FROZEN_TARGET_MOVIE_COUNT,
             tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT, sha256=FROZEN_TARGET_SHA256,
         )
-        verify_target_identity(target)  # must not raise
+        verify_target_identity(target, snapshot=get_target_snapshot("R4-2C.3A.2C"))  # must not raise
 
     def test_mismatched_count_raises(self):
         target = SemanticTarget(
@@ -963,9 +977,16 @@ class TestProductionPreflightSelfVsExternalHandles:
     (the R3-2C stale-reader incident scenario) should fail it."""
 
     def _good_target(self):
+        # Built from CURRENT_TARGET_SNAPSHOT's own live fields, not the
+        # bare FROZEN_TARGET_* constants (the historical R4-2C.3A.2C
+        # generation specifically) — this class tests DB-handle
+        # detection, not a particular snapshot generation, so "good"
+        # should mean "matches whatever is current."
         return SemanticTarget(
-            tconsts=(), count=FROZEN_TARGET_COUNT, movie_count=FROZEN_TARGET_MOVIE_COUNT,
-            tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT, sha256=FROZEN_TARGET_SHA256,
+            tconsts=(), count=CURRENT_TARGET_SNAPSHOT.count,
+            movie_count=CURRENT_TARGET_SNAPSHOT.movie_count,
+            tvmovie_count=CURRENT_TARGET_SNAPSHOT.tvmovie_count,
+            sha256=CURRENT_TARGET_SNAPSHOT.sha256,
         )
 
     def _good_conn(self):
@@ -1782,6 +1803,13 @@ class TestEndToEndCliResume:
         # its target_sha256 to this fixture's real value and recompute
         # its own self-consistent hashes accordingly.
         object.__setattr__(manifest, "target_sha256", real_target.sha256)
+        # target_snapshot_version is a dataclass field default
+        # (CURRENT_TARGET_SNAPSHOT.version), bound once at class-definition
+        # (module import) time — unlike CURRENT_TARGET_SNAPSHOT itself,
+        # monkeypatching the module attribute does NOT change what an
+        # already-constructed manifest's default resolved to. Override it
+        # explicitly to match fake_snapshot's version id above.
+        object.__setattr__(manifest, "target_snapshot_version", "R4-2C.3A.2C")
         recomputed_full = _pilot_identity_sha256_from_manifest(manifest)
         object.__setattr__(manifest, "pilot_identity_sha256", recomputed_full)
         write_pilot_manifest(manifest, str(manifest_path))
@@ -1871,7 +1899,7 @@ class TestEndToEndCliResume:
         cli_args = [
             "--db-path", str(db_path), "--execute-pilot",
             "--pilot-manifest", str(manifest_path),
-            "--expected-target-sha", FROZEN_TARGET_SHA256,
+            "--expected-target-sha", CURRENT_TARGET_SNAPSHOT.sha256,
             "--expected-pilot-sha", manifest.pilot_identity_sha256,
         ]
 
@@ -1886,8 +1914,10 @@ class TestEndToEndCliResume:
 
         with (
             mock.patch.object(se_module, "discover_semantic_target", return_value=SemanticTarget(
-                tconsts=(), count=FROZEN_TARGET_COUNT, movie_count=FROZEN_TARGET_MOVIE_COUNT,
-                tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT, sha256=FROZEN_TARGET_SHA256,
+                tconsts=(), count=CURRENT_TARGET_SNAPSHOT.count,
+                movie_count=CURRENT_TARGET_SNAPSHOT.movie_count,
+                tvmovie_count=CURRENT_TARGET_SNAPSHOT.tvmovie_count,
+                sha256=CURRENT_TARGET_SNAPSHOT.sha256,
             )),
             mock.patch.object(se_module, "_external_db_handle_reasons", return_value=[]),
             mock.patch.object(se_module, "_disk_space_reasons", return_value=[]),
@@ -1916,8 +1946,10 @@ class TestEndToEndCliResume:
 
         with (
             mock.patch.object(se_module, "discover_semantic_target", return_value=SemanticTarget(
-                tconsts=(), count=FROZEN_TARGET_COUNT, movie_count=FROZEN_TARGET_MOVIE_COUNT,
-                tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT, sha256=FROZEN_TARGET_SHA256,
+                tconsts=(), count=CURRENT_TARGET_SNAPSHOT.count,
+                movie_count=CURRENT_TARGET_SNAPSHOT.movie_count,
+                tvmovie_count=CURRENT_TARGET_SNAPSHOT.tvmovie_count,
+                sha256=CURRENT_TARGET_SNAPSHOT.sha256,
             )),
             mock.patch.object(se_module, "_external_db_handle_reasons", return_value=[]),
             mock.patch.object(se_module, "_disk_space_reasons", return_value=[]),
@@ -1953,12 +1985,14 @@ class TestEndToEndCliResume:
         cli_args = [
             "--db-path", str(db_path), "--execute-pilot",
             "--pilot-manifest", str(manifest_path),
-            "--expected-target-sha", FROZEN_TARGET_SHA256,
+            "--expected-target-sha", CURRENT_TARGET_SNAPSHOT.sha256,
             "--expected-pilot-sha", manifest.pilot_identity_sha256,
         ]
         fake_target = SemanticTarget(
-            tconsts=(), count=FROZEN_TARGET_COUNT, movie_count=FROZEN_TARGET_MOVIE_COUNT,
-            tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT, sha256=FROZEN_TARGET_SHA256,
+            tconsts=(), count=CURRENT_TARGET_SNAPSHOT.count,
+            movie_count=CURRENT_TARGET_SNAPSHOT.movie_count,
+            tvmovie_count=CURRENT_TARGET_SNAPSHOT.tvmovie_count,
+            sha256=CURRENT_TARGET_SNAPSHOT.sha256,
         )
 
         with (
@@ -2015,12 +2049,14 @@ class TestEndToEndCliResume:
         cli_args = [
             "--db-path", str(db_path), "--execute-pilot",
             "--pilot-manifest", str(manifest_path),
-            "--expected-target-sha", FROZEN_TARGET_SHA256,
+            "--expected-target-sha", CURRENT_TARGET_SNAPSHOT.sha256,
             "--expected-pilot-sha", manifest.pilot_identity_sha256,
         ]
         fake_target = SemanticTarget(
-            tconsts=(), count=FROZEN_TARGET_COUNT, movie_count=FROZEN_TARGET_MOVIE_COUNT,
-            tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT, sha256=FROZEN_TARGET_SHA256,
+            tconsts=(), count=CURRENT_TARGET_SNAPSHOT.count,
+            movie_count=CURRENT_TARGET_SNAPSHOT.movie_count,
+            tvmovie_count=CURRENT_TARGET_SNAPSHOT.tvmovie_count,
+            sha256=CURRENT_TARGET_SNAPSHOT.sha256,
         )
 
         with (
@@ -2476,11 +2512,14 @@ class TestExecutePilotPreflight:
     shared `production_preflight` helpers."""
 
     def _plan(self, **overrides):
+        # Built from CURRENT_TARGET_SNAPSHOT's own live fields so this
+        # plan is self-consistent with PilotExecutionPlan's own
+        # target_snapshot_version default (also CURRENT_TARGET_SNAPSHOT.version).
         defaults = dict(
-            target_count=FROZEN_TARGET_COUNT,
-            target_movie_count=FROZEN_TARGET_MOVIE_COUNT,
-            target_tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT,
-            target_sha256=FROZEN_TARGET_SHA256,
+            target_count=CURRENT_TARGET_SNAPSHOT.count,
+            target_movie_count=CURRENT_TARGET_SNAPSHOT.movie_count,
+            target_tvmovie_count=CURRENT_TARGET_SNAPSHOT.tvmovie_count,
+            target_sha256=CURRENT_TARGET_SNAPSHOT.sha256,
             pilot_tconsts=tuple(f"tt{i:07d}" for i in range(30)),
             network_attempt_tconsts=tuple(f"tt{i:07d}" for i in range(28)),
             matched_control_tconsts=("tt0000028", "tt0000029"),
@@ -2517,7 +2556,7 @@ class TestExecutePilotPreflight:
     def test_all_pass_when_everything_matches(self, wd_db, clean_external_checks):
         result = execute_pilot_preflight(
             wd_db, "irrelevant.db", self._plan(),
-            expected_target_sha256=FROZEN_TARGET_SHA256, expected_pilot_sha256="pilotsha",
+            expected_target_sha256=CURRENT_TARGET_SNAPSHOT.sha256, expected_pilot_sha256="pilotsha",
             repo_path="/repo",
         )
         assert result.ok is True
@@ -2534,7 +2573,7 @@ class TestExecutePilotPreflight:
     def test_missing_one_expected_hash_fails(self, wd_db, clean_external_checks):
         result = execute_pilot_preflight(
             wd_db, "irrelevant.db", self._plan(),
-            expected_target_sha256=FROZEN_TARGET_SHA256, expected_pilot_sha256=None,
+            expected_target_sha256=CURRENT_TARGET_SNAPSHOT.sha256, expected_pilot_sha256=None,
             repo_path="/repo",
         )
         assert result.ok is False
@@ -2542,7 +2581,7 @@ class TestExecutePilotPreflight:
     def test_mismatched_pilot_sha_fails(self, wd_db, clean_external_checks):
         result = execute_pilot_preflight(
             wd_db, "irrelevant.db", self._plan(),
-            expected_target_sha256=FROZEN_TARGET_SHA256, expected_pilot_sha256="wrong-sha",
+            expected_target_sha256=CURRENT_TARGET_SNAPSHOT.sha256, expected_pilot_sha256="wrong-sha",
             repo_path="/repo",
         )
         assert result.ok is False
@@ -2575,7 +2614,7 @@ class TestExecutePilotPreflight:
         plan = self._plan(pilot_tconsts=big)
         result = execute_pilot_preflight(
             wd_db, "irrelevant.db", plan,
-            expected_target_sha256=FROZEN_TARGET_SHA256, expected_pilot_sha256="pilotsha",
+            expected_target_sha256=CURRENT_TARGET_SNAPSHOT.sha256, expected_pilot_sha256="pilotsha",
             repo_path="/repo",
         )
         assert result.ok is False
@@ -2586,7 +2625,7 @@ class TestExecutePilotPreflight:
         plan = self._plan(pilot_tconsts=at_max)
         result = execute_pilot_preflight(
             wd_db, "irrelevant.db", plan,
-            expected_target_sha256=FROZEN_TARGET_SHA256, expected_pilot_sha256="pilotsha",
+            expected_target_sha256=CURRENT_TARGET_SNAPSHOT.sha256, expected_pilot_sha256="pilotsha",
             repo_path="/repo",
         )
         assert result.ok is True
@@ -2598,7 +2637,7 @@ class TestExecutePilotPreflight:
         in_memory_db.commit()
         result = execute_pilot_preflight(
             in_memory_db, "irrelevant.db", self._plan(),
-            expected_target_sha256=FROZEN_TARGET_SHA256, expected_pilot_sha256="pilotsha",
+            expected_target_sha256=CURRENT_TARGET_SNAPSHOT.sha256, expected_pilot_sha256="pilotsha",
             repo_path="/repo",
         )
         assert result.ok is False
@@ -2609,7 +2648,7 @@ class TestExecutePilotPreflight:
         in_memory_db.commit()  # schema_version stays at conftest's default (2), never bumped
         result = execute_pilot_preflight(
             in_memory_db, "irrelevant.db", self._plan(),
-            expected_target_sha256=FROZEN_TARGET_SHA256, expected_pilot_sha256="pilotsha",
+            expected_target_sha256=CURRENT_TARGET_SNAPSHOT.sha256, expected_pilot_sha256="pilotsha",
             repo_path="/repo",
         )
         assert result.ok is False
@@ -2625,7 +2664,7 @@ class TestExecutePilotPreflight:
         )
         result = execute_pilot_preflight(
             wd_db, "irrelevant.db", self._plan(),
-            expected_target_sha256=FROZEN_TARGET_SHA256, expected_pilot_sha256="pilotsha",
+            expected_target_sha256=CURRENT_TARGET_SNAPSHOT.sha256, expected_pilot_sha256="pilotsha",
             repo_path="/repo",
         )
         assert result.ok is False
@@ -2642,7 +2681,7 @@ class TestExecutePilotPreflight:
         wd_db.commit()
         result = execute_pilot_preflight(
             wd_db, "irrelevant.db", self._plan(),
-            expected_target_sha256=FROZEN_TARGET_SHA256, expected_pilot_sha256="pilotsha",
+            expected_target_sha256=CURRENT_TARGET_SNAPSHOT.sha256, expected_pilot_sha256="pilotsha",
             repo_path="/repo",
         )
         assert result.ok is False
@@ -2653,7 +2692,7 @@ class TestExecutePilotPreflight:
         wd_db.commit()
         result = execute_pilot_preflight(
             wd_db, "irrelevant.db", self._plan(),
-            expected_target_sha256=FROZEN_TARGET_SHA256, expected_pilot_sha256="pilotsha",
+            expected_target_sha256=CURRENT_TARGET_SNAPSHOT.sha256, expected_pilot_sha256="pilotsha",
             repo_path="/repo",
         )
         assert result.ok is False
@@ -2667,7 +2706,7 @@ class TestExecutePilotPreflight:
         )
         result = execute_pilot_preflight(
             wd_db, "irrelevant.db", plan,
-            expected_target_sha256=FROZEN_TARGET_SHA256, expected_pilot_sha256="pilotsha",
+            expected_target_sha256=CURRENT_TARGET_SNAPSHOT.sha256, expected_pilot_sha256="pilotsha",
             repo_path="/repo",
         )
         assert result.ok is False
@@ -2680,7 +2719,7 @@ class TestExecutePilotPreflight:
         proof of the control-state check specifically)."""
         result = execute_pilot_preflight(
             wd_db, "irrelevant.db", self._plan(),
-            expected_target_sha256=FROZEN_TARGET_SHA256, expected_pilot_sha256="pilotsha",
+            expected_target_sha256=CURRENT_TARGET_SNAPSHOT.sha256, expected_pilot_sha256="pilotsha",
             repo_path="/repo",
         )
         assert not any("TMDB-matched" in r or "role drift" in r for r in result.reasons)
@@ -3266,15 +3305,22 @@ class TestTargetSnapshot:
     matching the original bare FROZEN_TARGET_* constants byte-for-byte)."""
 
     def _target(self, **overrides):
+        # Built from CURRENT_TARGET_SNAPSHOT's own live fields (not the
+        # bare FROZEN_TARGET_* constants, which describe the historical
+        # R4-2C.3A.2C generation specifically) — this class tests the
+        # .matches()/default-snapshot primitives generically, across
+        # whichever generation is current, not one particular snapshot.
         defaults = dict(
-            tconsts=(), count=FROZEN_TARGET_COUNT, movie_count=FROZEN_TARGET_MOVIE_COUNT,
-            tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT, sha256=FROZEN_TARGET_SHA256,
+            tconsts=(), count=CURRENT_TARGET_SNAPSHOT.count,
+            movie_count=CURRENT_TARGET_SNAPSHOT.movie_count,
+            tvmovie_count=CURRENT_TARGET_SNAPSHOT.tvmovie_count,
+            sha256=CURRENT_TARGET_SNAPSHOT.sha256,
         )
         defaults.update(overrides)
         return SemanticTarget(**defaults)
 
     def test_historical_snapshot_wraps_frozen_constants_verbatim(self):
-        snap = CURRENT_TARGET_SNAPSHOT
+        snap = get_target_snapshot("R4-2C.3A.2C")
         assert snap.version == "R4-2C.3A.2C"
         assert snap.count == FROZEN_TARGET_COUNT
         assert snap.movie_count == FROZEN_TARGET_MOVIE_COUNT
@@ -3284,12 +3330,13 @@ class TestTargetSnapshot:
 
     def test_history_is_append_only_tuple_containing_the_historical_snapshot(self):
         assert isinstance(TARGET_SNAPSHOT_HISTORY, tuple)
-        assert CURRENT_TARGET_SNAPSHOT in TARGET_SNAPSHOT_HISTORY
+        assert get_target_snapshot("R4-2C.3A.2C") in TARGET_SNAPSHOT_HISTORY
         assert TARGET_SNAPSHOT_HISTORY[-1] == CURRENT_TARGET_SNAPSHOT
 
     def test_get_target_snapshot_looks_up_by_version(self):
         snap = get_target_snapshot("R4-2C.3A.2C")
-        assert snap == CURRENT_TARGET_SNAPSHOT
+        assert snap.sha256 == FROZEN_TARGET_SHA256
+        assert snap.count == FROZEN_TARGET_COUNT
 
     def test_get_target_snapshot_unknown_version_fails_clearly(self):
         with pytest.raises(UnknownTargetSnapshotError, match="unknown target snapshot version"):
@@ -3301,15 +3348,15 @@ class TestTargetSnapshot:
         assert target.matches_frozen() is True, "back-compat shim must agree with .matches()"
 
     def test_count_mismatch_fails(self):
-        target = self._target(count=FROZEN_TARGET_COUNT - 1)
+        target = self._target(count=CURRENT_TARGET_SNAPSHOT.count - 1)
         assert target.matches(CURRENT_TARGET_SNAPSHOT) is False
 
     def test_movie_count_mismatch_fails(self):
-        target = self._target(movie_count=FROZEN_TARGET_MOVIE_COUNT - 1)
+        target = self._target(movie_count=CURRENT_TARGET_SNAPSHOT.movie_count - 1)
         assert target.matches(CURRENT_TARGET_SNAPSHOT) is False
 
     def test_tvmovie_count_mismatch_fails(self):
-        target = self._target(tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT + 1)
+        target = self._target(tvmovie_count=CURRENT_TARGET_SNAPSHOT.tvmovie_count + 1)
         assert target.matches(CURRENT_TARGET_SNAPSHOT) is False
 
     def test_sha_mismatch_fails(self):
@@ -3341,7 +3388,8 @@ class TestTargetSnapshot:
 
         verify_target_identity(target, snapshot=other)  # must not raise
 
-        with pytest.raises(TargetIdentityMismatchError, match="R4-2C.3A.2C"):
+        import re
+        with pytest.raises(TargetIdentityMismatchError, match=re.escape(CURRENT_TARGET_SNAPSHOT.version)):
             verify_target_identity(target)  # default snapshot: real mismatch
 
     def test_production_preflight_uses_explicitly_supplied_snapshot(self, in_memory_db, monkeypatch):
@@ -3366,6 +3414,80 @@ class TestTargetSnapshot:
         result_default = production_preflight(in_memory_db, "irrelevant.db", target)
         assert result_default.ok is False
         assert any("target snapshot" in r for r in result_default.reasons)
+
+
+class TestSemanticProjectionV2SnapshotRegistration:
+    """Production semantic-facet-policy transition (commit e6d817b's
+    facet policy applied live, see docs/report): a second TargetSnapshot
+    ("semantic-projection@2") was registered from the REAL post-transition
+    `discover_semantic_target()` result — 47,623 / 43,753 / 3,870,
+    unchanged from the clone-simulation predictions in
+    R4-2C.3A.3C.3B/3C/3D (same SHA), which corroborates but is not the
+    source of these values; the source is the live production
+    rediscovery. The historical R4-2C.3A.2C snapshot is untouched."""
+
+    NEW_VERSION = "semantic-projection@2"
+    NEW_COUNT = 47623
+    NEW_MOVIE_COUNT = 43753
+    NEW_TVMOVIE_COUNT = 3870
+    NEW_SHA256 = "9d0a9fa157f8e89887c8333362a10406d0dede2351e578a2ee24b1ab9a9e5fa6"
+
+    def test_historical_snapshot_lookup_still_works(self):
+        snap = get_target_snapshot("R4-2C.3A.2C")
+        assert snap.count == FROZEN_TARGET_COUNT
+        assert snap.movie_count == FROZEN_TARGET_MOVIE_COUNT
+        assert snap.tvmovie_count == FROZEN_TARGET_TVMOVIE_COUNT
+        assert snap.sha256 == FROZEN_TARGET_SHA256
+
+    def test_new_snapshot_lookup_works(self):
+        snap = get_target_snapshot(self.NEW_VERSION)
+        assert snap.count == self.NEW_COUNT
+        assert snap.movie_count == self.NEW_MOVIE_COUNT
+        assert snap.tvmovie_count == self.NEW_TVMOVIE_COUNT
+        assert snap.sha256 == self.NEW_SHA256
+
+    def test_current_target_snapshot_is_the_new_generation(self):
+        assert CURRENT_TARGET_SNAPSHOT.version == self.NEW_VERSION
+        assert CURRENT_TARGET_SNAPSHOT.count == self.NEW_COUNT
+        assert CURRENT_TARGET_SNAPSHOT.sha256 == self.NEW_SHA256
+
+    def test_history_contains_both_generations_in_order(self):
+        assert [s.version for s in TARGET_SNAPSHOT_HISTORY] == ["R4-2C.3A.2C", self.NEW_VERSION]
+
+    def test_historical_snapshot_values_unmutated(self):
+        """The append must not have touched the historical entry's own
+        field values — same check as the original wrap-verbatim test,
+        repeated post-registration."""
+        historical = TARGET_SNAPSHOT_HISTORY[0]
+        assert historical.version == "R4-2C.3A.2C"
+        assert historical.count == 47625
+        assert historical.movie_count == 43754
+        assert historical.tvmovie_count == 3871
+        assert historical.sha256 == "c6a21d5bf7d2ebde5be56599c7c5970979e5ef43151c91ac4e273d7e040abf55"
+
+    def test_verify_target_identity_accepts_new_real_target_against_new_snapshot(self):
+        new_target = SemanticTarget(
+            tconsts=(), count=self.NEW_COUNT, movie_count=self.NEW_MOVIE_COUNT,
+            tvmovie_count=self.NEW_TVMOVIE_COUNT, sha256=self.NEW_SHA256,
+        )
+        verify_target_identity(new_target)  # default resolves to CURRENT_TARGET_SNAPSHOT; must not raise
+        verify_target_identity(new_target, snapshot=get_target_snapshot(self.NEW_VERSION))  # must not raise
+
+    def test_old_target_does_not_accidentally_match_new_snapshot(self):
+        old_target = SemanticTarget(
+            tconsts=(), count=FROZEN_TARGET_COUNT, movie_count=FROZEN_TARGET_MOVIE_COUNT,
+            tvmovie_count=FROZEN_TARGET_TVMOVIE_COUNT, sha256=FROZEN_TARGET_SHA256,
+        )
+        assert old_target.matches(get_target_snapshot(self.NEW_VERSION)) is False
+        with pytest.raises(TargetIdentityMismatchError):
+            verify_target_identity(old_target)  # default is now the NEW snapshot
+
+    def test_new_target_does_not_accidentally_match_historical_snapshot(self):
+        new_target = SemanticTarget(
+            tconsts=(), count=self.NEW_COUNT, movie_count=self.NEW_MOVIE_COUNT,
+            tvmovie_count=self.NEW_TVMOVIE_COUNT, sha256=self.NEW_SHA256,
+        )
+        assert new_target.matches(get_target_snapshot("R4-2C.3A.2C")) is False
 
 
 class TestExecutePilotPreflightUsesJobSnapshot:
@@ -3509,7 +3631,10 @@ class TestHistoricalManifestRegression:
         manifest = load_pilot_manifest(self.MANIFEST_PATH)
 
         # The file itself predates target_snapshot_version — backfilled
-        # via target_sha256 lookup against TARGET_SNAPSHOT_HISTORY.
+        # via target_sha256 lookup against TARGET_SNAPSHOT_HISTORY. Must
+        # resolve to the HISTORICAL snapshot specifically — NOT whichever
+        # one happens to be CURRENT_TARGET_SNAPSHOT today (the whole
+        # point of the snapshot lifecycle: this manifest's authorization
+        # universe never silently follows production forward).
         assert manifest.target_sha256 == FROZEN_TARGET_SHA256
         assert manifest.target_snapshot_version == "R4-2C.3A.2C"
-        assert manifest.target_snapshot_version == CURRENT_TARGET_SNAPSHOT.version

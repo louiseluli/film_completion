@@ -86,11 +86,35 @@ _HISTORICAL_TARGET_SNAPSHOT = TargetSnapshot(
     profile_version=SEMANTIC_PROFILE_VERSION,
 )
 
-# Append-only. A future generation (after a deliberate effective-facet
-# projection transition) adds a new entry here and moves
-# CURRENT_TARGET_SNAPSHOT forward — this batch does not do that; see
-# module docstring / R4-2C.3A.3C.3D §9.
-TARGET_SNAPSHOT_HISTORY: tuple[TargetSnapshot, ...] = (_HISTORICAL_TARGET_SNAPSHOT,)
+# The next generation, cut after the production semantic-facet policy
+# transition (removing Wikidata Q18450913's Family mapping and excluding
+# TV Movie from effective projection — commit e6d817b). Values taken
+# EXACTLY from the real post-transition production `discover_semantic_target()`
+# result, never forced from clone-simulation evidence — the clone
+# predictions (R4-2C.3A.3C.3B/3C/3D) happened to match exactly (same
+# SHA), which is corroborating evidence, not the source of these numbers.
+# Net -2 vs the historical snapshot: tt0384576 (Süperseks) and
+# tt1145852 (Daniel's Daughter) — both explained by the pre-existing
+# Romance-window churn mechanism (R4-2C.3A.3C.3C §L), unrelated to this
+# transition's own two policy changes.
+_SEMANTIC_PROJECTION_V2_TARGET_SNAPSHOT = TargetSnapshot(
+    version="semantic-projection@2",
+    count=47623,
+    movie_count=43753,
+    tvmovie_count=3870,
+    sha256="9d0a9fa157f8e89887c8333362a10406d0dede2351e578a2ee24b1ab9a9e5fa6",
+    profile_version=SEMANTIC_PROFILE_VERSION,
+)
+
+# Append-only — the historical snapshot is preserved verbatim so the
+# already-executed R4-2C.3A.3C.3A pilot's manifest keeps resolving
+# against exactly the snapshot it was authorized under (see
+# `_manifest_from_dict`'s target_sha256 backfill). CURRENT_TARGET_SNAPSHOT
+# is the newest entry; future generations append, never mutate history.
+TARGET_SNAPSHOT_HISTORY: tuple[TargetSnapshot, ...] = (
+    _HISTORICAL_TARGET_SNAPSHOT,
+    _SEMANTIC_PROJECTION_V2_TARGET_SNAPSHOT,
+)
 CURRENT_TARGET_SNAPSHOT: TargetSnapshot = TARGET_SNAPSHOT_HISTORY[-1]
 
 
