@@ -19,6 +19,7 @@ import random
 import sqlite3
 import sys
 import time
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1262,6 +1263,216 @@ def enrich_title_semantic(
         "tagline": tagline,
         "wikidata_id": wikidata_id,
     }
+
+
+FULL_DETAIL_SUCCESS = "success"
+FULL_DETAIL_ALREADY_FULL = "already_full"
+FULL_DETAIL_SOURCE_FAILURE = "source_failure"
+FULL_DETAIL_NO_TMDB_ID = "no_tmdb_id"
+
+
+@dataclass(frozen=True)
+class FullDetailResult:
+    """Structured outcome for `enrich_title_full_detail` — the caller
+    never needs to parse a log string to know what happened.
+
+    `outcome` is one of the FULL_DETAIL_* constants above:
+      FULL_DETAIL_SUCCESS       — a genuine TMDB detail response was
+          received and written; `enriched_at` is now set.
+      FULL_DETAIL_ALREADY_FULL  — `title_enrichment.enriched_at` was
+          already non-NULL and `force` was not set; nothing was touched.
+      FULL_DETAIL_SOURCE_FAILURE — the TMDB detail request failed
+          (transport error, non-200, exhausted retries); nothing was
+          written, the existing row (semantic or full) is untouched.
+      FULL_DETAIL_NO_TMDB_ID    — there is no existing `title_enrichment`
+          row, or its `tmdb_id` is NULL (the title was never TMDB-matched
+          by the semantic pass); nothing was touched, no network call
+          was made. Not a failure — a caller precondition this function
+          refuses to guess its way around.
+    """
+
+    tconst: str
+    outcome: str
+    tmdb_id: int | None
+    keyword_count: int = 0
+    image_count: int = 0
+    video_count: int = 0
+    certification_count: int = 0
+    recommendation_count: int = 0
+
+
+def enrich_title_full_detail(
+    conn: sqlite3.Connection, tconst: str, *, force: bool = False, sync_effective_genres: bool = False,
+) -> FullDetailResult:
+    """Full TMDB movie detail enrichment using an ALREADY-KNOWN `tmdb_id`
+    (from a prior `enrich_title_semantic` match) — never calls
+    `tmdb_find_by_imdb`. One `tmdb_movie_detail(tmdb_id)` request (already
+    bundles credits/keywords/images/videos/external_ids/recommendations/
+    release_dates via `append_to_response` — no extra requests needed)
+    fills the fields the semantic-only pass deliberately omits: poster,
+    backdrop, collection, budget, revenue, spoken_languages, TMDB
+    vote_average/vote_count/popularity, plus the `title_images`/
+    `title_videos`/`title_certifications`/`title_recommendations` child
+    tables. Never calls DoesTheDogDie or Wikidata — those are separate,
+    deliberately excluded from this path.
+
+    Distinct from `enrich_title()`: that function re-resolves the TMDB ID
+    via `/find` every time, unconditionally syncs effective genres, and
+    unconditionally calls DDD — none of which this bulk-detail path wants
+    (see R4 "Full TMDB Detail" batch rationale). `enrich_title()` itself
+    is unchanged and still backs the manual "🔄 Fetch metadata" UX.
+
+    Atomicity: all writes for one title (the `title_enrichment` UPDATE
+    plus every child-table DELETE+INSERT) happen inside one transaction,
+    committed together. Any exception during writes triggers an explicit
+    `conn.rollback()` before re-raising — a partial per-title write can
+    never leak into a later title's `commit()`. Unexpected DB/programming
+    exceptions are never swallowed (no bare `except Exception: pass`);
+    only a `None` TMDB response (the source itself failing) is a
+    structured, non-raising outcome.
+
+    `enriched_at` is set ONLY on a genuine successful detail response —
+    this is what actually marks a row "fully enriched" going forward
+    (unlike `enrich_title_semantic`, which always leaves it NULL)."""
+    existing = conn.execute(
+        "SELECT * FROM title_enrichment WHERE tconst = ?", (tconst,)
+    ).fetchone()
+    if existing is None or existing["tmdb_id"] is None:
+        return FullDetailResult(tconst=tconst, outcome=FULL_DETAIL_NO_TMDB_ID, tmdb_id=None)
+
+    tmdb_id = existing["tmdb_id"]
+    if existing["enriched_at"] is not None and not force:
+        return FullDetailResult(tconst=tconst, outcome=FULL_DETAIL_ALREADY_FULL, tmdb_id=tmdb_id)
+
+    log.info("Full-detail enriching title: %s (tmdb_id=%s)", tconst, tmdb_id)
+    detail = tmdb_movie_detail(tmdb_id)
+    if detail is None:
+        log.warning("  TMDB full-detail fetch failed for %s; existing state preserved.", tconst)
+        return FullDetailResult(tconst=tconst, outcome=FULL_DETAIL_SOURCE_FAILURE, tmdb_id=tmdb_id)
+
+    collection = detail.get("belongs_to_collection") or {}
+    tmdb_genres_list = detail.get("genres", [])
+    spoken_langs = _merge_languages(detail.get("spoken_languages", []))
+    wikidata_id = (detail.get("external_ids") or {}).get("wikidata_id")
+    now = datetime.now(timezone.utc).isoformat()
+
+    keywords = detail.get("keywords", {}).get("keywords", [])
+    images_by_type = detail.get("images") or {}
+    videos = detail.get("videos", {}).get("results", [])
+    cert_countries = detail.get("release_dates", {}).get("results", [])
+    recs = detail.get("recommendations", {}).get("results", [])
+
+    try:
+        conn.execute(
+            """UPDATE title_enrichment SET
+                   overview=?, tagline=?, poster_path=?, backdrop_path=?,
+                   collection_id=?, collection_name=?, budget=?, revenue=?,
+                   spoken_languages=?, tmdb_genres=?, origin_country=?, original_language=?,
+                   tmdb_vote_average=?, tmdb_vote_count=?, tmdb_popularity=?, wikidata_id=?,
+                   enriched_at=?
+               WHERE tconst=?""",
+            (
+                detail.get("overview", ""), detail.get("tagline", ""),
+                detail.get("poster_path", ""), detail.get("backdrop_path", ""),
+                collection.get("id"), collection.get("name"),
+                detail.get("budget"), detail.get("revenue"),
+                spoken_langs, json.dumps([g["name"] for g in tmdb_genres_list]),
+                json.dumps(detail.get("origin_country", [])), detail.get("original_language", ""),
+                detail.get("vote_average"), detail.get("vote_count"), detail.get("popularity"),
+                wikidata_id, now, tconst,
+            ),
+        )
+
+        conn.execute("DELETE FROM title_keywords WHERE tconst = ?", (tconst,))
+        for kw in keywords:
+            conn.execute(
+                "INSERT OR REPLACE INTO title_keywords (tconst, keyword_id, keyword) VALUES (?, ?, ?)",
+                (tconst, kw["id"], kw["name"]),
+            )
+
+        conn.execute("DELETE FROM title_images WHERE tconst = ?", (tconst,))
+        image_count = 0
+        for img_type in ("backdrops", "posters", "logos"):
+            for img in images_by_type.get(img_type, []):
+                conn.execute(
+                    """INSERT INTO title_images (tconst, type, file_path, width, height,
+                       vote_average, vote_count, iso_639_1)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        tconst, img_type.rstrip("s"), img["file_path"],
+                        img.get("width"), img.get("height"),
+                        img.get("vote_average"), img.get("vote_count"), img.get("iso_639_1"),
+                    ),
+                )
+                image_count += 1
+
+        conn.execute("DELETE FROM title_videos WHERE tconst = ?", (tconst,))
+        video_count = 0
+        for vid in videos:
+            key = vid.get("key")
+            if not key:
+                continue
+            conn.execute(
+                """INSERT INTO title_videos
+                   (tconst, video_key, site, video_type, name, official, size)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (tconst, key, vid.get("site"), vid.get("type"), vid.get("name"),
+                 1 if vid.get("official") else 0, vid.get("size")),
+            )
+            video_count += 1
+
+        conn.execute("DELETE FROM title_certifications WHERE tconst = ?", (tconst,))
+        certification_count = 0
+        for entry in cert_countries:
+            country = entry.get("iso_3166_1")
+            if not country:
+                continue
+            for rd in entry.get("release_dates", []):
+                cert = (rd.get("certification") or "").strip()
+                if not cert:
+                    continue
+                conn.execute(
+                    """INSERT OR IGNORE INTO title_certifications (tconst, country, certification)
+                       VALUES (?, ?, ?)""",
+                    (tconst, country, cert),
+                )
+                certification_count += 1
+                break  # one certification per country is enough
+
+        conn.execute("DELETE FROM title_recommendations WHERE tconst = ?", (tconst,))
+        recommendation_count = 0
+        for rec in recs:
+            match = conn.execute(
+                "SELECT tconst FROM title_enrichment WHERE tmdb_id = ?", (rec["id"],)
+            ).fetchone()
+            rec_imdb = match[0] if match else None
+            conn.execute(
+                """INSERT OR IGNORE INTO title_recommendations
+                   (tconst, recommended_tconst, recommended_tmdb_id, title,
+                    vote_average, vote_count, poster_path)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (tconst, rec_imdb, rec["id"], rec.get("title", ""),
+                 rec.get("vote_average"), rec.get("vote_count"), rec.get("poster_path")),
+            )
+            recommendation_count += 1
+
+        if sync_effective_genres:
+            sync_title_genres_for_title(conn, tconst)
+
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+    log.info(
+        "  TMDB (full detail): %d keywords, %d images, %d videos, %d certifications, %d recommendations stored.",
+        len(keywords), image_count, video_count, certification_count, recommendation_count,
+    )
+    return FullDetailResult(
+        tconst=tconst, outcome=FULL_DETAIL_SUCCESS, tmdb_id=tmdb_id,
+        keyword_count=len(keywords), image_count=image_count, video_count=video_count,
+        certification_count=certification_count, recommendation_count=recommendation_count,
+    )
 
 
 def enrich_title_wikidata(conn: sqlite3.Connection, tconst: str, *, force: bool = False) -> bool:
