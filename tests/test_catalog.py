@@ -9,8 +9,11 @@ import sqlite3
 
 import pytest
 
+import dataclasses
+
 from pipeline.catalog import (
     CATALOG_SNAPSHOT_HISTORY,
+    CURRENT_CATALOG_SNAPSHOT,
     FILM_TITLE_TYPES,
     CatalogIdentityMismatchError,
     CatalogSnapshot,
@@ -172,15 +175,43 @@ class TestVerifyCatalogIdentity:
 
 
 class TestCatalogSnapshotRegistry:
-    def test_history_starts_empty(self):
-        # No snapshot is hardcoded in this batch — see catalog.py module docstring.
-        assert CATALOG_SNAPSHOT_HISTORY == ()
+    """Batch 3A: movie-catalog@1 is the first real, production-measured
+    entry (see pipeline/catalog.py's module-level comment for exactly
+    how/when it was measured) — no longer an empty history."""
+
+    def test_history_has_exactly_the_first_production_snapshot(self):
+        assert len(CATALOG_SNAPSHOT_HISTORY) == 1
+        assert CATALOG_SNAPSHOT_HISTORY[0].version == "movie-catalog@1"
+
+    def test_current_catalog_snapshot_is_last_history_entry(self):
+        assert CURRENT_CATALOG_SNAPSHOT == CATALOG_SNAPSHOT_HISTORY[-1]
+
+    def test_get_catalog_snapshot_returns_movie_catalog_1(self):
+        found = get_catalog_snapshot("movie-catalog@1")
+        assert found == CURRENT_CATALOG_SNAPSHOT
 
     def test_unknown_version_fails_clearly(self):
         with pytest.raises(UnknownCatalogSnapshotError, match="unknown catalog snapshot version"):
             get_catalog_snapshot("does-not-exist@1")
 
-    def test_registered_snapshot_lookup_works(self, monkeypatch, db):
+    def test_registered_snapshot_title_types(self):
+        assert CURRENT_CATALOG_SNAPSHOT.title_types == ("movie", "tvMovie")
+        assert CURRENT_CATALOG_SNAPSHOT.title_types == FILM_TITLE_TYPES
+
+    def test_registered_snapshot_count_equals_movie_plus_tvmovie(self):
+        assert (
+            CURRENT_CATALOG_SNAPSHOT.count
+            == CURRENT_CATALOG_SNAPSHOT.movie_count + CURRENT_CATALOG_SNAPSHOT.tvmovie_count
+        )
+
+    def test_registered_snapshot_is_immutable(self):
+        assert dataclasses.fields(CatalogSnapshot)  # sanity: it's a real dataclass
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            CURRENT_CATALOG_SNAPSHOT.count = 0
+
+    def test_ad_hoc_registered_snapshot_lookup_still_works(self, monkeypatch, db):
+        """The registry mechanism itself (not just the one hardcoded
+        production entry) still works for an arbitrary appended snapshot."""
         import pipeline.catalog as catalog_module
         db.execute("INSERT INTO titles (tconst, titleType) VALUES ('tt1', 'movie')")
         db.commit()

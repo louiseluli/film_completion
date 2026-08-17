@@ -71,14 +71,36 @@ class CatalogSnapshot:
     title_types: tuple[str, ...]
 
 
-# Append-only. No snapshot is hardcoded/registered here yet — the exact
-# production count (892,060 as of this batch's investigation) is
-# reporting evidence, not a frozen authorization boundary the way
-# FROZEN_TARGET_* was for the recommendation target. A future,
-# separately-authorized production execution batch computes the live
-# catalog via `discover_full_movie_catalog()` and registers the first
-# real entry via `register_catalog_snapshot()` below — never hand-typed.
-CATALOG_SNAPSHOT_HISTORY: tuple[CatalogSnapshot, ...] = ()
+# Append-only. Every entry here was produced by calling
+# `discover_full_movie_catalog()` against production and passing its
+# result straight into `build_catalog_snapshot()` — never hand-typed,
+# never estimated. There is no runtime "register" function; persisting a
+# new generation means an authorized batch measures it live and a
+# follow-up source change appends the exact resulting `CatalogSnapshot`
+# object here, verbatim, as a new tuple entry — the same append-only
+# discipline `pipeline.semantic_enrich`'s `TargetSnapshot` history uses.
+#
+# movie-catalog@1 — measured 2026-08-17 (Batch 3A) against production
+# HEAD d9fa36013ffab2ff6320e79892f0298778a1be98, immediately after
+# installing the title_wikidata_full_attempts/title_ddd_attempts/
+# title_cinemorgue_attempts sidecar tables (schema_version unchanged at
+# 6). Re-verified via a second live `discover_full_movie_catalog()` call
+# after that install: identical count/movie_count/tvmovie_count/sha256,
+# proving the install did not move catalog identity.
+CATALOG_SNAPSHOT_HISTORY: tuple[CatalogSnapshot, ...] = (
+    CatalogSnapshot(
+        version="movie-catalog@1",
+        count=892060,
+        movie_count=738137,
+        tvmovie_count=153923,
+        sha256="2f19eb2420f8bd0aad3ca6366d577549ea18d1e66726c878a154c3b8a00d63c9",
+        title_types=FILM_TITLE_TYPES,
+    ),
+)
+
+# The catalog generation current batch runners should operate against.
+# Always the most recent append to CATALOG_SNAPSHOT_HISTORY.
+CURRENT_CATALOG_SNAPSHOT: CatalogSnapshot = CATALOG_SNAPSHOT_HISTORY[-1]
 
 
 def discover_full_movie_catalog(conn: sqlite3.Connection) -> MovieCatalog:
