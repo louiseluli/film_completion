@@ -884,11 +884,76 @@ def _is_stale(enriched_at: str | None) -> bool:
 
 
 def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) -> dict | None:
-    """Enrich a single title. Returns the enrichment dict or None on failure."""
+    """Enrich a single title. Returns the enrichment dict, or None on
+    failure (title not found, or TMDB unavailable — see below).
+
+    `enriched_at` contract (Batch 3B-F1/F1.1 fix): `enriched_at IS NOT
+    NULL` means a real, successful TMDB *full-detail* response was
+    stored — never merely "an enrichment attempt was made". The
+    historical version of this function violated that: any non-good
+    outcome (a /find or detail-fetch source failure, or a genuine
+    no-match found on a refresh of previously-good data) still stamped
+    `enriched_at = now` on whatever placeholder/preserved row it wrote,
+    which is exactly the shape `pipeline.data_hygiene.find_tmdb_contradictions`
+    now correctly flags as DIRTY (`enriched_at` set, `tmdb_id` NULL) —
+    18 production rows from before this fix carry that state; see
+    `scratchpad/full_catalog_enrichment/batch_3b/stop_evidence_tmdb_contradiction.json`
+    for the incident that caught it. This function's write behavior is
+    corrected below; the 18 legacy rows themselves are a separate,
+    explicitly-authorized repair batch, not touched here.
+
+    Four distinguishable existing-row states (F1.1 closure — the first
+    F1 pass fixed the writer but left the *reader* still treating a
+    durable no-match as stale, which would have re-queried TMDB /find on
+    every ordinary call, defeating the whole point of a "durable" cache):
+      A. FULL SUCCESS       — tmdb_id NOT NULL, enriched_at NOT NULL.
+         Normal `_is_stale(enriched_at)` freshness applies.
+      B. SEMANTIC/IDENTITY MATCH — tmdb_id NOT NULL, enriched_at NULL.
+         Not fully enriched yet; stays eligible for full-detail refetch
+         every ordinary call (this is what `_is_stale(None) == True`
+         correctly captures).
+      C. DURABLE TMDB NO-MATCH — tmdb_id NULL, enriched_at NULL. A
+         successfully-resolved "TMDB has no match" identity state — an
+         ordinary `force=False` call must make ZERO `/find` calls for
+         this title. Only `force=True` bypasses it.
+      D. INVALID LEGACY CONTRADICTION — tmdb_id NULL, enriched_at NOT
+         NULL. Still DIRTY; never produced by this function anymore and
+         never normalized here — F2 repairs the 18 historical rows.
+
+    TMDB outcome handling:
+      - SOURCE FAILURE (`/find` or detail fetch returns None — transport
+        error, exhausted retries, non-200 status): no title_enrichment
+        write of any kind, existing row (if any) left byte-for-byte
+        untouched, `enriched_at` never touched, DDD/title_genres-sync
+        skipped entirely (a TMDB outage says nothing about DDD or
+        genres), returns None.
+      - GENUINE NO-MATCH (`/find` succeeds, `movie_results == []`): if
+        an existing row already has ANY data (a real `tmdb_id` to avoid
+        downgrading, or an existing no-match row's other independently-
+        owned columns like `composite_rating` to avoid clobbering), that
+        existing row is preserved exactly — no rewrite, no genre-sync,
+        no DDD refresh. Only a genuinely first-ever no-match (no
+        existing row at all) writes a new, minimal identity-cache row:
+        `tmdb_id = NULL`, `enriched_at = NULL`, every other TMDB-owned
+        column real SQL NULL — never fabricated `""`/`"[]"` metadata
+        implying TMDB returned empty data for a movie that doesn't
+        exist there.
+      - SUCCESS (`/find` matches and detail fetch succeeds): unchanged
+        from historical behavior — full row written, `enriched_at = now`.
+    """
     # Check cache
     existing = conn.execute(
         "SELECT * FROM title_enrichment WHERE tconst = ?", (tconst,)
     ).fetchone()
+
+    if existing is not None and not force and existing["tmdb_id"] is None and existing["enriched_at"] is None:
+        # State C: durable TMDB no-match. _is_stale(None) would say this
+        # is stale (correct for state B, wrong here) — that ambiguity is
+        # exactly why this needs its own check before the generic
+        # freshness logic below, not folded into it.
+        log.debug("Title %s has a durable TMDB no-match cached, skipping.", tconst)
+        return dict(existing)
+
     refetch = force or (existing is not None and _is_stale(existing["enriched_at"]))
     if existing and not refetch:
         log.debug("Title %s already enriched, skipping.", tconst)
@@ -908,13 +973,38 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
 
     # ── TMDB ──
     find_result = tmdb_find_by_imdb(tconst)
-    tmdb_id = None
+    if find_result is None:
+        # /find SOURCE FAILURE: never create/replace title_enrichment,
+        # never touch enriched_at, never fabricate a durable no-match.
+        log.warning("  TMDB /find failed (source failure) for %s.", tconst)
+        return None
+
+    movies = find_result.get("movie_results", [])
     detail = None
-    if find_result:
-        movies = find_result.get("movie_results", [])
-        if movies:
-            tmdb_id = movies[0]["id"]
-            detail = tmdb_movie_detail(tmdb_id)
+    if movies:
+        tmdb_id = movies[0]["id"]
+        detail = tmdb_movie_detail(tmdb_id)
+        if detail is None:
+            # Matched an identity but the detail fetch failed: not full
+            # enrichment, and per this batch's instructions the dedicated
+            # bulk identity resolver (resolve_title_tmdb_identity) owns
+            # identity-cache writes, not this legacy path — preserve
+            # whatever existed (if anything) and make no write at all.
+            log.warning("  TMDB detail fetch failed (source failure) for %s.", tconst)
+            return None
+    elif existing is not None:
+        # GENUINE NO-MATCH but a row already exists — whether it holds a
+        # real tmdb_id (a later disagreement is never authority to
+        # downgrade good cached data) or is itself an existing no-match
+        # cache being force-reconfirmed (which may carry independently-
+        # owned columns like composite_rating that a wholesale
+        # INSERT OR REPLACE would silently null out). Either way:
+        # preserve exactly — no write, no genre-sync, no DDD refresh.
+        log.info(
+            "  TMDB /find reports no match for %s; preserving existing "
+            "title_enrichment row unchanged.", tconst,
+        )
+        return dict(existing)
 
     # ── Build enrichment record ──
     now = datetime.now(timezone.utc).isoformat()
@@ -1018,36 +1108,34 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
                  len(detail.get("keywords", {}).get("keywords", [])),
                  sum(len(detail.get("images", {}).get(t, [])) for t in ("backdrops", "posters", "logos")),
                  len(videos), certs_stored)
-    elif refetch and existing and existing["tmdb_id"] is not None:
-        # Re-fetch found nothing (transient failure, rate limit, delisted title, ...).
-        # Keep the previously-fetched good data instead of overwriting it with blanks.
-        log.warning(
-            "  No TMDB data found for %s on re-fetch; keeping existing enrichment.", tconst,
-        )
-        enrichment = dict(existing)
-        enrichment["enriched_at"] = now
     else:
-        log.warning("  No TMDB data found for %s.", tconst)
+        # GENUINE NO-MATCH, no existing row at all: a legitimate, minimal
+        # durable identity/no-match cache — NOT full enrichment, so
+        # enriched_at stays NULL, never `now`. Every TMDB-owned column is
+        # real SQL NULL, not fabricated ""/"[]" — those would imply TMDB
+        # returned empty metadata for a movie that, per this response,
+        # doesn't exist there at all.
+        log.warning("  No TMDB match found for %s.", tconst)
         enrichment = {
             "tconst": tconst,
             "tmdb_id": None,
-            "overview": "",
-            "tagline": "",
-            "poster_path": "",
-            "backdrop_path": "",
+            "overview": None,
+            "tagline": None,
+            "poster_path": None,
+            "backdrop_path": None,
             "collection_id": None,
             "collection_name": None,
             "budget": None,
             "revenue": None,
-            "spoken_languages": _merge_languages([]),
-            "tmdb_genres": "[]",
-            "origin_country": "[]",
+            "spoken_languages": None,
+            "tmdb_genres": None,
+            "origin_country": None,
             "original_language": None,
             "tmdb_vote_average": None,
             "tmdb_vote_count": None,
             "tmdb_popularity": None,
             "wikidata_id": None,
-            "enriched_at": now,
+            "enriched_at": None,
         }
 
     # ── Store TMDB recommendations ──
@@ -1097,10 +1185,15 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
         ),
     )
 
-    # Refresh the derived effective-facet layer now that
-    # title_enrichment.tmdb_genres reflects this enrichment — titles.genres
-    # itself was never touched above (Part 2 Repair R3-2B).
-    sync_title_genres_for_title(conn, tconst)
+    if detail:
+        # Refresh the derived effective-facet layer now that
+        # title_enrichment.tmdb_genres reflects this enrichment —
+        # titles.genres itself was never touched above (Part 2 Repair
+        # R3-2B). Only meaningful on genuine success: a no-match cache
+        # row contributes no TMDB genre data, so re-syncing merely to
+        # establish/read that cache would be a pointless title_genres
+        # write (Batch 3B-F1.1).
+        sync_title_genres_for_title(conn, tconst)
 
     # ── DDD triggers ──
     conn.execute("DELETE FROM title_triggers WHERE tconst = ?", (tconst,))

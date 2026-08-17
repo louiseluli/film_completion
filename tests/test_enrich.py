@@ -127,46 +127,418 @@ class TestEnrichTitleForceOverwriteGuard:
         assert row["poster_path"] == "/poster.jpg"
 
     def test_force_refetch_failure_keeps_existing_data(self, enrich_db):
-        """A --force re-run whose TMDB call fails must not blank out good data."""
+        """A --force re-run whose TMDB /find call fails (source failure)
+        must not blank out good data — and, per the Batch 3B-F1 fix, must
+        no longer stamp enriched_at either. The old contract fabricated a
+        'success' return here; the corrected contract returns None
+        (source failure) while leaving the existing row untouched."""
         with (
             mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
             mock.patch.object(enrich, "tmdb_movie_detail", return_value=_tmdb_detail(999)),
             mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
         ):
             enrich.enrich_title(enrich_db, "tt0000001")
+        original_row = dict(enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone())
 
-        # Re-run with --force, but this time TMDB finds nothing (rate limit,
-        # outage, delisted title, ...).
+        # Re-run with --force, but this time TMDB's /find call fails
+        # outright (rate limit, outage, transport error, ...).
         with (
-            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=None),
-            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=None) as m_find,
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None) as m_ddd,
         ):
             result = enrich.enrich_title(enrich_db, "tt0000001", force=True)
 
-        assert result is not None
-        assert result["tmdb_id"] == 999
-        assert result["overview"] == "A thrilling story about a hero."
-        row = enrich_db.execute(
+        assert result is None, "source failure must report failure, not a fabricated success"
+        m_ddd.assert_not_called()
+        row = dict(enrich_db.execute(
             "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
-        ).fetchone()
+        ).fetchone())
+        assert row == original_row, "a source failure must leave the existing row byte-for-byte unchanged"
         assert row["tmdb_id"] == 999, "Existing tmdb_id was wiped by a failed re-fetch"
         assert row["overview"] == "A thrilling story about a hero.", (
             "Existing overview was wiped by a failed re-fetch"
         )
         assert row["poster_path"] == "/poster.jpg"
+        assert row["enriched_at"] == original_row["enriched_at"], "no fake freshness on a failed refresh"
 
-    def test_first_ever_enrich_with_no_tmdb_match_stores_blank_record(self, enrich_db):
-        """A brand-new title with genuinely no prior data still gets a blank
-        row on a failed lookup — there's nothing to preserve."""
+    def test_find_source_failure_with_no_existing_row_creates_nothing(self, enrich_db):
+        """A brand-new title whose /find call fails outright (source
+        failure — not a genuine no-match) must get NO title_enrichment
+        row at all: there's nothing to preserve, and nothing to fabricate
+        either. Renamed/corrected from the old
+        'stores_blank_record'-on-None test, which conflated a /find
+        source failure with a genuine no-match (see
+        test_genuine_no_match_with_no_existing_row_stores_durable_cache
+        for the actual no-match case)."""
         with (
             mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=None),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None) as m_ddd,
+        ):
+            result = enrich.enrich_title(enrich_db, "tt0000001", force=True)
+
+        assert result is None
+        m_ddd.assert_not_called()
+        row = enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row is None
+        assert enrich_db.execute("SELECT COUNT(*) FROM title_genres").fetchone()[0] == 0
+
+    def test_genuine_no_match_with_no_existing_row_stores_durable_cache(self, enrich_db):
+        """A genuinely successful /find response with zero movie_results
+        IS a legitimate durable identity/no-match cache — but it is NOT
+        full enrichment, so enriched_at must stay NULL, never `now`. And
+        (Batch 3B-F1.1) it must be a minimal row — real SQL NULL, not
+        fabricated ""/"[]" TMDB metadata implying an empty-but-real
+        response for a movie that doesn't exist on TMDB at all."""
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value={"movie_results": []}),
             mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
         ):
             result = enrich.enrich_title(enrich_db, "tt0000001", force=True)
 
         assert result is not None
         assert result["tmdb_id"] is None
-        assert result["overview"] == ""
+        assert result["overview"] is None
+        assert result["enriched_at"] is None
+        row = enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["tmdb_id"] is None
+        assert row["enriched_at"] is None
+        for col in (
+            "overview", "tagline", "poster_path", "backdrop_path",
+            "spoken_languages", "tmdb_genres", "origin_country",
+            "original_language", "tmdb_vote_average", "tmdb_vote_count",
+            "tmdb_popularity", "wikidata_id",
+        ):
+            assert row[col] is None, f"{col} should be real SQL NULL, not fabricated empty metadata"
+
+
+class TestEnrichTitleTmdbCompletionSemantics:
+    """Batch 3B-F1: regression coverage for the `enriched_at` completion-
+    semantics fix. Production hit exactly this bug 18 times — a
+    title_enrichment row with enriched_at set but tmdb_id NULL, which
+    pipeline.data_hygiene.find_tmdb_contradictions correctly treats as
+    DIRTY. These tests prove the historical bug can no longer be
+    reproduced through enrich_title(), and that legitimate preserved/
+    cached states remain exactly what the contract says they should be."""
+
+    def test_detail_source_failure_with_no_existing_row_creates_nothing(self, enrich_db):
+        """/find matches, but the detail fetch itself fails: not full
+        enrichment (no enriched_at), and per this batch's instructions
+        not even an identity-cache write — that's resolve_title_tmdb_identity's
+        job, not this legacy path's."""
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail", return_value=None),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None) as m_ddd,
+        ):
+            result = enrich.enrich_title(enrich_db, "tt0000001", force=True)
+
+        assert result is None
+        m_ddd.assert_not_called()
+        row = enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row is None
+        assert enrich_db.execute("SELECT COUNT(*) FROM title_genres").fetchone()[0] == 0
+
+    def test_semantic_only_existing_row_preserved_on_detail_failure(self, enrich_db):
+        """Existing row: real tmdb_id, enriched_at NULL (semantic-only),
+        semantic fields populated. A forced detail-fetch failure must
+        preserve it exactly — tmdb_id, semantic fields, and the NULL
+        enriched_at all untouched."""
+        enrich_db.execute(
+            """INSERT INTO title_enrichment
+               (tconst, tmdb_id, overview, tmdb_genres, enriched_at)
+               VALUES (?, 555, 'Semantic overview.', '["Action"]', NULL)""",
+            ("tt0000001",),
+        )
+        enrich_db.commit()
+        original_row = dict(enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone())
+
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(555)),
+            mock.patch.object(enrich, "tmdb_movie_detail", return_value=None),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None) as m_ddd,
+        ):
+            result = enrich.enrich_title(enrich_db, "tt0000001", force=True)
+
+        assert result is None
+        m_ddd.assert_not_called()
+        row = dict(enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone())
+        assert row == original_row
+        assert row["tmdb_id"] == 555
+        assert row["overview"] == "Semantic overview."
+        assert row["enriched_at"] is None
+
+    def test_full_existing_row_preserved_on_refresh_failure(self, enrich_db):
+        """Existing row: real tmdb_id, enriched_at = an old timestamp,
+        full fields + child rows present. A forced /find failure must
+        preserve the row AND its children exactly — no fake freshness."""
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail", return_value=_tmdb_detail(999)),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+        ):
+            enrich.enrich_title(enrich_db, "tt0000001")
+        old_timestamp = "2020-01-01T00:00:00+00:00"
+        enrich_db.execute(
+            "UPDATE title_enrichment SET enriched_at = ? WHERE tconst = ?",
+            (old_timestamp, "tt0000001"),
+        )
+        enrich_db.commit()
+        original_row = dict(enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone())
+        original_keywords = [
+            dict(r) for r in enrich_db.execute(
+                "SELECT * FROM title_keywords WHERE tconst = ? ORDER BY keyword_id", ("tt0000001",)
+            ).fetchall()
+        ]
+
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=None),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None) as m_ddd,
+        ):
+            result = enrich.enrich_title(enrich_db, "tt0000001", force=True)
+
+        assert result is None
+        m_ddd.assert_not_called()
+        row = dict(enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone())
+        assert row == original_row
+        assert row["enriched_at"] == old_timestamp, "no fake freshness on a failed refresh"
+        keywords = [
+            dict(r) for r in enrich_db.execute(
+                "SELECT * FROM title_keywords WHERE tconst = ? ORDER BY keyword_id", ("tt0000001",)
+            ).fetchall()
+        ]
+        assert keywords == original_keywords
+
+    def test_full_existing_row_preserved_on_fresh_no_match(self, enrich_db):
+        """Existing row: real tmdb_id, full data. A forced refresh whose
+        /find call SUCCEEDS but now reports no match must not downgrade
+        the good existing row — preserved exactly, tmdb_id and
+        enriched_at both untouched."""
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail", return_value=_tmdb_detail(999)),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+        ):
+            enrich.enrich_title(enrich_db, "tt0000001")
+        original_row = dict(enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone())
+
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value={"movie_results": []}),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None) as m_ddd,
+        ):
+            result = enrich.enrich_title(enrich_db, "tt0000001", force=True)
+
+        assert result is not None
+        assert result["tmdb_id"] == 999
+        m_ddd.assert_not_called()
+        row = dict(enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone())
+        assert row == original_row, "a later /find disagreement must never downgrade good cached data"
+        assert row["tmdb_id"] == 999
+        assert row["enriched_at"] == original_row["enriched_at"]
+
+    def test_successful_full_detail_unchanged(self, enrich_db):
+        """The success path itself must not regress: real detail success
+        still sets tmdb_id/enriched_at and writes every child table."""
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail", return_value=_tmdb_detail(999)),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+        ):
+            result = enrich.enrich_title(enrich_db, "tt0000001")
+
+        assert result["tmdb_id"] == 999
+        assert result["enriched_at"] is not None
+        row = enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["tmdb_id"] == 999
+        assert row["enriched_at"] is not None
+        kw = enrich_db.execute(
+            "SELECT COUNT(*) FROM title_keywords WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()[0]
+        assert kw == 1
+
+    def test_hygiene_detector_still_catches_a_manually_constructed_bad_row(self, enrich_db):
+        """We are repairing the producer (enrich_title) and, separately,
+        the historical rows — not normalizing the bad state as
+        acceptable. find_tmdb_contradictions must still flag it."""
+        import pipeline.data_hygiene as dh
+
+        enrich_db.execute(
+            "INSERT INTO title_enrichment (tconst, tmdb_id, enriched_at) VALUES (?, NULL, '2020-01-01T00:00:00+00:00')",
+            ("tt0000001",),
+        )
+        enrich_db.commit()
+        out = dh.find_tmdb_contradictions(enrich_db, ["tt0000001"])
+        assert len(out) == 1
+        assert out[0].source == "tmdb_full_detail"
+        assert "tmdb_id is NULL" in out[0].description
+
+    def test_hygiene_detector_accepts_a_valid_durable_no_match_as_clean(self, enrich_db):
+        """The other half of the same proof: a legitimate durable
+        no-match (tmdb_id NULL, enriched_at also NULL) must NOT be
+        flagged — only the tmdb_id-NULL/enriched_at-NOT-NULL combination
+        is a contradiction."""
+        import pipeline.data_hygiene as dh
+
+        enrich_db.execute(
+            "INSERT INTO title_enrichment (tconst, tmdb_id, enriched_at) VALUES (?, NULL, NULL)",
+            ("tt0000001",),
+        )
+        enrich_db.commit()
+        assert dh.find_tmdb_contradictions(enrich_db, ["tt0000001"]) == []
+
+
+class TestEnrichTitleDurableNoMatchCache:
+    """Batch 3B-F1.1: closing the cache-contract gap F1 left open — a
+    durable TMDB no-match (tmdb_id NULL, enriched_at NULL) must actually
+    prevent repeat /find calls on ordinary enrich_title(force=False)
+    runs, or "durable cache" was just a description, not a behavior.
+    Load-bearing at 892,060-title scale: every no-match title must be
+    query-once, not query-every-pass."""
+
+    def test_second_ordinary_call_makes_zero_find_calls(self, enrich_db):
+        # Call 1: first-ever genuine no-match creates the durable cache.
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value={"movie_results": []}),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+        ):
+            result1 = enrich.enrich_title(enrich_db, "tt0000001")
+        assert result1["tmdb_id"] is None
+        assert result1["enriched_at"] is None
+
+        # Call 2: ordinary force=False call must not touch TMDB at all.
+        with mock.patch.object(enrich, "tmdb_find_by_imdb") as m_find:
+            result2 = enrich.enrich_title(enrich_db, "tt0000001")
+
+        m_find.assert_not_called()
+        assert result2["tmdb_id"] is None
+        assert result2["enriched_at"] is None
+        row = enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["tmdb_id"] is None
+        assert row["enriched_at"] is None
+
+    def test_resolve_title_tmdb_identity_agrees_with_the_same_cache(self, enrich_db):
+        """Both writers/readers of title_enrichment must agree on what a
+        durable no-match means — resolve_title_tmdb_identity (the
+        dedicated bulk identity resolver) must read enrich_title's cache
+        as CACHED_NO_MATCH with zero HTTP, not attempt a fresh lookup."""
+        from pipeline.enrich import TMDB_IDENTITY_CACHED_NO_MATCH, resolve_title_tmdb_identity
+
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value={"movie_results": []}),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+        ):
+            enrich.enrich_title(enrich_db, "tt0000001")
+
+        with mock.patch.object(enrich, "tmdb_find_by_imdb") as m_find:
+            result = resolve_title_tmdb_identity(enrich_db, "tt0000001")
+
+        m_find.assert_not_called()
+        assert result.outcome == TMDB_IDENTITY_CACHED_NO_MATCH
+
+    def test_force_recheck_of_no_match_that_now_matches(self, enrich_db):
+        """force=True bypasses the durable no-match cache. If the
+        re-check now finds a real movie, normal full-detail success
+        behavior takes over completely."""
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value={"movie_results": []}),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+        ):
+            enrich.enrich_title(enrich_db, "tt0000001")
+
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)) as m_find,
+            mock.patch.object(enrich, "tmdb_movie_detail", return_value=_tmdb_detail(999)),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+        ):
+            result = enrich.enrich_title(enrich_db, "tt0000001", force=True)
+
+        m_find.assert_called_once()
+        assert result["tmdb_id"] == 999
+        assert result["enriched_at"] is not None
+        row = enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["tmdb_id"] == 999
+        assert row["enriched_at"] is not None
+
+    def test_force_recheck_source_failure_preserves_no_match_cache(self, enrich_db):
+        """force=True re-checking a durable no-match, but TMDB is
+        temporarily down: the durable state must survive exactly as-is,
+        never erased merely because the source is unavailable right now."""
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value={"movie_results": []}),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None),
+        ):
+            enrich.enrich_title(enrich_db, "tt0000001")
+        original_row = dict(enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone())
+
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=None) as m_find,
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None) as m_ddd,
+        ):
+            result = enrich.enrich_title(enrich_db, "tt0000001", force=True)
+
+        m_find.assert_called_once()
+        m_ddd.assert_not_called()
+        assert result is None
+        row = dict(enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone())
+        assert row == original_row
+        assert row["tmdb_id"] is None
+        assert row["enriched_at"] is None
+
+    def test_preserves_independently_owned_columns_on_reconfirmed_no_match(self, enrich_db):
+        """title_enrichment is a shared row — composite_rating (and any
+        other non-TMDB derived column) must survive a force-reconfirmed
+        no-match untouched, not get nulled out by a wholesale
+        INSERT OR REPLACE."""
+        enrich_db.execute(
+            "INSERT INTO title_enrichment (tconst, tmdb_id, enriched_at, composite_rating) "
+            "VALUES (?, NULL, NULL, 7.4)",
+            ("tt0000001",),
+        )
+        enrich_db.commit()
+
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value={"movie_results": []}),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=None) as m_ddd,
+        ):
+            result = enrich.enrich_title(enrich_db, "tt0000001", force=True)
+
+        m_ddd.assert_not_called()
+        assert result["tmdb_id"] is None
+        row = enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["composite_rating"] == 7.4
+        assert row["tmdb_id"] is None
+        assert row["enriched_at"] is None
 
 
 class TestEnrichPersonForceOverwriteGuard:
@@ -305,7 +677,10 @@ class TestStalenessTriggersReEnrichment:
 
     def test_stale_row_refetch_failure_keeps_existing_data(self, enrich_db):
         """Same data-preservation guarantee as --force: a stale row whose
-        re-fetch fails must not be blanked out either."""
+        re-fetch fails (source failure) must not be blanked out either —
+        and, per the Batch 3B-F1 fix, must not have enriched_at bumped
+        either. The function reports the failure (returns None); the
+        stored row is what must be checked for preservation."""
         stale_at = (
             datetime.now(timezone.utc) - timedelta(days=ENRICHMENT_STALE_DAYS + 1)
         ).isoformat()
@@ -322,8 +697,13 @@ class TestStalenessTriggersReEnrichment:
         ):
             result = enrich.enrich_title(enrich_db, "tt0000001")
 
-        assert result["tmdb_id"] == 111
-        assert result["overview"] == "Old overview."
+        assert result is None
+        row = enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["tmdb_id"] == 111
+        assert row["overview"] == "Old overview."
+        assert row["enriched_at"] == stale_at, "no fake freshness on a failed refresh"
 
 
 class TestCollectAllMoviesQualityPoolFilter:
