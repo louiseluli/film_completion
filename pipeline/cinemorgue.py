@@ -19,6 +19,7 @@ import sqlite3
 import sys
 import time
 import urllib.parse
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -123,17 +124,54 @@ def _throttle():
     _last_request = time.time()
 
 
-def _api_get(params: dict) -> dict | None:
-    """Call the Cinemorgue MediaWiki API with throttling."""
-    _throttle()
+class CinemorgueSourceFailure(Exception):
+    """Raised by `_api_get(..., raise_on_failure=True)` when the API
+    fails after all retries — distinct from a genuine successful
+    response that simply has no `parse`/search-result data (a real
+    "page does not exist," which MediaWiki reports as 200 OK with an
+    `error` key, not a transport error). Only raised by the
+    `raise_on_failure=True` callers (`get_wikitext_or_raise`/
+    `search_pages_or_raise`, used only by
+    `find_cinemorgue_film_page_structured`) — the original `get_wikitext`/
+    `search_pages`/`_find_cinemorgue_film_page`/`enrich_title_deaths`/
+    `enrich_person_deaths` call path is completely unchanged and never
+    raises this, zero regression risk to their existing tested
+    behavior."""
+
+
+def _api_get(params: dict, *, raise_on_failure: bool = False) -> dict | None:
+    """Call the Cinemorgue MediaWiki API with throttling and retry.
+
+    Batch 2: previously a single transient network blip immediately gave
+    up (no retry at all, unlike every other source's `_tmdb_get`/
+    `_ddd_get`/`_wikidata_get`, all of which retry 3x with backoff) —
+    at 892k-title scale that meant ordinary network hiccups looked
+    identical to "genuinely no page," wasting the full multi-request
+    search-fallback chain for no reason.
+
+    `raise_on_failure=False` (default, unchanged): returns None after
+    exhausting retries — the original, still-used-by-`get_wikitext`/
+    `search_pages` contract. `raise_on_failure=True`: raises
+    `CinemorgueSourceFailure` instead, so a caller built to distinguish
+    "genuinely no page" from "source failed" (see
+    `find_cinemorgue_film_page_structured`) can tell the two apart —
+    both cases still ultimately trace back through this one retry loop,
+    just reported differently."""
     params["format"] = "json"
-    try:
-        resp = requests.get(CINEMORGUE_API, params=params, timeout=15)
-        resp.raise_for_status()
-        return resp.json()
-    except requests.RequestException as e:
-        log.warning("API request failed: %s", e)
-        return None
+    for attempt in range(3):
+        _throttle()
+        try:
+            resp = requests.get(CINEMORGUE_API, params=params, timeout=15)
+            resp.raise_for_status()
+            return resp.json()
+        except requests.RequestException as e:
+            log.warning("Cinemorgue API request failed (attempt %d/3): %s", attempt + 1, e)
+            if attempt < 2:
+                time.sleep(2 ** attempt)
+    log.warning("Cinemorgue API request failed after 3 attempts.")
+    if raise_on_failure:
+        raise CinemorgueSourceFailure(f"Cinemorgue API failed after 3 attempts: {params}")
+    return None
 
 
 def get_wikitext(page_name: str) -> str | None:
@@ -146,6 +184,36 @@ def get_wikitext(page_name: str) -> str | None:
     if not data or "parse" not in data:
         return None
     return data["parse"]["wikitext"]["*"]
+
+
+def get_wikitext_or_raise(page_name: str) -> str | None:
+    """Same as `get_wikitext`, but raises `CinemorgueSourceFailure`
+    instead of returning None on an exhausted-retry API failure — a
+    returned None here always means a genuine successful response with
+    no wikitext (page doesn't exist), never a failure. Used only by
+    `find_cinemorgue_film_page_structured`."""
+    data = _api_get({
+        "action": "parse",
+        "page": page_name,
+        "prop": "wikitext",
+    }, raise_on_failure=True)
+    if not data or "parse" not in data:
+        return None
+    return data["parse"]["wikitext"]["*"]
+
+
+def search_pages_or_raise(query: str, limit: int = 5) -> list[str]:
+    """Same as `search_pages`, but raises `CinemorgueSourceFailure`
+    instead of returning [] on an exhausted-retry API failure."""
+    data = _api_get({
+        "action": "opensearch",
+        "search": query,
+        "limit": limit,
+        "namespace": "0",
+    }, raise_on_failure=True)
+    if not data or len(data) < 2:
+        return []
+    return data[1]
 
 
 def search_pages(query: str, limit: int = 5) -> list[str]:
@@ -589,6 +657,72 @@ def _find_cinemorgue_film_page(conn: sqlite3.Connection, tconst: str) -> str | N
     return None
 
 
+# ── Structured page lookup (Batch 2 finalization: bulk-safe path) ─────
+
+CINEMORGUE_LOOKUP_FOUND = "found"
+CINEMORGUE_LOOKUP_NO_MATCH = "no_match"
+CINEMORGUE_LOOKUP_SOURCE_FAILURE = "source_failure"
+
+
+@dataclass(frozen=True)
+class CinemorguePageLookupResult:
+    status: str
+    page_name: str | None
+
+
+def find_cinemorgue_film_page_structured(conn: sqlite3.Connection, tconst: str) -> CinemorguePageLookupResult:
+    """Same matching strategy as `_find_cinemorgue_film_page` (exact
+    page name, then original title, then IMDb-link-verified search
+    fallback — that function is left completely unchanged and still
+    backs `enrich_title_deaths`/the existing tests), but with an
+    unambiguous FOUND/NO_MATCH/SOURCE_FAILURE result: any
+    `CinemorgueSourceFailure` raised by the underlying `_or_raise` API
+    calls short-circuits immediately to SOURCE_FAILURE — a search that
+    completes (successfully, even if every individual lookup came back
+    empty) without ever hitting that exception is a genuine NO_MATCH,
+    never confused with a failure the way a bare `None` return would be."""
+    row = conn.execute(
+        "SELECT primaryTitle, originalTitle, startYear FROM titles WHERE tconst = ?",
+        (tconst,),
+    ).fetchone()
+    if not row:
+        return CinemorguePageLookupResult(CINEMORGUE_LOOKUP_NO_MATCH, None)
+
+    title = row["primaryTitle"]
+    year = row["startYear"]
+    if not title or not year:
+        return CinemorguePageLookupResult(CINEMORGUE_LOOKUP_NO_MATCH, None)
+
+    try:
+        page_name = f"{title} ({year})"
+        wikitext = get_wikitext_or_raise(page_name)
+        if wikitext and _has_death_section(wikitext):
+            if _film_page_matches(wikitext, tconst):
+                return CinemorguePageLookupResult(CINEMORGUE_LOOKUP_FOUND, page_name)
+            log.warning("  Cinemorgue page '%s' has a mismatched IMDb link — skipping.", page_name)
+
+        orig = row["originalTitle"]
+        if orig and orig != title:
+            page_name2 = f"{orig} ({year})"
+            wikitext2 = get_wikitext_or_raise(page_name2)
+            if wikitext2 and _has_death_section(wikitext2):
+                if _film_page_matches(wikitext2, tconst):
+                    return CinemorguePageLookupResult(CINEMORGUE_LOOKUP_FOUND, page_name2)
+                log.warning("  Cinemorgue page '%s' has a mismatched IMDb link — skipping.", page_name2)
+
+        results = search_pages_or_raise(f"{title} {year}", limit=3)
+        for r in results:
+            if "series)" in r.lower():
+                continue
+            wt = get_wikitext_or_raise(r)
+            if wt and _has_death_section(wt) and extract_imdb_link(wt) == tconst:
+                return CinemorguePageLookupResult(CINEMORGUE_LOOKUP_FOUND, r)
+
+        return CinemorguePageLookupResult(CINEMORGUE_LOOKUP_NO_MATCH, None)
+    except CinemorgueSourceFailure:
+        return CinemorguePageLookupResult(CINEMORGUE_LOOKUP_SOURCE_FAILURE, None)
+
+
 def _find_cinemorgue_artist_page(
     conn: sqlite3.Connection, nconst: str
 ) -> str | None:
@@ -758,6 +892,82 @@ def enrich_title_deaths(conn: sqlite3.Connection, tconst: str, *, force: bool = 
     conn.commit()
     log.info("Stored %d deaths for %s (%s)", count, tconst, page_name)
     return count
+
+
+# ── Durable title-level state wrapper (Batch 2) ────────────────────────
+
+CINEMORGUE_TITLE_MATCHED = "matched"
+CINEMORGUE_TITLE_NO_MATCH = "no_match"
+CINEMORGUE_TITLE_SOURCE_FAILURE = "source_failure"
+
+
+def enrich_title_cinemorgue(conn: sqlite3.Connection, tconst: str, *, force: bool = False) -> str:
+    """Durable-state wrapper around `enrich_title_deaths` (left
+    unchanged) via `pipeline.cinemorgue_attempts`. `cinemorgue_scraped`
+    is keyed by page_name and cannot represent "this title was searched
+    and no page exists" at all (a no-match title has no page_name) —
+    this closes that gap so an 892k-title resume doesn't re-run the same
+    multi-request search for every title with no Cinemorgue coverage on
+    every pass. Returns CINEMORGUE_TITLE_MATCHED / _NO_MATCH / _SOURCE_FAILURE.
+
+    Batch 2 finalization: classification now uses
+    `find_cinemorgue_film_page_structured` (unambiguous FOUND/NO_MATCH/
+    SOURCE_FAILURE) instead of the original `_find_cinemorgue_film_page`
+    (bare None for both no-match and failure) — a SOURCE_FAILURE is never
+    durably cached as NO_MATCH here, closing the exact risk of caching a
+    transient outage as "this movie does not exist." `enrich_title_deaths`
+    itself (and `_find_cinemorgue_film_page`) remain completely unchanged
+    and still back the pre-existing tests.
+
+    A confirmed page is MATCHED regardless of death count: page
+    existence, not death-entry count, is what "matched" means here. Not
+    durably recorded (and therefore safely retryable on the next pass)
+    when the underlying page search cannot conclusively resolve — same
+    "absence == retryable" convention as every other Batch 2 attempt
+    table."""
+    from pipeline.cinemorgue_attempts import (
+        CINEMORGUE_MATCHED as _CM_CACHE_MATCHED,
+        CINEMORGUE_NO_MATCH as _CM_CACHE_NO_MATCH,
+        attempt_state as cinemorgue_attempt_state,
+        record_attempt as record_cinemorgue_attempt,
+        table_exists as cinemorgue_attempts_table_exists,
+    )
+
+    cache_installed = cinemorgue_attempts_table_exists(conn)
+
+    if not force and cache_installed:
+        state = cinemorgue_attempt_state(conn, tconst)
+        if state == _CM_CACHE_MATCHED:
+            return CINEMORGUE_TITLE_MATCHED
+        if state == _CM_CACHE_NO_MATCH:
+            return CINEMORGUE_TITLE_NO_MATCH
+
+    lookup = find_cinemorgue_film_page_structured(conn, tconst)
+
+    if lookup.status == CINEMORGUE_LOOKUP_SOURCE_FAILURE:
+        # Never durably cached, never treated as no-match — stays retryable.
+        return CINEMORGUE_TITLE_SOURCE_FAILURE
+
+    if lookup.status == CINEMORGUE_LOOKUP_NO_MATCH:
+        if cache_installed:
+            record_cinemorgue_attempt(conn, tconst, _CM_CACHE_NO_MATCH)
+            conn.commit()
+        return CINEMORGUE_TITLE_NO_MATCH
+
+    # FOUND — enrich_title_deaths itself has no rollback guard
+    # (pre-existing, left unchanged) — wrap its call here so a mid-write
+    # exception can never leak uncommitted partial state into a later
+    # title's commit() on the same connection, matching every other
+    # Batch 2 writer.
+    try:
+        enrich_title_deaths(conn, tconst, force=force)
+        if cache_installed:
+            record_cinemorgue_attempt(conn, tconst, _CM_CACHE_MATCHED)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return CINEMORGUE_TITLE_MATCHED
 
 
 def enrich_person_deaths(conn: sqlite3.Connection, nconst: str, *, force: bool = False) -> int:

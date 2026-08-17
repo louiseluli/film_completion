@@ -229,6 +229,69 @@ def ddd_find_by_imdb(imdb_id: str, title_name: str, release_year: int | None = N
     return None
 
 
+# ── DDD structured lookup (Batch 2: bulk-safe path) ────────────────────
+#
+# ddd_find_by_imdb (above) returns None for BOTH a genuine search/fetch
+# failure AND a genuine no-match — indistinguishable to its caller. That
+# is fine for the existing manual "🔄 Fetch metadata" single-title UX
+# (enrich_title(), left completely unchanged here), but unsafe for bulk
+# use: enrich_title() unconditionally deletes existing title_triggers
+# BEFORE calling ddd_find_by_imdb, so a transient DDD outage during any
+# bulk re-attempt would silently erase previously-good trigger data.
+# ddd_lookup_by_imdb below is a new, separate, structured-result function
+# — ddd_find_by_imdb's signature/behavior is untouched, zero regression
+# risk to its existing callers/tests.
+
+DDD_LOOKUP_MATCHED = "matched"
+DDD_LOOKUP_NO_MATCH = "no_match"
+DDD_LOOKUP_SOURCE_FAILURE = "source_failure"
+
+
+@dataclass(frozen=True)
+class DDDLookupResult:
+    status: str
+    media_id: int | None
+    data: dict | None
+
+
+def ddd_lookup_by_imdb(
+    imdb_id: str, title_name: str, release_year: int | None = None,
+) -> DDDLookupResult:
+    """Same matching strategy as `ddd_find_by_imdb`, but with a
+    structured, unambiguous result: a search-request failure OR a
+    subsequent media-fetch failure is SOURCE_FAILURE (never silently
+    conflated with a genuine no-match); a completed search with no
+    qualifying item is NO_MATCH; a confirmed item is MATCHED with its
+    full topic data attached."""
+    search_data = ddd_search(title_name)
+    if search_data is None:
+        return DDDLookupResult(DDD_LOOKUP_SOURCE_FAILURE, None, None)
+
+    items = search_data.get("items", [])
+
+    def _fetch(media_id: int) -> DDDLookupResult:
+        media = ddd_media(media_id)
+        if media is None:
+            return DDDLookupResult(DDD_LOOKUP_SOURCE_FAILURE, media_id, None)
+        return DDDLookupResult(DDD_LOOKUP_MATCHED, media_id, media)
+
+    for item in items:
+        if item.get("imdbId") == imdb_id:
+            return _fetch(item["id"])
+    for item in items:
+        if item.get("itemType", {}).get("name") != "Movie":
+            continue
+        if release_year is None:
+            return _fetch(item["id"])
+        ddd_year = item.get("releaseYear")
+        try:
+            if ddd_year is not None and int(ddd_year) == int(release_year):
+                return _fetch(item["id"])
+        except (TypeError, ValueError):
+            continue
+    return DDDLookupResult(DDD_LOOKUP_NO_MATCH, None, None)
+
+
 # ── Wikidata helpers ────────────────────────────────────────
 
 _WD_API = "https://www.wikidata.org/w/api.php"
@@ -1475,20 +1538,182 @@ def enrich_title_full_detail(
     )
 
 
-def enrich_title_wikidata(conn: sqlite3.Connection, tconst: str, *, force: bool = False) -> bool:
-    """Enrich a title with Wikidata data (genres, awards, review scores).
+# ── TMDB identity resolution (Batch 2: full-catalog foundation) ───────
+#
+# Separate operation from both enrich_title_semantic (find + detail
+# together) and enrich_title_full_detail (detail only, requires an
+# existing tmdb_id). For the ~845k catalog titles outside the current
+# semantic-pilot-covered priority slice, identity must be resolved on
+# its own first — this function does /find ONLY, never calls
+# tmdb_movie_detail, so a bulk identity-resolution pass and a bulk
+# full-detail pass can run as two independent, independently-resumable
+# stages. Reuses the EXISTING title_enrichment.tmdb_id nullity +
+# pipeline.semantic_enrich.tmdb_attempt_state() as the durable cache —
+# already proven correct across the 47k-title production pilot — rather
+# than introducing a second, parallel identity table.
+
+TMDB_IDENTITY_CACHED_MATCH = "cached_match"
+TMDB_IDENTITY_CACHED_NO_MATCH = "cached_no_match"
+TMDB_IDENTITY_MATCHED = "matched"
+TMDB_IDENTITY_NO_MATCH = "no_match"
+TMDB_IDENTITY_SOURCE_FAILURE = "source_failure"
+
+
+@dataclass(frozen=True)
+class TmdbIdentityResult:
+    tconst: str
+    outcome: str
+    tmdb_id: int | None
+
+
+def resolve_title_tmdb_identity(
+    conn: sqlite3.Connection, tconst: str, *, force: bool = False,
+) -> TmdbIdentityResult:
+    """Resolve (and durably cache) a title's TMDB id via /find only —
+    never calls tmdb_movie_detail. Safe to call for any title regardless
+    of whether it was ever part of the semantic pilot.
+
+    Cache: an existing `title_enrichment` row with a non-NULL `tmdb_id`
+    is CACHED_MATCH (zero HTTP calls); an existing row with NULL
+    `tmdb_id` is CACHED_NO_MATCH (zero HTTP calls) — both use the exact
+    same `pipeline.semantic_enrich.tmdb_attempt_state()` already proven
+    across the production pilot. `force=True` bypasses the cache short-
+    circuit and re-calls /find, but a fresh NO_MATCH result never
+    overwrites an existing real (non-NULL) tmdb_id — a later transient
+    re-verification failure must never regress previously-good identity.
+
+    Source failure (transport/429-exhaustion/5xx): writes nothing at
+    all, returns SOURCE_FAILURE — absence from title_enrichment (or an
+    unchanged existing row) is automatically retryable on the next pass,
+    matching every other source's failure convention in this module."""
+    from pipeline.semantic_enrich import (
+        TMDB_ATTEMPTED_NO_MATCH,
+        TMDB_MATCHED,
+        tmdb_attempt_state,
+    )
+
+    existing = conn.execute(
+        "SELECT tmdb_id FROM title_enrichment WHERE tconst = ?", (tconst,)
+    ).fetchone()
+
+    if not force:
+        state = tmdb_attempt_state(conn, tconst)
+        if state == TMDB_MATCHED:
+            return TmdbIdentityResult(tconst, TMDB_IDENTITY_CACHED_MATCH, existing["tmdb_id"])
+        if state == TMDB_ATTEMPTED_NO_MATCH:
+            return TmdbIdentityResult(tconst, TMDB_IDENTITY_CACHED_NO_MATCH, None)
+
+    find_result = tmdb_find_by_imdb(tconst)
+    if find_result is None:
+        return TmdbIdentityResult(tconst, TMDB_IDENTITY_SOURCE_FAILURE, None)
+
+    movies = find_result.get("movie_results", [])
+    if movies:
+        tmdb_id = movies[0]["id"]
+        conn.execute(
+            """INSERT INTO title_enrichment (tconst, tmdb_id) VALUES (?, ?)
+               ON CONFLICT(tconst) DO UPDATE SET tmdb_id=excluded.tmdb_id""",
+            (tconst, tmdb_id),
+        )
+        conn.commit()
+        return TmdbIdentityResult(tconst, TMDB_IDENTITY_MATCHED, tmdb_id)
+
+    # Genuine, successful empty response. Never overwrite an existing
+    # real tmdb_id with NULL — only durable when creating a fresh row or
+    # confirming an already-NULL one.
+    if existing is not None and existing["tmdb_id"] is not None:
+        return TmdbIdentityResult(tconst, TMDB_IDENTITY_CACHED_MATCH, existing["tmdb_id"])
+    conn.execute(
+        """INSERT INTO title_enrichment (tconst, tmdb_id) VALUES (?, NULL)
+           ON CONFLICT(tconst) DO NOTHING""",
+        (tconst,),
+    )
+    conn.commit()
+    return TmdbIdentityResult(tconst, TMDB_IDENTITY_NO_MATCH, None)
+
+
+def enrich_title_wikidata(
+    conn: sqlite3.Connection, tconst: str, *, force: bool = False,
+    sync_effective_genres: bool = True,
+) -> bool:
+    """Enrich a title with Wikidata data (genres, awards, review scores,
+    assessment tests, thematic tags — the FULL Wikidata title pass, as
+    opposed to `enrich_title_wikidata_semantic`'s genres-only scope).
 
     Requires the title to already have been enriched with TMDB (needs wikidata_id).
-    Returns True if data was stored, False otherwise.
+    Returns True if data was fetched successfully (with or without any
+    claims present), False if not applicable (no wikidata_id) or the
+    fetch failed — this boolean contract is unchanged from before Batch 2.
+
+    Batch 2 additions, all backward-compatible for existing callers:
+
+    `sync_effective_genres` (default True, unchanged for every existing
+    caller): the future full-catalog bulk pass will pass False to defer
+    the `title_genres` projection exactly like the semantic TMDB pilot
+    did — see `enrich_title_semantic`'s docstring for the underlying
+    cross-anchor target-mutation rationale, identical here.
+
+    Durable full-pass attempt state (`pipeline.wikidata_full_attempts`,
+    installed separately, not required for this function to work — see
+    that module's docstring for why `title_wikidata_genres` row-presence
+    alone was insufficient): closes the gap where a title with zero P136
+    genres but real awards/themes/scores was never marked done, causing
+    infinite re-fetching on every bulk resume. If that table isn't
+    installed, behavior falls back to the original title_wikidata_genres-
+    presence heuristic, unchanged.
+
+    Atomicity: all writes for one title (genres, awards, review scores,
+    assessments, themes, plus the optional genre-sync) happen in one
+    transaction. Any exception triggers an explicit rollback before
+    re-raising — the same per-title-leak hazard `enrich_title_full_detail`
+    was built to avoid, now closed here too.
     """
-    # Check if already enriched (has wikidata genres)
+    from pipeline.wikidata_full_attempts import (
+        WD_FULL_NOT_APPLICABLE,
+        WD_FULL_SUCCESS_EMPTY,
+        WD_FULL_SUCCESS_WITH_DATA,
+        full_attempt_state,
+        record_attempt as record_full_wikidata_attempt,
+    )
+    from pipeline.wikidata_full_attempts import table_exists as _wd_full_table_exists
+
+    full_table_installed = _wd_full_table_exists(conn)
+
     if not force:
-        existing = conn.execute(
-            "SELECT 1 FROM title_wikidata_genres WHERE tconst = ? LIMIT 1", (tconst,)
-        ).fetchone()
-        if existing:
-            log.debug("Title %s already has Wikidata data, skipping.", tconst)
-            return True
+        if full_table_installed:
+            state = full_attempt_state(conn, tconst)
+            if state in (WD_FULL_SUCCESS_WITH_DATA, WD_FULL_SUCCESS_EMPTY):
+                log.debug("Title %s already has a full Wikidata attempt (%s), skipping.", tconst, state)
+                return True
+            if state == WD_FULL_NOT_APPLICABLE:
+                # Stale-cache check: only honor this if wikidata_id is
+                # STILL absent right now. In a staged full-catalog
+                # process, TMDB full-detail can obtain a wikidata_id for
+                # a title AFTER an earlier Wikidata pass already recorded
+                # NOT_APPLICABLE — that recording must not permanently
+                # suppress Wikidata once a real dependency (wikidata_id)
+                # later appears, without requiring a manual force=True.
+                current = conn.execute(
+                    "SELECT wikidata_id FROM title_enrichment WHERE tconst = ?", (tconst,)
+                ).fetchone()
+                if not current or not current["wikidata_id"]:
+                    log.debug("Title %s previously found not applicable (no wikidata_id), skipping.", tconst)
+                    return False
+                log.debug(
+                    "Title %s previously NOT_APPLICABLE but now has a wikidata_id — "
+                    "stale, re-attempting.", tconst,
+                )
+                # Fall through to the real attempt below; a successful
+                # (or newly not-applicable, impossible here since we just
+                # confirmed a real id) outcome overwrites the stale row.
+        else:
+            # Pre-installation fallback: the original heuristic, unchanged.
+            existing = conn.execute(
+                "SELECT 1 FROM title_wikidata_genres WHERE tconst = ? LIMIT 1", (tconst,)
+            ).fetchone()
+            if existing:
+                log.debug("Title %s already has Wikidata data, skipping.", tconst)
+                return True
 
     # Get wikidata_id from title_enrichment
     row = conn.execute(
@@ -1496,6 +1721,9 @@ def enrich_title_wikidata(conn: sqlite3.Connection, tconst: str, *, force: bool 
     ).fetchone()
     if not row or not row["wikidata_id"]:
         log.debug("No wikidata_id for %s, skipping Wikidata enrichment.", tconst)
+        if full_table_installed:
+            record_full_wikidata_attempt(conn, tconst, WD_FULL_NOT_APPLICABLE)
+            conn.commit()
         return False
 
     wikidata_id = row["wikidata_id"]
@@ -1504,174 +1732,194 @@ def enrich_title_wikidata(conn: sqlite3.Connection, tconst: str, *, force: bool 
     entity = wikidata_get_entity(wikidata_id)
     if not entity:
         log.warning("  Could not fetch Wikidata entity %s", wikidata_id)
+        # Source failure — nothing recorded, stays retryable.
         return False
 
     now = datetime.now(timezone.utc).isoformat()
+    any_data_found = False
 
-    # ── P136: Genres ──
-    genre_qids = _wd_get_claim_qids(entity, "P136")
-    if genre_qids:
-        labels = wikidata_get_labels(genre_qids)
-        conn.execute("DELETE FROM title_wikidata_genres WHERE tconst = ?", (tconst,))
-        for qid in genre_qids:
-            label = labels.get(qid, qid)
-            conn.execute(
-                "INSERT OR IGNORE INTO title_wikidata_genres (tconst, genre_qid, genre_label) VALUES (?, ?, ?)",
-                (tconst, qid, label),
-            )
-        log.info("  Wikidata: %d genres stored.", len(genre_qids))
-
-    # ── P166: Awards received ──
-    awards_stored = 0
-    for claim in entity.get("claims", {}).get("P166", []):
-        snak = claim.get("mainsnak", {})
-        award_qid = snak.get("datavalue", {}).get("value", {}).get("id")
-        if not award_qid:
-            continue
-        ceremony_qid = _wd_parse_qualifier(claim, "P805")
-        year = _wd_parse_qualifier(claim, "P585")
-        conn.execute(
-            """INSERT OR IGNORE INTO title_awards
-               (tconst, award_qid, award_label, result, ceremony_qid, ceremony_label, year)
-               VALUES (?, ?, ?, 'won', ?, ?, ?)""",
-            (tconst, award_qid, "", ceremony_qid, "", year),
-        )
-        awards_stored += 1
-
-    # ── P1411: Nominations ──
-    for claim in entity.get("claims", {}).get("P1411", []):
-        snak = claim.get("mainsnak", {})
-        award_qid = snak.get("datavalue", {}).get("value", {}).get("id")
-        if not award_qid:
-            continue
-        ceremony_qid = _wd_parse_qualifier(claim, "P805")
-        year = _wd_parse_qualifier(claim, "P585")
-        conn.execute(
-            """INSERT OR IGNORE INTO title_awards
-               (tconst, award_qid, award_label, result, ceremony_qid, ceremony_label, year)
-               VALUES (?, ?, ?, 'nominated', ?, ?, ?)""",
-            (tconst, award_qid, "", ceremony_qid, "", year),
-        )
-        awards_stored += 1
-
-    if awards_stored:
-        # Batch-resolve award and ceremony labels
-        award_rows = conn.execute(
-            "SELECT DISTINCT award_qid FROM title_awards WHERE tconst = ? AND award_label = ''",
-            (tconst,),
-        ).fetchall()
-        ceremony_rows = conn.execute(
-            "SELECT DISTINCT ceremony_qid FROM title_awards WHERE tconst = ? AND ceremony_label = '' AND ceremony_qid IS NOT NULL",
-            (tconst,),
-        ).fetchall()
-        all_qids = [r["award_qid"] for r in award_rows] + [r["ceremony_qid"] for r in ceremony_rows]
-        if all_qids:
-            labels = wikidata_get_labels(all_qids)
-            for qid, label in labels.items():
+    try:
+        # ── P136: Genres ──
+        genre_qids = _wd_get_claim_qids(entity, "P136")
+        if genre_qids:
+            any_data_found = True
+            labels = wikidata_get_labels(genre_qids)
+            conn.execute("DELETE FROM title_wikidata_genres WHERE tconst = ?", (tconst,))
+            for qid in genre_qids:
+                label = labels.get(qid, qid)
                 conn.execute(
-                    "UPDATE title_awards SET award_label = ? WHERE tconst = ? AND award_qid = ? AND award_label = ''",
-                    (label, tconst, qid),
+                    "INSERT OR IGNORE INTO title_wikidata_genres (tconst, genre_qid, genre_label) VALUES (?, ?, ?)",
+                    (tconst, qid, label),
                 )
-                conn.execute(
-                    "UPDATE title_awards SET ceremony_label = ? WHERE tconst = ? AND ceremony_qid = ? AND ceremony_label = ''",
-                    (label, tconst, qid),
-                )
-        log.info("  Wikidata: %d awards/nominations stored.", awards_stored)
+            log.info("  Wikidata: %d genres stored.", len(genre_qids))
 
-    # ── P444: Review scores ──
-    scores_stored = 0
-    for claim in entity.get("claims", {}).get("P444", []):
-        snak = claim.get("mainsnak", {})
-        raw_score = snak.get("datavalue", {}).get("value")
-        if not raw_score:
-            continue
-        # String score value
-        if isinstance(raw_score, dict):
-            raw_score = raw_score.get("amount", str(raw_score))
-        raw_score = str(raw_score)
-
-        reviewer_qid = _wd_parse_qualifier(claim, "P447")
-        determination_qid = _wd_parse_qualifier(claim, "P459")
-        reviewer_name = _REVIEWER_QIDS.get(reviewer_qid, reviewer_qid) if reviewer_qid else None
-        review_count_raw = _wd_parse_qualifier(claim, "P7887")  # number of reviews/ratings
-
-        normalized = _normalize_score(raw_score)
-
-        conn.execute(
-            """INSERT OR REPLACE INTO title_review_scores
-               (tconst, source_qid, source_name, score, score_normalized,
-                review_count, determination_qid, retrieved_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (tconst, reviewer_qid, reviewer_name, raw_score, normalized,
-             review_count_raw, determination_qid, now),
-        )
-        scores_stored += 1
-
-    if scores_stored:
-        log.info("  Wikidata: %d review scores stored.", scores_stored)
-
-    # ── P5021: Assessment tests (Bechdel test, Vito Russo test, etc.) ──
-    assessment_qids: set[str] = set()
-    assessment_claims = []
-    for claim in entity.get("claims", {}).get("P5021", []):
-        snak = claim.get("mainsnak", {})
-        test_qid = snak.get("datavalue", {}).get("value", {}).get("id")
-        if not test_qid:
-            continue
-        result_qid = _wd_parse_qualifier(claim, "P9259")
-        criterion_qid = _wd_parse_qualifier(claim, "P1013")
-        assessment_qids.add(test_qid)
-        if result_qid:
-            assessment_qids.add(result_qid)
-        if criterion_qid:
-            assessment_qids.add(criterion_qid)
-        assessment_claims.append((test_qid, result_qid, criterion_qid))
-
-    if assessment_claims:
-        labels = wikidata_get_labels(list(assessment_qids))
-        conn.execute("DELETE FROM title_wikidata_assessments WHERE tconst = ?", (tconst,))
-        for test_qid, result_qid, criterion_qid in assessment_claims:
-            conn.execute(
-                """INSERT OR IGNORE INTO title_wikidata_assessments
-                   (tconst, test_qid, test_label, result_qid, result_label,
-                    criterion_qid, criterion_label)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (tconst, test_qid, labels.get(test_qid, test_qid),
-                 result_qid, labels.get(result_qid, result_qid) if result_qid else None,
-                 criterion_qid, labels.get(criterion_qid, criterion_qid) if criterion_qid else None),
-            )
-        log.info("  Wikidata: %d assessment tests stored.", len(assessment_claims))
-
-    # ── P921 + P180: Thematic tags (main subject / depicts) ──
-    theme_qids: set[str] = set()
-    theme_claims = []
-    for prop, source in (("P921", "main_subject"), ("P180", "depicts")):
-        for claim in entity.get("claims", {}).get(prop, []):
+        # ── P166: Awards received ──
+        awards_stored = 0
+        for claim in entity.get("claims", {}).get("P166", []):
             snak = claim.get("mainsnak", {})
-            theme_qid = snak.get("datavalue", {}).get("value", {}).get("id")
-            if not theme_qid:
+            award_qid = snak.get("datavalue", {}).get("value", {}).get("id")
+            if not award_qid:
                 continue
-            theme_qids.add(theme_qid)
-            theme_claims.append((theme_qid, source))
-
-    if theme_claims:
-        labels = wikidata_get_labels(list(theme_qids))
-        conn.execute("DELETE FROM title_wikidata_themes WHERE tconst = ?", (tconst,))
-        for theme_qid, source in theme_claims:
+            ceremony_qid = _wd_parse_qualifier(claim, "P805")
+            year = _wd_parse_qualifier(claim, "P585")
             conn.execute(
-                """INSERT OR IGNORE INTO title_wikidata_themes
-                   (tconst, theme_qid, theme_label, source)
-                   VALUES (?, ?, ?, ?)""",
-                (tconst, theme_qid, labels.get(theme_qid, theme_qid), source),
+                """INSERT OR IGNORE INTO title_awards
+                   (tconst, award_qid, award_label, result, ceremony_qid, ceremony_label, year)
+                   VALUES (?, ?, ?, 'won', ?, ?, ?)""",
+                (tconst, award_qid, "", ceremony_qid, "", year),
             )
-        log.info("  Wikidata: %d thematic tags stored.", len(theme_claims))
+            awards_stored += 1
 
-    # Refresh the derived effective-facet layer — mapped Wikidata genres
-    # (via genre_mapping) may have changed; titles.genres itself is never
-    # touched here (Part 2 Repair R3-2B).
-    sync_title_genres_for_title(conn, tconst)
+        # ── P1411: Nominations ──
+        for claim in entity.get("claims", {}).get("P1411", []):
+            snak = claim.get("mainsnak", {})
+            award_qid = snak.get("datavalue", {}).get("value", {}).get("id")
+            if not award_qid:
+                continue
+            ceremony_qid = _wd_parse_qualifier(claim, "P805")
+            year = _wd_parse_qualifier(claim, "P585")
+            conn.execute(
+                """INSERT OR IGNORE INTO title_awards
+                   (tconst, award_qid, award_label, result, ceremony_qid, ceremony_label, year)
+                   VALUES (?, ?, ?, 'nominated', ?, ?, ?)""",
+                (tconst, award_qid, "", ceremony_qid, "", year),
+            )
+            awards_stored += 1
 
-    conn.commit()
+        if awards_stored:
+            any_data_found = True
+            # Batch-resolve award and ceremony labels
+            award_rows = conn.execute(
+                "SELECT DISTINCT award_qid FROM title_awards WHERE tconst = ? AND award_label = ''",
+                (tconst,),
+            ).fetchall()
+            ceremony_rows = conn.execute(
+                "SELECT DISTINCT ceremony_qid FROM title_awards WHERE tconst = ? AND ceremony_label = '' AND ceremony_qid IS NOT NULL",
+                (tconst,),
+            ).fetchall()
+            all_qids = [r["award_qid"] for r in award_rows] + [r["ceremony_qid"] for r in ceremony_rows]
+            if all_qids:
+                labels = wikidata_get_labels(all_qids)
+                for qid, label in labels.items():
+                    conn.execute(
+                        "UPDATE title_awards SET award_label = ? WHERE tconst = ? AND award_qid = ? AND award_label = ''",
+                        (label, tconst, qid),
+                    )
+                    conn.execute(
+                        "UPDATE title_awards SET ceremony_label = ? WHERE tconst = ? AND ceremony_qid = ? AND ceremony_label = ''",
+                        (label, tconst, qid),
+                    )
+            log.info("  Wikidata: %d awards/nominations stored.", awards_stored)
+
+        # ── P444: Review scores ──
+        scores_stored = 0
+        for claim in entity.get("claims", {}).get("P444", []):
+            snak = claim.get("mainsnak", {})
+            raw_score = snak.get("datavalue", {}).get("value")
+            if not raw_score:
+                continue
+            # String score value
+            if isinstance(raw_score, dict):
+                raw_score = raw_score.get("amount", str(raw_score))
+            raw_score = str(raw_score)
+
+            reviewer_qid = _wd_parse_qualifier(claim, "P447")
+            determination_qid = _wd_parse_qualifier(claim, "P459")
+            reviewer_name = _REVIEWER_QIDS.get(reviewer_qid, reviewer_qid) if reviewer_qid else None
+            review_count_raw = _wd_parse_qualifier(claim, "P7887")  # number of reviews/ratings
+
+            normalized = _normalize_score(raw_score)
+
+            conn.execute(
+                """INSERT OR REPLACE INTO title_review_scores
+                   (tconst, source_qid, source_name, score, score_normalized,
+                    review_count, determination_qid, retrieved_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (tconst, reviewer_qid, reviewer_name, raw_score, normalized,
+                 review_count_raw, determination_qid, now),
+            )
+            scores_stored += 1
+
+        if scores_stored:
+            any_data_found = True
+            log.info("  Wikidata: %d review scores stored.", scores_stored)
+
+        # ── P5021: Assessment tests (Bechdel test, Vito Russo test, etc.) ──
+        assessment_qids: set[str] = set()
+        assessment_claims = []
+        for claim in entity.get("claims", {}).get("P5021", []):
+            snak = claim.get("mainsnak", {})
+            test_qid = snak.get("datavalue", {}).get("value", {}).get("id")
+            if not test_qid:
+                continue
+            result_qid = _wd_parse_qualifier(claim, "P9259")
+            criterion_qid = _wd_parse_qualifier(claim, "P1013")
+            assessment_qids.add(test_qid)
+            if result_qid:
+                assessment_qids.add(result_qid)
+            if criterion_qid:
+                assessment_qids.add(criterion_qid)
+            assessment_claims.append((test_qid, result_qid, criterion_qid))
+
+        if assessment_claims:
+            any_data_found = True
+            labels = wikidata_get_labels(list(assessment_qids))
+            conn.execute("DELETE FROM title_wikidata_assessments WHERE tconst = ?", (tconst,))
+            for test_qid, result_qid, criterion_qid in assessment_claims:
+                conn.execute(
+                    """INSERT OR IGNORE INTO title_wikidata_assessments
+                       (tconst, test_qid, test_label, result_qid, result_label,
+                        criterion_qid, criterion_label)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (tconst, test_qid, labels.get(test_qid, test_qid),
+                     result_qid, labels.get(result_qid, result_qid) if result_qid else None,
+                     criterion_qid, labels.get(criterion_qid, criterion_qid) if criterion_qid else None),
+                )
+            log.info("  Wikidata: %d assessment tests stored.", len(assessment_claims))
+
+        # ── P921 + P180: Thematic tags (main subject / depicts) ──
+        theme_qids: set[str] = set()
+        theme_claims = []
+        for prop, source in (("P921", "main_subject"), ("P180", "depicts")):
+            for claim in entity.get("claims", {}).get(prop, []):
+                snak = claim.get("mainsnak", {})
+                theme_qid = snak.get("datavalue", {}).get("value", {}).get("id")
+                if not theme_qid:
+                    continue
+                theme_qids.add(theme_qid)
+                theme_claims.append((theme_qid, source))
+
+        if theme_claims:
+            any_data_found = True
+            labels = wikidata_get_labels(list(theme_qids))
+            conn.execute("DELETE FROM title_wikidata_themes WHERE tconst = ?", (tconst,))
+            for theme_qid, source in theme_claims:
+                conn.execute(
+                    """INSERT OR IGNORE INTO title_wikidata_themes
+                       (tconst, theme_qid, theme_label, source)
+                       VALUES (?, ?, ?, ?)""",
+                    (tconst, theme_qid, labels.get(theme_qid, theme_qid), source),
+                )
+            log.info("  Wikidata: %d thematic tags stored.", len(theme_claims))
+
+        # Refresh the derived effective-facet layer — mapped Wikidata genres
+        # (via genre_mapping) may have changed; titles.genres itself is never
+        # touched here (Part 2 Repair R3-2B). Deferred when the future bulk
+        # full-catalog pass needs the frozen-target stability the semantic
+        # TMDB pilot already established.
+        if sync_effective_genres:
+            sync_title_genres_for_title(conn, tconst)
+
+        if full_table_installed:
+            record_full_wikidata_attempt(
+                conn, tconst,
+                WD_FULL_SUCCESS_WITH_DATA if any_data_found else WD_FULL_SUCCESS_EMPTY,
+            )
+
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     return True
 
 
@@ -1812,6 +2060,116 @@ def enrich_title_wikidata_semantic(
         sync_title_genres_for_title(conn, tconst)
     conn.commit()
     return {"tconst": tconst, "status": status, "genre_count": len(genre_qids)}
+
+
+# ── DDD standalone writer (Batch 2: bulk-safe path) ────────────────────
+
+
+@dataclass(frozen=True)
+class DDDEnrichResult:
+    tconst: str
+    outcome: str  # DDD_LOOKUP_MATCHED | DDD_LOOKUP_NO_MATCH | DDD_LOOKUP_SOURCE_FAILURE
+    topic_count: int = 0
+
+
+def enrich_title_ddd(conn: sqlite3.Connection, tconst: str, *, force: bool = False) -> DDDEnrichResult:
+    """Dedicated title-level DDD enrichment — does NOT require
+    `enrich_title()`, TMDB full-detail, or Wikidata to run first or in
+    the same call. Runs independently so a DDD outage can never block
+    TMDB/Wikidata bulk progress and vice versa.
+
+    Fixes the two real defects `enrich_title()`'s inline DDD block has
+    (left completely unchanged there, for the manual UX path only):
+
+    1. Failure/no-match ambiguity — uses `ddd_lookup_by_imdb`'s
+       structured result instead of a bare `None`.
+    2. Data-destroying delete-before-fetch — `title_triggers` is only
+       ever touched AFTER a confirmed MATCHED or NO_MATCH result. A
+       SOURCE_FAILURE preserves the existing rows exactly and writes
+       nothing anywhere, remaining retryable.
+
+    Durable cache via `pipeline.ddd_attempts` (installed separately; if
+    not installed, this function still works correctly, it just never
+    skips — every call performs a fresh lookup)."""
+    from pipeline.ddd_attempts import (
+        DDD_MATCHED as _DDD_CACHE_MATCHED,
+        DDD_NO_MATCH as _DDD_CACHE_NO_MATCH,
+        attempt_state as ddd_attempt_state,
+        record_attempt as record_ddd_attempt,
+        table_exists as ddd_attempts_table_exists,
+    )
+
+    ddd_cache_installed = ddd_attempts_table_exists(conn)
+
+    if not force and ddd_cache_installed:
+        state = ddd_attempt_state(conn, tconst)
+        if state == _DDD_CACHE_MATCHED:
+            topic_count = conn.execute(
+                "SELECT COUNT(*) FROM title_triggers WHERE tconst = ?", (tconst,)
+            ).fetchone()[0]
+            return DDDEnrichResult(tconst, DDD_LOOKUP_MATCHED, topic_count)
+        if state == _DDD_CACHE_NO_MATCH:
+            return DDDEnrichResult(tconst, DDD_LOOKUP_NO_MATCH, 0)
+
+    title_row = conn.execute(
+        "SELECT primaryTitle, startYear FROM titles WHERE tconst = ?", (tconst,)
+    ).fetchone()
+    if not title_row:
+        log.warning("Title %s not found in DB.", tconst)
+        return DDDEnrichResult(tconst, DDD_LOOKUP_SOURCE_FAILURE, 0)
+
+    result = ddd_lookup_by_imdb(tconst, title_row["primaryTitle"], title_row["startYear"])
+
+    if result.status == DDD_LOOKUP_SOURCE_FAILURE:
+        log.warning("  DDD lookup failed for %s; existing title_triggers preserved.", tconst)
+        return DDDEnrichResult(tconst, DDD_LOOKUP_SOURCE_FAILURE, 0)
+
+    try:
+        if result.status == DDD_LOOKUP_MATCHED:
+            stats = result.data.get("topicItemStats", [])
+            conn.execute("DELETE FROM title_triggers WHERE tconst = ?", (tconst,))
+            for item in stats:
+                topic_id = item.get("TopicId")
+                yes = item.get("yesSum", 0)
+                no = item.get("noSum", 0)
+                if yes > no:
+                    outcome = "yes"
+                elif no > yes:
+                    outcome = "no"
+                else:
+                    outcome = "unknown"
+                comment = item.get("comment", "")
+                conn.execute(
+                    """INSERT OR REPLACE INTO title_triggers
+                       (tconst, topic_id, category, topic_name, slug,
+                        yes_votes, no_votes, result, top_comment)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        tconst, topic_id,
+                        item.get("TopicCategory", {}).get("name", ""),
+                        item.get("doesName", ""),
+                        item.get("slug", ""),
+                        yes, no, outcome,
+                        comment if comment else None,
+                    ),
+                )
+            topic_count = len(stats)
+            if ddd_cache_installed:
+                record_ddd_attempt(conn, tconst, _DDD_CACHE_MATCHED)
+            log.info("  DDD: %d trigger topics stored for %s.", topic_count, tconst)
+        else:  # DDD_LOOKUP_NO_MATCH — a genuine successful empty result
+            conn.execute("DELETE FROM title_triggers WHERE tconst = ?", (tconst,))
+            topic_count = 0
+            if ddd_cache_installed:
+                record_ddd_attempt(conn, tconst, _DDD_CACHE_NO_MATCH)
+            log.info("  DDD: no match for %s.", tconst)
+
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+    return DDDEnrichResult(tconst, result.status, topic_count)
 
 
 def enrich_person(conn: sqlite3.Connection, nconst: str, *, force: bool = False) -> dict | None:
