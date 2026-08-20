@@ -907,8 +907,21 @@ def enrich_title_cinemorgue(conn: sqlite3.Connection, tconst: str, *, force: boo
     is keyed by page_name and cannot represent "this title was searched
     and no page exists" at all (a no-match title has no page_name) —
     this closes that gap so an 892k-title resume doesn't re-run the same
-    multi-request search for every title with no Cinemorgue coverage on
-    every pass. Returns CINEMORGUE_TITLE_MATCHED / _NO_MATCH / _SOURCE_FAILURE.
+    multi-request FILM-PAGE search on every pass for every title whose
+    film page previously came back NO_MATCH. Returns
+    CINEMORGUE_TITLE_MATCHED / _NO_MATCH / _SOURCE_FAILURE.
+
+    Batch 4.1A terminology note: NO_MATCH here means only that
+    `enrich_title_deaths`'s film-page search found nothing — it is NOT
+    a claim that `cinemorgue_deaths` has zero rows for this title. A
+    separate, independently-run pathway (`enrich_person_deaths`,
+    `source_type='artist'`) writes into the same `cinemorgue_deaths`
+    table keyed by person, and Batch 4's 1000-title validation found
+    real titles (~1-4% per chunk) with person-sourced death rows
+    despite a NO_MATCH film-page state. Treat NO_MATCH as "no film page
+    found," never as "no Cinemorgue data exists," in any future
+    coverage reporting or UI. No schema change; this is a terminology
+    fix only — see project-batch4-1000-validation-findings memory.
 
     Batch 2 finalization: classification now uses
     `find_cinemorgue_film_page_structured` (unambiguous FOUND/NO_MATCH/

@@ -292,6 +292,178 @@ def ddd_lookup_by_imdb(
     return DDDLookupResult(DDD_LOOKUP_NO_MATCH, None, None)
 
 
+def ddd_topic_has_signal(yes_votes: int, no_votes: int, comment: str | None) -> bool:
+    """True iff a DDD topic carries real title-specific signal — positive
+    evidence, explicit negative evidence, a genuine tie, or a comment —
+    rather than DDD's own "nobody has assessed this" default (0 yes, 0
+    no, no comment). Shared, single source of truth for the sparse
+    writer (`persist_title_ddd_result`, operates on raw API
+    `yesSum`/`noSum`/`comment` fields) AND the title-detail reader
+    (`server.py::_get_title_triggers`, operates on stored
+    `yes_votes`/`no_votes`/`top_comment` columns via
+    `DDD_SIGNAL_SQL_PREDICATE` below) — both apply the exact same rule
+    regardless of whether a row was written densely (legacy, pre-Batch
+    4.1A) or sparsely (this batch onward). `DDD_SIGNAL_SQL_PREDICATE`
+    is proven to agree with this function for every (yes, no, comment)
+    combination in
+    tests/test_enrich_ddd.py::TestSharedSignalPredicateNoSemanticDrift."""
+    return not (yes_votes == 0 and no_votes == 0 and not comment)
+
+
+# SQL twin of `ddd_topic_has_signal` — used by server.py's title-detail
+# reader so filtering can happen in SQL rather than fetching every row
+# and filtering in Python. COALESCE is defensive: the schema's
+# `DEFAULT 0` means yes_votes/no_votes are never actually NULL for any
+# row either writer has ever produced, but a stored row is never
+# trusted to be non-NULL just because the current writer guarantees it.
+DDD_SIGNAL_SQL_PREDICATE = (
+    "(COALESCE(yes_votes, 0) != 0 OR COALESCE(no_votes, 0) != 0 "
+    "OR (top_comment IS NOT NULL AND top_comment != ''))"
+)
+
+
+def fetch_title_ddd(
+    imdb_id: str, title_name: str, release_year: int | None = None,
+) -> DDDLookupResult:
+    """Network-only DDD fetch layer (Batch 4.1A fetch/persist split).
+    Zero SQLite access — takes no connection, can be called from a
+    worker with no DB handle at all. `ddd_lookup_by_imdb` already
+    satisfied this contract by construction (HTTP only, typed result
+    carrying every field `persist_title_ddd_result` needs); this is a
+    named wrapper so call sites read as fetch-then-persist rather than
+    reaching for the lower-level name directly."""
+    return ddd_lookup_by_imdb(imdb_id, title_name, release_year)
+
+
+def persist_title_ddd_result(
+    conn: sqlite3.Connection, tconst: str, result: DDDLookupResult,
+) -> int:
+    """DB-only DDD persistence layer (Batch 4.1A fetch/persist split).
+    Zero HTTP — `result` must already be a completed MATCHED/NO_MATCH
+    fetch; SOURCE_FAILURE must never reach here (its "preserve existing
+    rows, stay retryable" contract is enforced by callers never calling
+    this function for it, not by a branch inside it).
+
+    Sparse writer: a MATCHED topic row is stored only if it carries
+    real information — yes_votes>0, no_votes>0, or a non-empty comment.
+    votes==0-with-no-comment is DDD's own "nobody has voted on this"
+    default and is safe to omit. An explicit no vote (yes=0, no>0) is
+    real negative evidence and is NOT a zero-signal row — it is always
+    stored (see scratchpad/full_catalog_enrichment/batch_4_1a/
+    distribution_analysis.py: 230,219 of 562,573 production rows are
+    exactly yes=0/no>0, proving a naive "yes_votes==0" prune rule would
+    have destroyed genuine negative evidence).
+
+    Atomic per title: replaces this tconst's title_triggers rows and
+    records the new title_ddd_attempts state as one transaction; any
+    failure rolls back and re-raises, so a title's attempt state is
+    never partially advanced.
+
+    Returns the number of title_triggers rows actually written (0 for
+    NO_MATCH, or for a MATCHED title whose real response happened to
+    carry no signal-bearing topics at all — distinguishable from
+    NO_MATCH via the returned/recorded status, not via this count)."""
+    if result.status not in (DDD_LOOKUP_MATCHED, DDD_LOOKUP_NO_MATCH):
+        raise ValueError(
+            f"persist_title_ddd_result requires a MATCHED or NO_MATCH result, "
+            f"got {result.status!r} (SOURCE_FAILURE must never be persisted)"
+        )
+
+    from pipeline.ddd_attempts import (
+        DDD_MATCHED as _DDD_CACHE_MATCHED,
+        DDD_NO_MATCH as _DDD_CACHE_NO_MATCH,
+        record_attempt as record_ddd_attempt,
+        table_exists as ddd_attempts_table_exists,
+    )
+
+    ddd_cache_installed = ddd_attempts_table_exists(conn)
+    stored = 0
+    try:
+        conn.execute("DELETE FROM title_triggers WHERE tconst = ?", (tconst,))
+        if result.status == DDD_LOOKUP_MATCHED:
+            stats = result.data.get("topicItemStats", [])
+            for item in stats:
+                yes = item.get("yesSum", 0)
+                no = item.get("noSum", 0)
+                comment = item.get("comment", "")
+                if not ddd_topic_has_signal(yes, no, comment):
+                    continue  # zero-signal default -- safe to omit under sparse storage
+                topic_id = item.get("TopicId")
+                if yes > no:
+                    outcome = "yes"
+                elif no > yes:
+                    outcome = "no"
+                else:
+                    outcome = "unknown"
+                conn.execute(
+                    """INSERT OR REPLACE INTO title_triggers
+                       (tconst, topic_id, category, topic_name, slug,
+                        yes_votes, no_votes, result, top_comment)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        tconst, topic_id,
+                        item.get("TopicCategory", {}).get("name", ""),
+                        item.get("doesName", ""),
+                        item.get("slug", ""),
+                        yes, no, outcome,
+                        comment if comment else None,
+                    ),
+                )
+                stored += 1
+            if ddd_cache_installed:
+                record_ddd_attempt(conn, tconst, _DDD_CACHE_MATCHED)
+            log.info(
+                "  DDD: %d signal-bearing trigger topics stored for %s (of %d total).",
+                stored, tconst, len(stats),
+            )
+        else:  # DDD_LOOKUP_NO_MATCH — a genuine successful empty result
+            if ddd_cache_installed:
+                record_ddd_attempt(conn, tconst, _DDD_CACHE_NO_MATCH)
+            log.info("  DDD: no match for %s.", tconst)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return stored
+
+
+def fetch_title_ddd_batch(
+    titles: list[tuple[str, str, int | None]], *, max_workers: int = 1,
+) -> dict[str, DDDLookupResult]:
+    """Bounded, network-only batch-fetch helper (Batch 4.1A concurrency
+    FOUNDATION only — not itself a concurrency authorization and not
+    called from any production path in this batch). `titles` is a list
+    of (tconst, title_name, release_year) tuples; runs `fetch_title_ddd`
+    for each across a small thread pool and returns results keyed by
+    tconst. Network I/O only — no SQLite connection is created or
+    shared across workers, so persistence stays entirely the caller's
+    responsibility and stays serial (call `persist_title_ddd_result`
+    once per title, in whatever deterministic order the caller chooses,
+    e.g. iterating `titles` in its original order and looking up each
+    tconst's result from the returned dict).
+
+    max_workers is hard-capped at 2: DDD is a single third-party server
+    that Batch 4 measured running ~57x slower than its earlier canary
+    under real degraded conditions, and a wider pool here would be
+    exactly the "unbounded worker pool" this batch is required not to
+    build. Whether even 2 is safe in practice is a question for the
+    next canary (Batch 4.1B) to answer from live evidence — this batch
+    does not contact DDD at all."""
+    if max_workers < 1 or max_workers > 2:
+        raise ValueError(f"max_workers must be 1 or 2, got {max_workers}")
+    from concurrent.futures import ThreadPoolExecutor
+
+    results: dict[str, DDDLookupResult] = {}
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        future_to_tconst = {
+            executor.submit(fetch_title_ddd, tconst, title_name, release_year): tconst
+            for tconst, title_name, release_year in titles
+        }
+        for future, tconst in future_to_tconst.items():
+            results[tconst] = future.result()
+    return results
+
+
 # ── Wikidata helpers ────────────────────────────────────────
 
 _WD_API = "https://www.wikidata.org/w/api.php"
@@ -2183,12 +2355,20 @@ def enrich_title_ddd(conn: sqlite3.Connection, tconst: str, *, force: bool = Fal
 
     Durable cache via `pipeline.ddd_attempts` (installed separately; if
     not installed, this function still works correctly, it just never
-    skips — every call performs a fresh lookup)."""
+    skips — every call performs a fresh lookup).
+
+    Batch 4.1A: composes `fetch_title_ddd` (network) then
+    `persist_title_ddd_result` (DB, sparse writer) sequentially — same
+    one-title-at-a-time, single-connection behavior as before. Callers
+    do not need to change; the only observable difference is that a
+    MATCHED write now stores only signal-bearing topic rows, so
+    `topic_count` reflects rows actually stored (consistent with what
+    the cache-hit branch above already returned) rather than the raw
+    API item count."""
     from pipeline.ddd_attempts import (
         DDD_MATCHED as _DDD_CACHE_MATCHED,
         DDD_NO_MATCH as _DDD_CACHE_NO_MATCH,
         attempt_state as ddd_attempt_state,
-        record_attempt as record_ddd_attempt,
         table_exists as ddd_attempts_table_exists,
     )
 
@@ -2211,57 +2391,13 @@ def enrich_title_ddd(conn: sqlite3.Connection, tconst: str, *, force: bool = Fal
         log.warning("Title %s not found in DB.", tconst)
         return DDDEnrichResult(tconst, DDD_LOOKUP_SOURCE_FAILURE, 0)
 
-    result = ddd_lookup_by_imdb(tconst, title_row["primaryTitle"], title_row["startYear"])
+    result = fetch_title_ddd(tconst, title_row["primaryTitle"], title_row["startYear"])
 
     if result.status == DDD_LOOKUP_SOURCE_FAILURE:
         log.warning("  DDD lookup failed for %s; existing title_triggers preserved.", tconst)
         return DDDEnrichResult(tconst, DDD_LOOKUP_SOURCE_FAILURE, 0)
 
-    try:
-        if result.status == DDD_LOOKUP_MATCHED:
-            stats = result.data.get("topicItemStats", [])
-            conn.execute("DELETE FROM title_triggers WHERE tconst = ?", (tconst,))
-            for item in stats:
-                topic_id = item.get("TopicId")
-                yes = item.get("yesSum", 0)
-                no = item.get("noSum", 0)
-                if yes > no:
-                    outcome = "yes"
-                elif no > yes:
-                    outcome = "no"
-                else:
-                    outcome = "unknown"
-                comment = item.get("comment", "")
-                conn.execute(
-                    """INSERT OR REPLACE INTO title_triggers
-                       (tconst, topic_id, category, topic_name, slug,
-                        yes_votes, no_votes, result, top_comment)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (
-                        tconst, topic_id,
-                        item.get("TopicCategory", {}).get("name", ""),
-                        item.get("doesName", ""),
-                        item.get("slug", ""),
-                        yes, no, outcome,
-                        comment if comment else None,
-                    ),
-                )
-            topic_count = len(stats)
-            if ddd_cache_installed:
-                record_ddd_attempt(conn, tconst, _DDD_CACHE_MATCHED)
-            log.info("  DDD: %d trigger topics stored for %s.", topic_count, tconst)
-        else:  # DDD_LOOKUP_NO_MATCH — a genuine successful empty result
-            conn.execute("DELETE FROM title_triggers WHERE tconst = ?", (tconst,))
-            topic_count = 0
-            if ddd_cache_installed:
-                record_ddd_attempt(conn, tconst, _DDD_CACHE_NO_MATCH)
-            log.info("  DDD: no match for %s.", tconst)
-
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-
+    topic_count = persist_title_ddd_result(conn, tconst, result)
     return DDDEnrichResult(tconst, result.status, topic_count)
 
 

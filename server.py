@@ -270,11 +270,23 @@ def _get_title_enrichment(conn, tconst: str) -> dict | None:
 
 
 def _get_title_triggers(conn, tconst: str) -> list[dict]:
-    """Return content triggers grouped by category."""
+    """Return content triggers grouped by category.
+
+    Batch 4.1A.1: filters to signal-bearing rows only, via
+    `pipeline.enrich.DDD_SIGNAL_SQL_PREDICATE` — the same rule the
+    sparse writer (`persist_title_ddd_result`) uses to decide what to
+    store. This makes the payload representation-independent: a
+    legacy dense title (stored with every DDD topic, including
+    zero-signal defaults) and a title written sparsely by the new
+    writer return identical trigger lists for identical underlying
+    DDD evidence, without requiring production compaction of existing
+    dense rows."""
+    from pipeline.enrich import DDD_SIGNAL_SQL_PREDICATE
+
     try:
         rows = conn.execute(
-            """SELECT category, topic_name, slug, yes_votes, no_votes, result, top_comment
-               FROM title_triggers WHERE tconst = ?
+            f"""SELECT category, topic_name, slug, yes_votes, no_votes, result, top_comment
+               FROM title_triggers WHERE tconst = ? AND {DDD_SIGNAL_SQL_PREDICATE}
                ORDER BY category, topic_name""",
             (tconst,),
         ).fetchall()
