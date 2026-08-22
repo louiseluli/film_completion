@@ -68,16 +68,44 @@ def _throttle(service: str) -> None:
 
 
 def _handle_rate_limit(response, *, service: str = "tmdb") -> bool:
-    """If we got HTTP 429, back off and return True (caller should retry)."""
+    """If we got HTTP 429, back off and return True (caller should retry).
+
+    Batch 5.1: a genuinely successful (2xx) response clears this
+    service's elevated backoff immediately, rather than decaying it by
+    a fixed 0.05s per call. The old decay meant a single 429 with a
+    large Retry-After (e.g. 49s) stayed at a materially elevated
+    backoff for roughly `backoff / 0.05` subsequent calls — live-
+    observed keeping a Wikidata run pinned near its post-429 backoff
+    for ~19 hours despite every request after the first succeeding.
+    The provider's requested cooldown is still fully honored (Retry-
+    After is slept exactly as before, and a second consecutive 429
+    still grows/holds backoff) — only recovery changed.
+
+    Batch 5.1.1: every caller (_tmdb_get/_ddd_get/_wikidata_get) calls
+    this BEFORE its own `status_code != 200` check, so `response` here
+    is not guaranteed to be a success — it can be any non-429 status,
+    including a 4xx/5xx server error. Clearing backoff on those would
+    misread "the provider is still failing, just not rate-limiting us
+    this instant" as full recovery. Only an actual 2xx response proves
+    recovery; any other non-429 status leaves backoff untouched (the
+    caller's own status/retry handling deals with the error itself)."""
     if response.status_code == 429:
-        retry_after = int(response.headers.get("Retry-After", 5))
+        try:
+            retry_after = int(response.headers.get("Retry-After", 5))
+        except (TypeError, ValueError):
+            # Retry-After may legitimately be an HTTP-date per RFC 9110,
+            # not delay-seconds; a malformed/unparseable value must not
+            # crash enrichment — fall back to the existing default.
+            retry_after = 5
         _backoff[service] = max(_backoff[service], retry_after + 1)
         log.warning("⚠  %s rate-limited (429). Backing off %ds…", service.upper(), _backoff[service])
         time.sleep(_backoff[service])
         return True
-    # Successful request → decay backoff
-    if _backoff[service] > 0:
-        _backoff[service] = max(0, _backoff[service] - 0.05)
+    if 200 <= response.status_code < 300:
+        # Proven recovery -> clear elevated backoff entirely. _BASE_DELAY
+        # still paces every request regardless.
+        _backoff[service] = 0.0
+    # Any other non-429 status (4xx/5xx) leaves backoff exactly as it was.
     return False
 
 

@@ -1179,6 +1179,172 @@ class TestWikidataNetworkResilience:
         assert result == {"labels": {}}
 
 
+class TestRateLimitBackoffRecovery:
+    """Batch 5.1: a single 429 sets an elevated per-service `_backoff`
+    that the OLD implementation decayed by only 0.05s per successful
+    request afterward. Live-observed in Batch 5: one early Wikidata 429
+    (Retry-After=49) kept every subsequent request paying most of that
+    same ~50s tax for ~19 hours despite every one of them succeeding
+    (893s/title vs a healthy ~1-3s/title) — decaying from 50 to near-0
+    at -0.05/success needs roughly 1,000 successful requests. Fix: a
+    successful (non-429) response clears that service's elevated
+    backoff immediately; a 429 still honors the provider's Retry-After
+    exactly as before, including a second consecutive 429."""
+
+    @pytest.fixture(autouse=True)
+    def _isolate_backoff_state(self):
+        # _backoff/_last_request are module-level dicts shared across the
+        # whole test session -- save/reset/restore around every test here
+        # so this class can't leak rate-limit state into other tests.
+        saved_backoff = dict(enrich._backoff)
+        saved_last_request = dict(enrich._last_request)
+        for service in enrich._backoff:
+            enrich._backoff[service] = 0.0
+            enrich._last_request[service] = 0.0
+        yield
+        enrich._backoff.clear()
+        enrich._backoff.update(saved_backoff)
+        enrich._last_request.clear()
+        enrich._last_request.update(saved_last_request)
+
+    def test_successful_request_after_429_clears_elevated_backoff(self):
+        """The exact Batch 5 reproduction, in miniature."""
+        rate_limited = mock.Mock(status_code=429, headers={"Retry-After": "49"})
+        ok = mock.Mock(status_code=200)
+
+        with mock.patch.object(enrich.time, "sleep"):
+            assert enrich._handle_rate_limit(rate_limited, service="wikidata") is True
+        assert enrich._backoff["wikidata"] == 50.0  # retry_after + 1, unchanged behavior
+
+        with mock.patch.object(enrich.time, "sleep"):
+            assert enrich._handle_rate_limit(ok, service="wikidata") is False
+        assert enrich._backoff["wikidata"] == 0.0
+
+    def test_throttle_returns_to_base_pacing_after_recovery(self):
+        """Not just the internal counter -- _throttle's own delay
+        calculation must reflect the cleared backoff, so the next real
+        request is paced at the ordinary base delay, not the stale
+        elevated one."""
+        rate_limited = mock.Mock(status_code=429, headers={"Retry-After": "49"})
+        ok = mock.Mock(status_code=200)
+        with mock.patch.object(enrich.time, "sleep"):
+            enrich._handle_rate_limit(rate_limited, service="wikidata")
+            enrich._handle_rate_limit(ok, service="wikidata")
+
+        enrich._last_request["wikidata"] = 0.0  # force _throttle to consider itself "due"
+        with mock.patch.object(enrich.time, "sleep") as mock_sleep:
+            enrich._throttle("wikidata")
+        # only ever sleeps up to base-delay-scale, never anywhere near the
+        # old 50s backoff
+        assert mock_sleep.call_args is None or mock_sleep.call_args[0][0] < 5
+
+    def test_repeated_429_then_success_only_clears_after_the_success(self):
+        first = mock.Mock(status_code=429, headers={"Retry-After": "10"})
+        second = mock.Mock(status_code=429, headers={"Retry-After": "20"})
+        ok = mock.Mock(status_code=200)
+
+        with mock.patch.object(enrich.time, "sleep"):
+            assert enrich._handle_rate_limit(first, service="tmdb") is True
+        assert enrich._backoff["tmdb"] == 11.0
+
+        with mock.patch.object(enrich.time, "sleep"):
+            assert enrich._handle_rate_limit(second, service="tmdb") is True
+        # a second 429 must still be respected -- backoff grows (or at
+        # least does not get cleared) rather than being reset by a failure
+        assert enrich._backoff["tmdb"] == 21.0
+
+        with mock.patch.object(enrich.time, "sleep"):
+            assert enrich._handle_rate_limit(ok, service="tmdb") is False
+        assert enrich._backoff["tmdb"] == 0.0
+
+    def test_429_then_500_preserves_elevated_backoff(self):
+        """Batch 5.1.1: every caller invokes _handle_rate_limit BEFORE its
+        own status_code != 200 check, so it can see a non-429 error
+        response, not just a genuine success. A 500 proves nothing about
+        the rate-limit having lifted -- backoff must NOT clear."""
+        rate_limited = mock.Mock(status_code=429, headers={"Retry-After": "10"})
+        server_error = mock.Mock(status_code=500, headers={})
+
+        with mock.patch.object(enrich.time, "sleep"):
+            assert enrich._handle_rate_limit(rate_limited, service="tmdb") is True
+        assert enrich._backoff["tmdb"] == 11.0
+
+        with mock.patch.object(enrich.time, "sleep"):
+            assert enrich._handle_rate_limit(server_error, service="tmdb") is False
+        assert enrich._backoff["tmdb"] == 11.0  # unchanged, not cleared
+
+    def test_429_then_503_preserves_elevated_backoff(self):
+        rate_limited = mock.Mock(status_code=429, headers={"Retry-After": "10"})
+        unavailable = mock.Mock(status_code=503, headers={})
+
+        with mock.patch.object(enrich.time, "sleep"):
+            enrich._handle_rate_limit(rate_limited, service="ddd")
+        assert enrich._backoff["ddd"] == 11.0
+
+        with mock.patch.object(enrich.time, "sleep"):
+            assert enrich._handle_rate_limit(unavailable, service="ddd") is False
+        assert enrich._backoff["ddd"] == 11.0
+
+    def test_429_then_500_then_success_clears_only_on_the_real_success(self):
+        """The full accepted state transition in one sequence: elevated,
+        preserved through a server error, cleared only once a genuine
+        2xx is observed."""
+        rate_limited = mock.Mock(status_code=429, headers={"Retry-After": "10"})
+        server_error = mock.Mock(status_code=500, headers={})
+        ok = mock.Mock(status_code=200)
+
+        with mock.patch.object(enrich.time, "sleep"):
+            enrich._handle_rate_limit(rate_limited, service="wikidata")
+        assert enrich._backoff["wikidata"] == 11.0
+
+        with mock.patch.object(enrich.time, "sleep"):
+            enrich._handle_rate_limit(server_error, service="wikidata")
+        assert enrich._backoff["wikidata"] == 11.0
+
+        with mock.patch.object(enrich.time, "sleep"):
+            enrich._handle_rate_limit(ok, service="wikidata")
+        assert enrich._backoff["wikidata"] == 0.0
+
+    def test_large_retry_after_does_not_persist_for_hundreds_of_future_requests(self):
+        """Direct reproduction of the Batch 5 failure mode: a large
+        Retry-After must be honored once, but must NOT keep imposing a
+        comparable delay on every request for a long time afterward."""
+        rate_limited = mock.Mock(status_code=429, headers={"Retry-After": "3600"})
+        ok = mock.Mock(status_code=200)
+        with mock.patch.object(enrich.time, "sleep"):
+            enrich._handle_rate_limit(rate_limited, service="ddd")
+        assert enrich._backoff["ddd"] == 3601.0
+
+        with mock.patch.object(enrich.time, "sleep"):
+            enrich._handle_rate_limit(ok, service="ddd")
+        assert enrich._backoff["ddd"] == 0.0
+
+    def test_service_isolation_429_on_one_service_does_not_affect_others(self):
+        rate_limited = mock.Mock(status_code=429, headers={"Retry-After": "30"})
+        with mock.patch.object(enrich.time, "sleep"):
+            enrich._handle_rate_limit(rate_limited, service="ddd")
+        assert enrich._backoff["ddd"] == 31.0
+        assert enrich._backoff["tmdb"] == 0.0
+        assert enrich._backoff["wikidata"] == 0.0
+
+    def test_missing_retry_after_uses_existing_fallback(self):
+        rate_limited = mock.Mock(status_code=429, headers={})
+        with mock.patch.object(enrich.time, "sleep"):
+            assert enrich._handle_rate_limit(rate_limited, service="tmdb") is True
+        assert enrich._backoff["tmdb"] == 6.0  # existing fallback of 5 + 1
+
+    def test_malformed_retry_after_does_not_raise(self):
+        """Retry-After MAY legitimately be an HTTP-date per RFC 9110, not
+        just delay-seconds -- a bare int() cast on that (or any garbage
+        header value) must not crash enrichment. Falls back to the
+        existing sensible default rather than raising."""
+        rate_limited = mock.Mock(status_code=429, headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"})
+        with mock.patch.object(enrich.time, "sleep"):
+            result = enrich._handle_rate_limit(rate_limited, service="tmdb")  # must not raise
+        assert result is True
+        assert enrich._backoff["tmdb"] == 6.0  # falls back to the existing default of 5 + 1
+
+
 class TestMergeLanguages:
     """Regression coverage for: _merge_languages used to also merge in
     title_akas.language codes as if they were "spoken in the film"
