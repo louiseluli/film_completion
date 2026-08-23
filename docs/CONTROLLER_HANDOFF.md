@@ -214,6 +214,10 @@ recommendation quality. This follows the same evidence discipline as the
 
 ## 3. Current Git state
 
+> *This section is a dated snapshot (2026-08-12) frozen at the end of
+> the Lab/Shadow evidence work. For the current HEAD and git state as
+> of Batch 6.1 (2026-08-23), see §13.1.*
+
 **Implementation baseline** (the last commit that changed source/test
 code — treat this as the frozen R4-2C.2B.2C.2 implementation point,
 independent of how many handoff-only commits sit on top of it):
@@ -300,6 +304,13 @@ reported per §0.7. This convention deliberately avoids ever needing a
 ---
 
 ## 4. Current production DB state
+
+> *This section is a dated snapshot (2026-08-10) frozen before the
+> Lab/Shadow evidence work. It predates the entire full-catalog
+> acquisition program (Batch 3B-F1 onward) — `title_enrichment`,
+> `title_genres`, and `genre_mapping` in particular have all moved
+> since. For current protected-state figures as of Batch 6.1
+> (2026-08-23), see §13.9.*
 
 Verified read-only at closure time (2026-08-10 22:51 -03), `data/film_completion.db`:
 
@@ -1667,6 +1678,15 @@ correctness first.
 
 ## 9. Next authorized work
 
+> **SUPERSEDED as of 2026-08-23 (Batch 6.1).** The block below describes
+> the Lab/Shadow evaluation phase, which is real, unfinished, deferred
+> work — not abandoned — but it is **not** the current controller
+> authorization. A full-catalog source-acquisition program (Batches
+> 3B-F1 through 6.1) started after this block was written and is now
+> the active work stream. **See §13 for the current durable state and
+> the actual next authorized work (Batch 6.2 — Wikidata resume).** This
+> block is kept verbatim below for when the Lab/Shadow thread resumes.
+
 ```
 NEXT BATCH:      R4-2C.2B.2C — Human read-only Shadow evaluation
                  (Louise's actual product/quality judgment, using the
@@ -1849,7 +1869,10 @@ Unless a future controller order explicitly authorizes it, do **not**:
   found, STOP and return to the controller instead
 - rebuild taste clusters
 - rebuild watch2vec or the autoencoder/nn_embedding
-- resume the Wikidata batch
+- resume the Wikidata batch (this refers to a pre-acquisition-arc R4-era
+  item, unrelated to Batch 6's full-catalog Wikidata acquisition phase
+  in §13 — that one **is** authorized to resume, exactly as scoped
+  there)
 - run `build_database --force`
 - manually `UPDATE` any canonical DB table
 - manually regenerate `title_genres` outside the established repair/rebuild path
@@ -2635,10 +2658,13 @@ change, no activation, no weight/candidate-generator/model change.
 Controller verdict: **PASS / COMMITTED / FROZEN.** Implementation
 commit `6b232a4` ("feat: add explainable lab ranking evidence").
 
-Next authorized work: **R4-2C.2B.2C — resume human read-only Shadow
-evaluation** (see §9) — **READY TO RESUME**; restart the safe
-loopback-only Lab and leave it running for Louise to continue with the
-new evidence UI. Activation (R4-2D) remains a separate,
+Next authorized work (at the time this entry was written): **R4-2C.2B.2C
+— resume human read-only Shadow evaluation** (see §9) — **READY TO
+RESUME**; restart the safe loopback-only Lab and leave it running for
+Louise to continue with the new evidence UI. *(Superseded as of
+2026-08-23 — the full-catalog acquisition program is now the active
+work stream; see §13. This Lab/Shadow thread is deferred, not
+abandoned.)* Activation (R4-2D) remains a separate,
 not-yet-authorized future decision.
 
 ---
@@ -2652,3 +2678,477 @@ lives in this project's Claude Code session scratchpad under a
 session-specific temporary directory (not part of the Git repository).
 That location is ephemeral and session-specific — do not treat it as a
 stable reference; everything a restart needs is captured above.*
+
+---
+
+### 3B-F1 / 3B-F1.1 / 3B-R1 — Full-catalog acquisition foundation + first canary
+Controller verdict: approved. Commits (chronological, all predate this
+handoff sync): `5c1b01c` semantic enrichment planning, `0d9ded2` safe
+semantic pilot executor, `623175e` target-stable pilot fix, `e6d817b`
+facet policy + target snapshots finalized, `b9ca00e` post-semantic
+target snapshot registered, `4d058b6` dedicated full-TMDB-detail
+writer, `d9fa360` safe full-catalog enrichment foundation, `1309dda`
+**full movie catalog snapshot registered** (`movie-catalog@1`: 892,060
+titles, 738,137 movie / 153,923 tvMovie, SHA
+`2f19eb2420f8bd0aad3ca6366d577549ea18d1e66726c878a154c3b8a00d63c9` —
+see §13.2), `e740307` `enrich_title()` TMDB completion-state
+source-honesty fix + durable no-match cache closure. Granular
+round-by-round evidence for this bridge span is not reconstructed here
+(predates this handoff sync's authoring session) — `git log` on the
+range above is authoritative if needed. Batch 3B-R1 (the first real
+multi-source 32-title canary, evidence not committed) then passed
+cleanly across TMDB identity/full-detail, Wikidata, DDD, and Cinemorgue,
+establishing the pattern every later acquisition batch reused. See
+§13 for the full acquisition-program state this founded.
+
+### Batch 4 — 1,000-title validation
+Data batch, no code commit. All 5 source phases (TMDB identity, TMDB
+full detail, Wikidata, DDD, Cinemorgue) ran cleanly across a fresh
+1,000-title cohort in 10×100 chunks, extensively manually spot-checked.
+Found the DDD dense-storage/runtime scale concern (~98M rows/8.8GB
+projected at full catalog scale under the then-current writer) that
+motivated Batch 4.1A. See §13.3.
+
+### Batch 4.1A + 4.1A.1 — DDD sparse storage + fetch/persist split
+Controller verdict: approved. Commit: `0dbb8aa` ("feat: make DDD
+enrichment sparse and concurrency-ready"). Rewrote the DDD writer to
+store only signal-bearing trigger rows — proven lossless against real
+production data (a naive `yes_votes==0` rule would have destroyed
+230,219 genuine explicit-negative rows); split network fetch
+(`fetch_title_ddd`) from SQLite persistence (`persist_title_ddd_result`)
+behind the existing `enrich_title_ddd()` compatibility wrapper; added a
+bounded (`max_workers`≤2) concurrency foundation
+(`fetch_title_ddd_batch`); normalized the title-detail read contract
+(`server.py::_get_title_triggers`, shared `DDD_SIGNAL_SQL_PREDICATE`)
+so legacy dense and new sparse storage return byte-identical
+user-visible payloads. See §13.4-13.5.
+
+### Batch 4.1B — DDD sparse + max2 concurrency production canary
+Data batch, no code commit. Live 100-title production canary (50
+serial / 50 max2, interleaved through the same source-health window)
+proved both halves of the DDD scale blocker with real evidence: exact
+`stored_rows == signal_topic_count` equality for all 53/53 matched
+titles, zero zero-signal leakage, explicit negative evidence naturally
+observed and preserved; and max2 concurrency 1.507x (total) /1.729x
+(median-block) faster than serial with zero 429/403/failures. Verdict:
+**SPARSE PASS / MAX2 ACCEPTED**. See §13.6.
+
+### Batch 5 — Full-catalog acquisition Wave 1
+Data batch, no code commit. First production acquisition wave: 5,000
+fresh titles (deterministic SHA256-ordered, zero popularity filtering)
+across all 5 sources. Data integrity CLEAN throughout — canonical/
+`title_genres`/`watched` protection held exactly, same-source scope
+isolation exact, `quick_check`/`integrity_check` both `ok`. Surfaced
+one TMDB full-detail title (`tt15739804`, `tmdb_id=888161`) that
+returned HTTP 404 on both the original attempt and one retry and
+remains retry-required — no terminal dead-ID state exists in the
+committed contract, and none was invented. Also surfaced a real
+operational rate-limit stall in Wikidata (fixed in 5.1, below). See
+§13.7-13.8.
+
+### Batch 5.1 + 5.1.1 — Rate-limit backoff recovery fix
+Controller verdict: approved. Commit: `503f662` ("fix: clear
+rate-limit backoff after successful recovery"). Fixed a sticky
+per-service backoff in the shared TMDB/DDD/Wikidata throttle helper
+(`pipeline/enrich.py::_handle_rate_limit`) — previously decayed only
+0.05s per successful call after a 429, so one early rate-limit hit
+(observed live: Retry-After=49) could pin an entire run near that
+elevated backoff for ~19 hours despite every subsequent request
+succeeding. Fixed contract: a 429 still fully honors Retry-After
+(elevating/holding backoff, including across repeated 429s); a
+genuine 2xx response clears the elevated backoff to zero; any other
+non-429 4xx/5xx (5.1.1's closure — proven from actual caller code,
+not assumed) leaves it untouched, since all three callers invoke the
+handler *before* their own `status_code != 200` check and could
+otherwise misread a server error as recovery. Service state stays
+isolated (TMDB/DDD/Wikidata independent). See §13.9.
+
+### Batch 6 — Full-catalog acquisition Wave 2 (partial)
+Controller verdict: **FAIL — implementation defect; data remains
+clean; Wikidata partial.** Data batch, no code commit for the
+acquisition itself. Fresh 5,000-title cohort (zero overlap proven
+against the full 6,102-tconst prior-manifest union — see §13.11 for
+the R1/Batch-4 overlap correction within that union). TMDB identity,
+TMDB full detail, Cinemorgue, and DDD all reached **COMPLETE** with
+clean hygiene throughout (DDD: 0 source failures, exact sparse-row
+equality for all 1,804/1,804 matched titles). Wikidata crashed at
+1,920/5,000 titles on an uncaught `sqlite3.IntegrityError: NOT NULL
+constraint failed: title_review_scores.source_qid` (title `tt1872163`
+/ Wikidata `Q111802830`, a P444 review-score claim with no P447
+source qualifier). The crash rolled back cleanly per-title (zero
+orphaned rows for `tt1872163` anywhere), chunk-partial hygiene came
+back CLEAN, and both `quick_check` and an anomaly-triggered full
+`integrity_check` returned `ok` — **no production rollback was
+performed or needed.** See §13.10.
+
+### Batch 6.1 — Wikidata P444 missing-source-attribution fix
+Controller verdict: approved. Commit: `9c36867` ("fix: skip
+unattributed Wikidata review scores"). Audited `title_review_scores`
+(schema: `source_qid TEXT NOT NULL`, part of its `UNIQUE` key) and
+every reader (`server.py`, `pipeline/build_features.py`,
+`pipeline/feature_lab.py`, `pipeline/source_snapshot.py` — all key off
+`source_name`/`score`, none reads `source_qid` directly, none expects
+an unattributed row) and confirmed the table was always intended as
+source-attributed only. Fix: a P444 claim with no usable P447
+reviewer/source qualifier is now skipped (logged, never fabricated)
+before the INSERT is attempted, rather than crashing; other real
+`IntegrityError`s remain loud and atomic (proven with a real
+SQLite-trigger-injected failure test). No schema change. Test-first
+reproduced: 4/7 of the new targeted tests failed against the unfixed
+code (the other 3 are invariants for already-valid behavior), 7/7
+pass with the fix. See §13.12.
+
+---
+
+## 13. Full-Catalog Acquisition Program — Current State through Batch 6.1
+### Updated 2026-08-23
+
+This section is the durable restart basis for the full-catalog
+acquisition program (Batches 3B-F1 through 6.1). It supersedes §3/§4
+for anything acquisition-related; those sections remain as dated Lab/
+Shadow-era snapshots (see the pointer notes at their tops). This
+section itself will need the same treatment (a dated-snapshot pointer
+to whatever supersedes it) once a future batch moves the state further
+— keep that discipline going.
+
+#### 13.1 Current code checkpoint
+
+```
+HEAD:            9c368673b09e650cff9e99fe9a9583354e45ec3e
+Subject:         fix: skip unattributed Wikidata review scores
+Parent:          503f662c1837c872eaf02945d4d0a2a5e6209157
+
+Recent commits on this branch (oldest first):
+  0dbb8aa949016162559377df861e55459fee3275
+    feat: make DDD enrichment sparse and concurrency-ready
+  503f662c1837c872eaf02945d4d0a2a5e6209157
+    fix: clear rate-limit backoff after successful recovery
+  9c368673b09e650cff9e99fe9a9583354e45ec3e
+    fix: skip unattributed Wikidata review scores
+
+Working tree: clean
+data/ status: clean
+Ahead of origin/main: 39 commits, 0 behind
+No push performed in any batch of this program to date.
+```
+
+Full test suite at this checkpoint: **1472/1472 passed.**
+
+#### 13.2 Frozen catalog identity
+
+```
+version:     movie-catalog@1
+count:       892,060
+movie:       738,137
+tvMovie:     153,923
+SHA256:      2f19eb2420f8bd0aad3ca6366d577549ea18d1e66726c878a154c3b8a00d63c9
+```
+
+Defined in `pipeline/catalog.py`, append-only history
+(`CATALOG_SNAPSHOT_HISTORY`). The acquisition target is the full
+frozen universe — never shrink it based on ratings, votes, watched
+state, storage projections, or source-match probability.
+
+#### 13.3 Product / data acquisition principles (reaffirmed)
+
+- Source hierarchy: IMDb canonical > TMDB > Wikidata/DDD/Cinemorgue —
+  lower sources never silently overwrite canonical IMDb facts, only add.
+- During acquisition, `title_genres` stays frozen; source-native raw
+  tables (`title_wikidata_genres`, `title_triggers`, etc.) may grow
+  freely; effective-genre projection is a deliberately separate,
+  not-yet-authorized future step.
+- SQLite remains the sole production DB — no parallel store.
+- Every acquisition batch follows the same shape: deterministic
+  SHA256(tconst)-ordered cohort selection, frozen manifest + dual
+  hashes (`cohort_tconst_sha256` / `manifest_content_sha256`) before
+  any network call, chunked execution with per-chunk hygiene
+  (canonical/`title_genres` fingerprints, global sentinels,
+  contradiction/orphan/duplicate/invalid-JSON checks, write-guard
+  violations), one retry pass per source for `SOURCE_FAILURE` only,
+  and a final `quick_check` (+ `integrity_check` on the first wave or
+  on any anomaly) before close-out.
+
+#### 13.4 DDD sparse-storage contract (accepted, live-proven)
+
+A `title_triggers` row is signal-bearing — and therefore stored — iff
+**NOT** (`yes_votes==0 AND no_votes==0 AND no comment`). Concretely
+this means: explicit YES evidence, explicit NO evidence (a "no" vote
+is real data, never pruned), non-zero ties, and comment-bearing rows
+are always kept; only the repeated zero-vote/no-comment taxonomy
+default is omitted.
+
+- `title_ddd_attempts` remains the durable title-level completion
+  authority — **not** `title_triggers` row presence. `MATCHED` with 0
+  stored trigger rows is valid and expected (a real DDD entry nobody
+  has voted on). `NO_MATCH` is a distinct state. `SOURCE_FAILURE` is
+  never durably recorded and stays retryable.
+- Shared predicate, single source of truth: `ddd_topic_has_signal()`
+  (Python, used by the writer) and `DDD_SIGNAL_SQL_PREDICATE` (SQL,
+  used by the reader) — proven identical for every input under test.
+
+#### 13.5 DDD read contract
+
+`server.py::_get_title_triggers` filters to signal-bearing rows for
+**both** legacy dense and new sparse storage — proven to return
+byte-identical user-visible payloads for equivalent underlying signal
+regardless of physical representation. No dense-default reconstruction
+exists or is needed. `/api/browse/trigger/{slug}` was already
+sparse-compatible by construction (`result='yes'` only) and was left
+unchanged.
+
+#### 13.6 DDD fetch/persist split + concurrency
+
+```
+fetch_title_ddd(imdb_id, title_name, release_year=None) -> DDDLookupResult
+    Network only. Zero SQLite access.
+
+persist_title_ddd_result(conn, tconst, result) -> int
+    Zero HTTP. One connection. Atomic per title (rollback + re-raise).
+    Returns rows actually stored.
+
+enrich_title_ddd(conn, tconst, force=False) -> DDDEnrichResult
+    Existing public wrapper; composes fetch then persist. Unchanged
+    caller contract.
+
+fetch_title_ddd_batch(titles, *, max_workers=1) -> dict[tconst, DDDLookupResult]
+    Bounded concurrency foundation. Network only, no DB connection in
+    workers. Hard cap: max_workers <= 2.
+```
+
+**Accepted live production cap: `max_workers=2`.** Persistence is
+always one serial SQLite writer, deterministic order. Do not raise the
+cap above 2 without a new, separately-authorized live canary — good
+performance at 2 is not evidence for higher.
+
+Batch 4.1B live evidence (100 fresh titles, 50 serial / 50 max2,
+interleaved through the same source-health window):
+
+```
+serial fetch wall:      71.75s   (50 titles)
+max2 fetch wall:        47.59s   (50 titles)
+total speedup:           ~1.507x
+median-block speedup:    ~1.729x
+429 / 403 / failures:    0 / 0 / 0
+Verdict: MAX2 ACCEPTED
+```
+
+Do not present these absolute request speeds as a permanent provider
+guarantee — Batch 4's earlier, independent measurement saw DDD ~57x
+slower under real degraded conditions in the same session.
+
+#### 13.7 DDD sparse — live production evidence across all waves
+
+```
+                    matched  raw topics  stored  reduction   exact-equality
+Batch 4.1B (100)         53      10,547     644      93.89%       53/53
+Batch 5     (5,000)   1,767     351,633   6,785      98.07%    1,767/1,767
+Batch 6     (5,000)   1,804     358,996   5,250      98.54%    1,804/1,804
+```
+
+"Exact-equality" = `stored_rows == signal_topic_count` held for every
+single matched title in that wave, with zero mismatches. Reduction %
+climbs wave over wave because each acquisition cohort skews further
+into the catalog's long tail (lower DDD community engagement) — this
+is a real, expected property of the cohorts, not a representation
+change. **Do not replace Batch 4's earlier ~75%-reduction, whole-
+catalog storage projection with these wave-specific percentages** —
+Batch 4's remains the operative full-catalog estimate; these are
+confirmatory live evidence, not new projections.
+
+#### 13.8 Rate-limit recovery contract (accepted, `503f662`)
+
+Shared by TMDB/DDD/Wikidata (`pipeline/enrich.py::_handle_rate_limit`,
+`_throttle`, `_backoff`, `_last_request` — all per-service dicts):
+
+```
+HTTP 429:
+    honor Retry-After (fallback to 5s if missing/malformed, never raises)
+    backoff[service] = max(backoff[service], retry_after + 1)
+    sleep backoff[service] seconds
+
+HTTP 2xx (200 <= status < 300):
+    backoff[service] = 0.0   -- proven recovery, clear fully
+
+Any other non-429 (4xx/5xx):
+    backoff[service] left UNCHANGED -- not a proof of recovery
+    (all three callers invoke the handler BEFORE their own
+    status_code != 200 check, so this response can be an error, not
+    a success -- confirmed from actual code, not assumed)
+
+Repeated 429:
+    each one still max()-combines into backoff -- never cleared by
+    a failure of any kind, only by a genuine subsequent 2xx
+```
+
+Service backoff/last-request state is fully isolated per service —
+a Wikidata 429 never touches TMDB's or DDD's pacing.
+
+**Live natural evidence (Batch 6, no manual intervention):** Wikidata
+hit several ordinary 429s (Retry-After 44s/38s/40s observed); after
+each successful recovery, request pacing returned to a few seconds
+apart almost immediately, instead of staying pinned for hours the way
+the pre-fix Batch 5 run did. This is real production confirmation of
+the fix, not just unit-test coverage. Do not claim Wikidata has no
+rate limiting — it does, and it will 429 again; the fix is that
+recovery is no longer sticky.
+
+#### 13.9 Current protected production state (verified at Batch 6.1 close)
+
+```
+schema_version:                   6
+watched:                          2,347
+title_genres:                     19,128,130
+genre_mapping:                    690
+global TMDB contradiction count:  0
+title_enrichment:                 60,384
+title_triggers:                   575,252
+title_ddd_attempts:               11,102
+cinemorgue_deaths:                19,138
+title_wikidata_full_attempts:     7,922
+
+feature_builds:
+  core_20260812_b017dce6      FAILED
+  core_20260812_b017dce6_r2   COMPLETE
+  (no ACTIVE, no BUILDING)
+```
+
+These figures postdate §4's 2026-08-10 snapshot by the entire
+acquisition program — do not use §4's numbers for anything
+acquisition-related.
+
+#### 13.10 Source acquisition status (as of Batch 6.1 close)
+
+```
+                          Batch 5 (Wave 1)   Batch 6 (Wave 2)
+TMDB identity             COMPLETE            COMPLETE
+TMDB full detail          COMPLETE*           COMPLETE
+Cinemorgue (film route)   COMPLETE            COMPLETE
+DDD (sparse, max2)        COMPLETE            COMPLETE
+Wikidata full             COMPLETE            PARTIAL (1,920/5,000)
+```
+
+`*` Batch 5's TMDB full detail has one outstanding retry-required
+title, see §13.11 — it does not make the phase incomplete, it is a
+separate, tracked single-title debt.
+
+**Do not rerun any COMPLETE source/wave cell.** Batch 6's TMDB
+identity, TMDB full detail, Cinemorgue, and DDD are valid, final,
+committed-to-production results — only Batch 6's Wikidata phase needs
+further work (§13.13, Batch 6.2).
+
+Batch 6 Wikidata detail:
+
+```
+processed:            1,920 / 5,000
+  full_success_with_data:  314
+  full_success_empty:       91
+  not_applicable:        1,515
+remaining (not_attempted): 3,080
+crash title:            tt1872163 (Wikidata Q111802830)
+```
+
+#### 13.11 Outstanding single-title debts
+
+**TMDB full detail — `tt15739804`** (`tmdb_id=888161`,
+`enriched_at=NULL`). Two full-detail attempts (Batch 5 original +
+Batch 6's one authorized prior-wave retry) both returned HTTP 404.
+Current durable semantics: identity known, full detail incomplete,
+retry-required. **There is no terminal `DEAD_ID`/`DETAIL_NOT_FOUND`
+state in the committed contract** — never describe this title as
+complete or permanently dead until a future batch explicitly designs
+and authorizes such a state from accumulated evidence (one title is
+not enough).
+
+**Historical manifest correction:** the prior-manifest union built for
+Batch 6 (32 + 1,000 + 100 + 5,000 = 6,132 arithmetic sum) is actually
+**6,102 unique tconsts**, because 30 titles are shared between the
+Batch 3B-R1 canary (32 titles) and Batch 4 (1,000 titles). Batch 4 was
+never wholly disjoint from R1 — correct wording going forward: "Batch
+4 contained 1,000 selected titles, 30 of which overlapped the earlier
+R1 cohort."
+
+**Process deviation (no data impact):** Batch 6's prior-wave TMDB
+retry (B6-R, the `tt15739804` attempt above) ran as a direct `python3`
+process rather than under `caffeinate`. Duration ~0.5s; outcome HTTP
+404; state preserved; hygiene CLEAN. Recorded, not hidden, not rerun.
+
+#### 13.12 Batch 6 Wikidata crash — safety proof (no rollback performed)
+
+```
+exception:   sqlite3.IntegrityError: NOT NULL constraint failed:
+             title_review_scores.source_qid
+title:       tt1872163 / Wikidata Q111802830
+root cause:  P444 review-score claim with no usable P447
+             reviewer/source qualifier (fixed in commit 9c36867)
+
+verified safe:
+  - tt1872163: zero rows in title_review_scores,
+    title_wikidata_genres, title_wikidata_full_attempts (clean
+    per-title rollback, not a partial write)
+  - chunk 003 (the chunk mid-flight at crash time) partial-state
+    hygiene: CLEAN
+  - zero DB handles after the crash
+  - PRAGMA quick_check: ok (343.3s)
+  - PRAGMA integrity_check: ok (1,476.3s) -- run because this is
+    exactly the kind of anomaly that warrants it even outside the
+    normal first-wave-only cadence
+```
+
+The fix (§13.8 of the log entries above / commit `9c36867`): a P444
+claim with no usable P447 attribution is skipped (logged) rather than
+written with a fabricated or NULL source — `title_review_scores`
+stays a strictly source-attributed table, no schema change.
+
+#### 13.13 Exact next authorized work: Batch 6.2 — Wikidata resume
+
+**This is the only currently authorized next production step.** It is
+explicitly **not** Wave 3.
+
+```
+1. Live regression replay of tt1872163 under committed 9c36867 code.
+2. Require clean completion + hygiene before proceeding.
+3. Resume EXACTLY the remaining 3,080 Batch 6 Wikidata NOT_ATTEMPTED
+   titles (do not touch the already-completed 1,920).
+4. Close Batch 6's source matrix (all 5 sources COMPLETE for the
+   Batch 6 cohort).
+5. Only after an explicit controller PASS on Batch 6.2 may Wave 3
+   (a new 5,000-title cohort) begin.
+```
+
+Do NOT, at this checkpoint:
+- start a new 5,000-title cohort (Wave 3) before Batch 6.2 closes
+- rerun TMDB identity/full detail, Cinemorgue, or DDD for Batch 6 —
+  all four already COMPLETE
+- compact historical dense DDD rows (still not authorized, still not
+  needed for continued acquisition)
+- sync `title_genres`, populate `genre_mapping`, or register a
+  semantic projection snapshot
+- rebuild feature vectors, taste clusters, watch2vec, or nn_embedding
+- activate any Shadow build
+- change recommendation weights
+- push to any remote
+- invent a permanent TMDB 404 / dead-ID state for `tt15739804`
+
+#### 13.14 Deferred Lab/Shadow model-path work
+
+Not abandoned — paused while source enrichment expanded. Current
+state: `core_20260812_b017dce6_r2` (Shadow r2) remains COMPLETE but
+inactive; no ACTIVE feature build exists; human Lab evaluation
+(§9, pre-supersession) was mid-session when this program started. The
+model-path direction once acquisition/projection reaches its next
+planned milestone remains: projection/snapshot update → Shadow V2 (or
+a refreshed build against the larger acquired catalog) → Lab
+evaluation → a separate, explicit activation decision. Do not start
+any of this now — it is not part of the acquisition program and needs
+its own future controller authorization.
+
+#### 13.15 Durability note
+
+`scratchpad/full_catalog_enrichment/` contains detailed per-batch
+execution evidence (manifests, chunk logs, hygiene checkpoints,
+rollback clones) and is genuinely useful for forensic detail, but it
+is **not part of the Git repository and is not the source of truth**
+for restart semantics — it is session-specific and may not persist.
+This handoff document, the committed code at §13.1's HEAD, and the
+live production DB (§13.9) are the durable restart basis. If
+`scratchpad/` is gone, everything needed to continue safely is above.
