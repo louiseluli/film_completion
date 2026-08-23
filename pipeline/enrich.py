@@ -2117,8 +2117,27 @@ def enrich_title_wikidata(
             raw_score = str(raw_score)
 
             reviewer_qid = _wd_parse_qualifier(claim, "P447")
+            if reviewer_qid is None:
+                # title_review_scores.source_qid is NOT NULL and part of
+                # this table's natural key -- it is a source-ATTRIBUTED
+                # review-score table by design (every current reader keys
+                # off source_name, none reads source_qid directly, but the
+                # schema and its UNIQUE(tconst, source_qid, determination_qid)
+                # both encode "identified by which source rated it"). A P444
+                # claim without a usable P447 reviewer/source qualifier has
+                # no known source, so it is skipped rather than inventing
+                # attribution (e.g. the claim's own QID, or a sentinel
+                # string) -- fabricating provenance would be worse than
+                # omitting the row. Batch 6.1: this is the exact structural
+                # shape that crashed enrich_title_wikidata on tt1872163 /
+                # Q111802830 with an uncaught NOT NULL IntegrityError.
+                log.warning(
+                    "  Wikidata P444 review score skipped for %s: "
+                    "missing P447 reviewer/source attribution.", tconst,
+                )
+                continue
             determination_qid = _wd_parse_qualifier(claim, "P459")
-            reviewer_name = _REVIEWER_QIDS.get(reviewer_qid, reviewer_qid) if reviewer_qid else None
+            reviewer_name = _REVIEWER_QIDS.get(reviewer_qid, reviewer_qid)
             review_count_raw = _wd_parse_qualifier(claim, "P7887")  # number of reviews/ratings
 
             normalized = _normalize_score(raw_score)

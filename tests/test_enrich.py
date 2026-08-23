@@ -1589,6 +1589,162 @@ class TestWikidataDuplicateAwardQidNoLongerCrashes:
         assert len(rows) == 1
 
 
+def _wd_review_claim(score: str, *, reviewer_qid: str | None = None, determination_qid: str | None = None) -> dict:
+    """Build a synthetic P444 (review score) claim, matching the real
+    shape (string mainsnak value; P447 reviewer/source and P459
+    determination as optional QID-valued qualifiers)."""
+    claim = {"mainsnak": {"datavalue": {"type": "string", "value": score}}}
+    qualifiers = {}
+    if reviewer_qid is not None:
+        qualifiers["P447"] = [{"datavalue": {"type": "wikibase-entityid", "value": {"id": reviewer_qid}}}]
+    if determination_qid is not None:
+        qualifiers["P459"] = [{"datavalue": {"type": "wikibase-entityid", "value": {"id": determination_qid}}}]
+    if qualifiers:
+        claim["qualifiers"] = qualifiers
+    return claim
+
+
+class TestWikidataReviewScoreMissingSourceAttribution:
+    """Batch 6.1: reproduces and fixes the Batch 6 production crash. A
+    P444 (review score) claim with no usable P447 (reviewer/source)
+    qualifier used to be inserted with source_qid=None, violating
+    title_review_scores' NOT NULL constraint and killing the entire
+    enrich_title_wikidata transaction uncaught -- confirmed live on
+    tt1872163 / Q111802830. title_review_scores is a source-attributed
+    table by design (source_qid is part of its UNIQUE key, and every
+    reader -- server.py, build_features.py, feature_lab.py,
+    source_snapshot.py -- keys off source_name/score, none reads
+    source_qid directly, but none expects an unattributed row either).
+    An unattributed P444 claim is now skipped with a warning rather than
+    fabricating a source, while the rest of the title's enrichment
+    (other review scores, genres, awards, themes, assessments) proceeds
+    normally."""
+
+    def test_missing_p447_no_longer_raises(self, enrich_db):
+        """The exact crash reproduction: before the fix, this raised
+        sqlite3.IntegrityError and killed the whole title."""
+        enrich_db.execute(
+            "INSERT INTO title_enrichment (tconst, wikidata_id) VALUES (?, ?)",
+            ("tt0000001", "Q111802830"),
+        )
+        entity = {"claims": {"P444": [_wd_review_claim("80%")]}}  # no P447
+        with mock.patch.object(enrich, "wikidata_get_entity", return_value=entity):
+            result = enrich.enrich_title_wikidata(enrich_db, "tt0000001", force=True)  # must not raise
+
+        assert result is True
+        rows = list(enrich_db.execute("SELECT * FROM title_review_scores WHERE tconst = ?", ("tt0000001",)))
+        assert rows == []
+
+    def test_mixed_attributed_and_unattributed_claims(self, enrich_db):
+        enrich_db.execute(
+            "INSERT INTO title_enrichment (tconst, wikidata_id) VALUES (?, ?)",
+            ("tt0000001", "Q1"),
+        )
+        entity = {"claims": {"P444": [
+            _wd_review_claim("80%", reviewer_qid="Q105584"),  # Rotten Tomatoes -- attributed
+            _wd_review_claim("70%"),  # no P447 -- skipped
+        ]}}
+        with mock.patch.object(enrich, "wikidata_get_entity", return_value=entity):
+            result = enrich.enrich_title_wikidata(enrich_db, "tt0000001", force=True)
+
+        assert result is True
+        rows = list(enrich_db.execute("SELECT * FROM title_review_scores WHERE tconst = ?", ("tt0000001",)))
+        assert len(rows) == 1
+        assert rows[0]["source_qid"] == "Q105584"
+        assert rows[0]["score"] == "80%"
+
+    def test_all_claims_unattributed_stores_zero_rows_without_failing(self, enrich_db):
+        enrich_db.execute(
+            "INSERT INTO title_enrichment (tconst, wikidata_id) VALUES (?, ?)",
+            ("tt0000001", "Q1"),
+        )
+        entity = {"claims": {"P444": [_wd_review_claim("80%"), _wd_review_claim("6.5/10")]}}
+        with mock.patch.object(enrich, "wikidata_get_entity", return_value=entity):
+            result = enrich.enrich_title_wikidata(enrich_db, "tt0000001", force=True)
+
+        assert result is True  # title enrichment itself still succeeds
+        rows = list(enrich_db.execute("SELECT * FROM title_review_scores WHERE tconst = ?", ("tt0000001",)))
+        assert rows == []
+
+    def test_valid_p447_row_shape_unchanged(self, enrich_db):
+        """No regression to the normal, fully-attributed case."""
+        enrich_db.execute(
+            "INSERT INTO title_enrichment (tconst, wikidata_id) VALUES (?, ?)",
+            ("tt0000001", "Q1"),
+        )
+        entity = {"claims": {"P444": [
+            _wd_review_claim("7.1/10", reviewer_qid="Q106280693", determination_qid="Q106280701"),
+        ]}}
+        with mock.patch.object(enrich, "wikidata_get_entity", return_value=entity):
+            enrich.enrich_title_wikidata(enrich_db, "tt0000001", force=True)
+
+        row = enrich_db.execute("SELECT * FROM title_review_scores WHERE tconst = ?", ("tt0000001",)).fetchone()
+        assert row["source_qid"] == "Q106280693"
+        assert row["score"] == "7.1/10"
+        assert row["determination_qid"] == "Q106280701"
+        assert row["score_normalized"] == 71.0
+
+    def test_novalue_and_empty_qualifier_shapes_do_not_crash(self, enrich_db):
+        """_wd_parse_qualifier already returns None for a qualifier with
+        no usable datavalue (novalue/somevalue snaktype) or an empty
+        qualifier list -- both must be treated identically to a wholly
+        absent P447, not crash."""
+        enrich_db.execute(
+            "INSERT INTO title_enrichment (tconst, wikidata_id) VALUES (?, ?)",
+            ("tt0000001", "Q1"),
+        )
+        novalue_claim = _wd_review_claim("50%")
+        novalue_claim["qualifiers"] = {"P447": [{"snaktype": "novalue"}]}  # no "datavalue" key at all
+        empty_qualifiers_claim = _wd_review_claim("60%")
+        empty_qualifiers_claim["qualifiers"] = {}
+        entity = {"claims": {"P444": [novalue_claim, empty_qualifiers_claim]}}
+        with mock.patch.object(enrich, "wikidata_get_entity", return_value=entity):
+            result = enrich.enrich_title_wikidata(enrich_db, "tt0000001", force=True)  # must not raise
+
+        assert result is True
+        rows = list(enrich_db.execute("SELECT * FROM title_review_scores WHERE tconst = ?", ("tt0000001",)))
+        assert rows == []
+
+    def test_multiple_valid_distinct_sources_all_persist(self, enrich_db):
+        enrich_db.execute(
+            "INSERT INTO title_enrichment (tconst, wikidata_id) VALUES (?, ?)",
+            ("tt0000001", "Q1"),
+        )
+        entity = {"claims": {"P444": [
+            _wd_review_claim("80%", reviewer_qid="Q105584"),
+            _wd_review_claim("7.1/10", reviewer_qid="Q106280693"),
+        ]}}
+        with mock.patch.object(enrich, "wikidata_get_entity", return_value=entity):
+            enrich.enrich_title_wikidata(enrich_db, "tt0000001", force=True)
+
+        rows = list(enrich_db.execute("SELECT source_qid FROM title_review_scores WHERE tconst = ?", ("tt0000001",)))
+        assert {r["source_qid"] for r in rows} == {"Q105584", "Q106280693"}
+
+    def test_real_db_failure_still_rolls_back_and_reraises(self, enrich_db):
+        """The missing-P447 guard must not become a broad exception
+        swallower -- a genuine, unrelated SQLite failure elsewhere in
+        the same title's transaction still rolls back and re-raises."""
+        enrich_db.execute(
+            "INSERT INTO title_enrichment (tconst, wikidata_id) VALUES (?, ?)",
+            ("tt0000001", "Q1"),
+        )
+        enrich_db.execute("""
+            CREATE TRIGGER trg_fail_review_insert BEFORE INSERT ON title_review_scores
+            BEGIN
+                SELECT RAISE(ABORT, 'simulated write failure');
+            END
+        """)
+        entity = {"claims": {"P444": [_wd_review_claim("80%", reviewer_qid="Q105584")]}}
+        with mock.patch.object(enrich, "wikidata_get_entity", return_value=entity):
+            with pytest.raises(sqlite3.IntegrityError):
+                enrich.enrich_title_wikidata(enrich_db, "tt0000001", force=True)
+
+        # attempt state must not be falsely recorded as complete
+        from pipeline.wikidata_full_attempts import full_attempt_state
+        state = full_attempt_state(enrich_db, "tt0000001")
+        assert state == "not_attempted"
+
+
 class TestTmdbVideosAndCertifications:
     """Regression coverage for: append_to_response already fetched `videos`
     on every single title enrichment call (zero extra API cost), but
