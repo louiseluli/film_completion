@@ -2800,7 +2800,200 @@ pass with the fix. See §13.12.
 
 ---
 
+### Batch 6.2 — Wikidata Wave-2 recovery (closes Batch 6)
+Controller verdict: PASS. Live regression of `tt1872163` under
+committed `9c36867` succeeded (`full_success_empty`, P444 skip fired
+correctly). Bulk resume of the remaining 3,080 Batch-6 `not_attempted`
+Wikidata titles hit one scratch-tooling false positive at chunk 003
+(a stale 80-title pre-fingerprint dict still included `tt1872163`,
+handled separately by the live regression, against only 79
+actually-processed titles) — independently proven safe by recomputing
+canonical/title_genres fingerprints against the pre-batch backup clone
+for the exact 79-title set (both matched exactly); the scratch script
+was fixed (never reuse a pre-computed fingerprint dict keyed by an id
+that might not match the exact set being checked — compute "before"
+fresh from the backup clone every time) and the resume continued
+cleanly. All 3,079 remaining titles completed, 0 failures, 117+
+natural 429s all recovered normally. Final Wikidata matrix for Batch 6:
+914 with-data / 233 empty / 3,853 not-applicable / 0 not-attempted =
+5,000. **BATCH 6 FINAL SOURCE MATRIX COMPLETE.** No code change, no
+commit (docs/evidence only).
+
+### Batch 7 — Full-catalog acquisition Wave 3
+Controller verdict: PASS. Third 5,000-title cohort (fresh, disjoint
+from the 16,070-title prior union at the time). T1 (TMDB identity) hit
+a genuine TMDB HTTP 502 outage (5 consecutive failures, stopped
+correctly at the detection threshold) at 2,628/5,000; confirmed TMDB
+recovery via a live test request, then resumed exactly the 2,377
+remaining titles, applying the Batch 6.2 lesson (fresh backup-clone
+fingerprints for the exact resume set, not a stale pre-chunked dict).
+All 5 sources reached COMPLETE with zero unresolved retry queues.
+Final Batch 7 per-source runtimes (5,000 titles each unless noted):
+TMDB identity 6.92h, TMDB full detail 0.96h/2,583 eligible, Cinemorgue
+3.45h, DDD 1.15h, Wikidata 4.03h — total productive source runtime
+~16.5h. Flagged: free disk dropped from 69GiB to 60GiB during the
+wave. No code change, no commit (docs/evidence only).
+
+### Batch 7.1 / 7.2 — Rollback-clone storage rationalization (partial)
+Controller verdict: STORAGE BLOCKED / CONSTRAINED. Inventoried 10
+large (~47GB each) APFS COW rollback clones under
+`scratchpad/full_catalog_enrichment/`; deleted 9 classified
+`SUPERSEDED_ROLLBACK` (batch_3a through batch_6_2) — reclaimed only
+~0.18GiB physical despite `du` collapsing from 470GB to 47GB logical.
+Retired the retained current `pre_batch_7_c67c7ae.db` clone next
+(7.2), expecting a larger reclaim — got only ~0.07GiB. **Key finding,
+proven twice:** APFS clone/reflink block-sharing means `du`-reported
+logical size vastly overstates real reclaimable physical space for
+clones of this mostly-static, IMDb-canonical-dominated production
+lineage — clone age/count does not predict physical reclaim.
+Established the rolling-checkpoint policy going forward (max 1 full
+production rollback clone retained at a time, created pre-wave,
+retired after controller acceptance) as sound forward-looking hygiene
+regardless of the measured reclaim outcome. No code change, no commit.
+
+### Batch 7.3 — Host storage attribution (read-only diagnostic)
+Controller verdict: READY_FOR_TARGETED_CLEANUP_PLAN. Strictly
+read-only, privacy-guarded host-wide storage attribution (no content
+reads, no deletion, no sudo, no system cleanup commands) traced
+Data-volume usage (878GB used) down through Users home → Documents →
+Programming → the film_completion repo itself (~541GB logical) →
+`scratchpad/` (~491GB logical) to 8 forgotten, already-closed
+pre-acquisition-arc R4-2C-era scratch directories (10 old `.db`
+rollback/simulation clones dated Aug 12–15, 2026) as the dominant,
+well-attributed, in-repo consumer. Explicitly did not authorize
+deletion or Wave 4. No code change, no commit.
+
+### Batch 7.4 — Targeted R4-2C stale-rollback cleanup
+Controller verdict: CLEANUP COMPLETE — PHYSICAL RECLAIM INSUFFICIENT —
+SECOND STORAGE LEVER REQUIRED. Controller corrected the file count
+(11 files across 8 directories, not 10) and explicitly lifted the
+prior "not authorized without separate controller sign-off"
+restriction on `r4_2c_2b_build`'s two rollback DBs, scoped to those
+two files only. Deleted exactly the 11 allowlisted `.db` files
+one-at-a-time with before/after physical-free measurement per file
+(all independently validated: regular file, not symlink, inside
+`scratchpad/`, size ≥1GiB) — ~490.88GiB logical reclaimed only
+~1.5374GiB physical, the same APFS-sharing mechanism proven a third
+time. All non-DB evidence in each directory confirmed to survive
+independently. No code change, no commit.
+
+### Batch 7.5 — Rebuildable developer-cache cleanup (host maintenance)
+Controller verdict: PASS — CACHE CLEANUP SUFFICIENT FOR WAVE-4
+CONTROLLER DECISION. Second storage lever, explicitly scoped to
+ordinary rebuildable package-manager caches only (npm, pip, Homebrew
+download cache, Gradle `caches/` subpath) — Ollama models, Android
+SDK/AVDs, Conda environments, VS Code state, personal documents, and
+generic `~/Library/Caches` were all explicitly protected and
+untouched; every direct child of `~/.cache` was individually
+classified and none qualified as a safe package cache. Unlike the COW
+rollback clones, these are ordinary independent files: ~15.68GiB
+logical reclaimed ~15.31GiB physical (near 1:1) — confirms the
+APFS-sharing finding was specific to clones of the production DB
+lineage, not a general disk-accounting quirk. Free space rose from
+61.52GiB to 76.84GiB. Did not authorize Wave 4 itself. Not a Film
+Completion code or data change; host-level maintenance only.
+
+### Batch 8 — Full-catalog acquisition Wave 4
+Controller verdict: PASS — ACQUISITION WAVE 4 COMPLETE. Fourth
+5,000-title cohort (4,135 movie / 865 tvMovie, zero deviations, zero
+overlap against the 16,102-title prior union, both independently
+verified). All 5 sources reached durable completion for all 5,000
+titles with zero retry queues:
+TMDB identity 2,593 matched/2,407 no-match (1.005h); TMDB full detail
+2,593/2,593 enriched (0.803h); Cinemorgue 26 matched/4,974 no-match
+(3.533h, see below); DDD 1,788 matched/3,212 no-match, zero
+stored/signal mismatches (1.084h); Wikidata 972 with-data/249
+empty/3,779 not-applicable, 232 natural 429s all recovered, P444
+skipped 2 claims/2 titles (6.765h). Total productive source runtime
+13.19h, ~20% faster than Wave 3's 16.51h — but not uniformly: TMDB
+identity was 85.5% faster (no backoff stall this time) while Wikidata
+was 68.0% *slower* despite virtually identical workload composition
+and near-identical natural 429 counts (232 vs 233) — root cause not
+identified, flagged as an open question rather than assumed.
+Cinemorgue hit a genuine transient DNS-resolution blip on
+`cinemorgue.fandom.com` (5 consecutive failures, stopped correctly at
+1,035/5,000) and, separately during its resume, a ~30x throughput
+collapse traced to the laptop's lid being closed — **macOS suspends
+network I/O on lid-close regardless of `caffeinate`**, which is now a
+recorded operational requirement for future long production jobs, not
+a pipeline defect. The resume was killed and relaunched with the lid
+kept open, completing cleanly. All scope-isolation, canonical/
+title_genres/watched/genre_mapping protection, and quick_check gates
+passed. Rolling rollback (`pre_batch_8_c67c7ae.db`) retired after
+acceptance in Batch 8.1 (~0.085GiB physical reclaimed, same
+clone-sharing pattern). No code change, no commit (docs/evidence
+only) until Batch 8.1.
+
+---
+
+### Batch 8.1 / 8.1A — Acquisition throughput acceleration + failure-semantics closure
+Controller verdict: PASS — ACQUISITION ACCELERATION READY FOR
+PRODUCTION. Static source-dependency audit (code-cited) established:
+Cinemorgue/DDD network fetch are fully independent of TMDB; Wikidata's
+full pass depends specifically on TMDB **full detail** (not identity)
+via `title_enrichment.wikidata_id`, on a per-title basis; DDD was
+already the reference fetch/persist-split pattern. Two accelerations
+were benchmarked live (read-only, no production writes) and
+implemented: **Wikidata entity-fetch batching** (up to 50 QIDs/request
+via the same `wbgetentities` multi-id mechanism `wikidata_get_labels`
+already used, unused for full entities until now — 40 real QIDs, 79.2x
+measured, ~25x on the clean mechanism excluding natural 429s, 0
+correctness mismatches across every parsed claim type including
+P444/P447) and **Cinemorgue max_workers=2 page-lookup concurrency**
+(60 real titles, 1.99x measured, 0 mismatches) — both via a
+fetch/persist split mirroring DDD's exactly
+(`fetch_title_wikidata_entity`/`fetch_titles_wikidata_batch`/
+`persist_title_wikidata_result`;
+`find_cinemorgue_film_page_by_title`/`fetch_cinemorgue_page_lookups_batch`/
+`persist_cinemorgue_lookup_result`). TMDB identity/full-detail and
+Cinemorgue's rare `enrich_title_deaths` double-search were explicitly
+left unchanged — not the bottleneck, backed by evidence. Cross-source
+network overlap was designed (`one_writer_design.md`) but deliberately
+not implemented — TMDB/DDD aren't the bottleneck and a spool/queue
+layer would add real complexity for uncertain payoff.
+
+**8.1A closure** (before commit): the controller correctly identified
+that `wikidata_get_entities_batch`'s original design mapped a
+whole-batch HTTP failure to `{qid: None, ...}` for every QID in that
+batch — indistinguishable from a QID Wikidata's own response
+genuinely omits, violating the core `SOURCE_FAILURE != NO_MATCH/EMPTY`
+invariant at up to 50x the blast radius of the pre-batching
+single-request version. Fixed: the function now returns
+`(entities, failed_qids)` — a failed QID is omitted from `entities`
+entirely and appears in `failed_qids`; a caller must check
+`qid in failed_qids`, never rely on `.get(qid) is None`, which cannot
+distinguish the two cases. Also built the previously-missing
+`persist_cinemorgue_lookup_result` (raises `ValueError` for
+SOURCE_FAILURE, mirroring `persist_title_ddd_result`'s existing
+precedent exactly) so no future runner can hand-write raw SQL to
+persist a prefetched lookup. Added 12 new regression tests (whole-
+batch failure, partial/mixed-batch failure, Cinemorgue max2 preserving
+all 3 states, and a full runner-integration test proving the actual
+intended shape — batch fetch → serial persist, ONE writer — for all
+three accelerated sources across every outcome type). Final test
+count: 1,501 (was 1,489 pre-closure, 1,472 pre-Batch-8.1).
+
+Commits:
+```
+e32641dcfd69dd820447523c7b5f2ecc39581f77
+  feat: accelerate full-catalog source acquisition
+  (pipeline/enrich.py, pipeline/cinemorgue.py, 3 test files)
+(this file's own commit)
+  docs: sync handoff through acquisition wave 4
+```
+
+---
+
 ## 13. Full-Catalog Acquisition Program — Current State through Batch 6.1
+> **SUPERSEDED as of 2026-08-27 (Batch 8.1).** This section's dated
+> snapshot (catalog identity, code checkpoint, DDD/rate-limit
+> contracts, and "next authorized work") is superseded by §14 below,
+> which is current through Batch 8 / Wave 4 and the start of Batch
+> 8.1's acceleration-engineering work. Kept verbatim below for
+> historical continuity — the underlying contracts described here
+> (DDD sparse-storage predicate, rate-limit backoff semantics) remain
+> accurate and unchanged; only the "current state"/"next work" framing
+> is stale.
 ### Updated 2026-08-23
 
 This section is the durable restart basis for the full-catalog
@@ -3152,3 +3345,155 @@ for restart semantics — it is session-specific and may not persist.
 This handoff document, the committed code at §13.1's HEAD, and the
 live production DB (§13.9) are the durable restart basis. If
 `scratchpad/` is gone, everything needed to continue safely is above.
+
+## 14. Full-Catalog Acquisition Program — Current State through Batch 8
+### Updated 2026-08-27
+
+This section supersedes §13 (see the pointer note at its top) as the
+durable restart basis. Everything in §13.1–§13.9 (DDD sparse-storage
+contract, rate-limit backoff semantics, catalog identity mechanics)
+remains accurate and is not repeated here — only what changed.
+
+#### 14.1 Current code checkpoint
+
+Batches 6.2 through 8 were all docs/evidence-only. Batch 8.1/8.1A
+produced the first tracked-code commit since c67c7ae:
+
+```
+HEAD:      e32641dcfd69dd820447523c7b5f2ecc39581f77
+Subject:   feat: accelerate full-catalog source acquisition
+Parent:    c67c7ae8670f3da0287ed944f72c6ace9fa3f86d
+Working tree: clean (this docs commit pending)
+data/ status: clean
+origin/main...HEAD: 0 behind / 41 ahead
+```
+
+Changed: `pipeline/enrich.py` (Wikidata entity-fetch batching +
+explicit failed-QID contract), `pipeline/cinemorgue.py` (page-lookup
+concurrency + `persist_cinemorgue_lookup_result` helper), plus new/
+updated tests (`tests/test_enrich_wikidata_full.py`,
+`tests/test_cinemorgue_batch_lookup.py`,
+`tests/test_acquisition_runner_integration.py`). See §14.7-14.9 for
+the acceleration details and the closure that gated this commit.
+
+#### 14.2 Catalog identity (unchanged)
+
+```
+movie-catalog@1
+count: 892,060  movie: 738,137  tvMovie: 153,923
+SHA256: 2f19eb2420f8bd0aad3ca6366d577549ea18d1e66726c878a154c3b8a00d63c9
+```
+
+#### 14.3 Cumulative acquisition-wave coverage
+
+Controlled acquisition-wave cohorts (disjoint by construction, proven
+via prior-manifest union checks each wave):
+
+```
+Batch 3B-R1:    32 titles
+Batch 4:     1,000 titles (30 overlap with 3B-R1, excluded)
+Batch 4.1B:    100 titles
+Batch 5 (Wave 1): 5,000 titles
+Batch 6 (Wave 2): 5,000 titles
+Batch 7 (Wave 3): 5,000 titles
+Batch 8 (Wave 4): 5,000 titles
+────────────────────────────
+Union:        21,102 unique titles fully attempted across all 5 sources
+```
+
+Leaves ~870,958 of the 892,060-title catalog outside the coordinated
+acquisition waves (untouched by this program; may carry incidental
+attempts from other, older work streams not tracked here).
+
+#### 14.4 Current production state
+
+```
+schema_version:  6
+watched:         2,347
+title_genres:    19,128,130
+genre_mapping:   690
+TMDB completion contradictions: 0
+feature_builds:
+  core_20260812_b017dce6      FAILED
+  core_20260812_b017dce6_r2   COMPLETE (inactive, no ACTIVE build)
+```
+
+`tt15739804` (tmdb_id 888161) remains `enriched_at=NULL` —
+`TMDB_FULL_DETAIL_RETRY_REQUIRED`, untouched across every wave since
+Batch 5. Still correctly not treated as a terminal/dead state.
+
+#### 14.5 Measured per-source performance (Wave 3 vs Wave 4)
+
+| Phase | Wave 3 (5K) | Wave 4 (5K) | Δ |
+|---|---|---|---|
+| TMDB identity | 6.92h | 1.005h | −85.5% |
+| TMDB full detail | 0.96h | 0.803h | −16.4% |
+| Cinemorgue | 3.45h | 3.533h | +2.3% |
+| DDD (max2) | 1.15h | 1.084h | −6.0% |
+| Wikidata (serial) | 4.03h | 6.765h | +68.0% |
+| **Total** | **16.51h** | **13.19h** | **−20.1%** |
+
+The Wikidata regression (+68%) is **unexplained** — workload
+composition (3,779 not-applicable / ~973 with-data / ~248 empty) and
+natural 429 counts (232 vs 233) were both virtually identical between
+waves. Do not assume Wave 4's Wikidata pace generalizes in either
+direction. This is the primary input to Batch 8.1's acceleration
+engineering (§14.7).
+
+#### 14.6 Rolling rollback-checkpoint policy (adopted, in force)
+
+```
+max_full_production_rollback_clones_retained: 1
+lifecycle: create immediately before production wave -> retain during
+  wave -> retain until controller accepts the wave -> delete before
+  creating the next wave's rollback
+manifests/logs/reports remain retained indefinitely (not part of the
+  rollback lifecycle)
+```
+
+Empirically, deleting one of these clones reclaims only a small
+fraction of its logical size (APFS COW block-sharing with a mostly-
+static, IMDb-canonical-dominated production DB) — proven independently
+in Batches 7.1, 7.2, 7.4, and again retiring Wave 4's clone in 8.1
+(~0.085GiB physical from a ~47GiB logical clone). Never assume a
+clone's logical size predicts real disk runway; measure per-deletion
+if it matters for a decision.
+
+#### 14.7 Acquisition acceleration (Batch 8.1/8.1A) — CLOSED
+
+Done — see the §12 log entry above for full detail. Summary: Wikidata
+entity-fetch batching (measured ~25-79x) and Cinemorgue max2 page-
+lookup concurrency (measured ~1.99x) are both implemented and tested
+(1,501 passing), committed at `e32641d` + this docs commit. TMDB
+identity/full-detail and Cinemorgue's rare double-search were
+correctly left unchanged. Cross-source network overlap was designed
+but not built — not yet needed.
+
+#### 14.7A Exact next authorized work: Batch 9 — Acquisition Wave 5 (25,000 titles)
+
+**This is the only currently authorized next work.** First production
+validation of both accelerations at real scale — a single 25K wave,
+not a series of them; the next controller decision after this is
+expected to be 50K, not another 25K. Sequential source-phase order is
+retained for this wave specifically so the two accelerations' real
+impact can be measured cleanly, gated behind a first-500-title in-wave
+canary before the remaining 24,500 proceed automatically. Full detail
+will be appended to §12 once it closes.
+
+Do NOT, at this checkpoint:
+- start a 50K wave before this 25K wave is accepted
+- activate cross-source network overlap (designed, not yet built)
+- activate Shadow, build features, rebuild taste/watch2vec/nn_embedding,
+  or change recommendation weights
+- project `title_genres` or populate `genre_mapping`
+- compact historical dense DDD rows
+- retry `tt15739804`
+- broadly clean host storage or delete model/app caches
+- push to any remote
+
+#### 14.8 Durability note (unchanged from §13.15)
+
+`scratchpad/full_catalog_enrichment/` remains session-specific,
+gitignored evidence — useful forensically, never the restart source of
+truth. This document, the committed code at §14.1's HEAD, and the live
+production DB (§14.4) are the durable restart basis.
