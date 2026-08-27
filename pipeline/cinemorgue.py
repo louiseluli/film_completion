@@ -670,26 +670,19 @@ class CinemorguePageLookupResult:
     page_name: str | None
 
 
-def find_cinemorgue_film_page_structured(conn: sqlite3.Connection, tconst: str) -> CinemorguePageLookupResult:
-    """Same matching strategy as `_find_cinemorgue_film_page` (exact
-    page name, then original title, then IMDb-link-verified search
-    fallback — that function is left completely unchanged and still
-    backs `enrich_title_deaths`/the existing tests), but with an
-    unambiguous FOUND/NO_MATCH/SOURCE_FAILURE result: any
-    `CinemorgueSourceFailure` raised by the underlying `_or_raise` API
-    calls short-circuits immediately to SOURCE_FAILURE — a search that
-    completes (successfully, even if every individual lookup came back
-    empty) without ever hitting that exception is a genuine NO_MATCH,
-    never confused with a failure the way a bare `None` return would be."""
-    row = conn.execute(
-        "SELECT primaryTitle, originalTitle, startYear FROM titles WHERE tconst = ?",
-        (tconst,),
-    ).fetchone()
-    if not row:
-        return CinemorguePageLookupResult(CINEMORGUE_LOOKUP_NO_MATCH, None)
-
-    title = row["primaryTitle"]
-    year = row["startYear"]
+def find_cinemorgue_film_page_by_title(
+    tconst: str, title: str | None, original_title: str | None, year: int | None,
+) -> CinemorguePageLookupResult:
+    """Network-only variant of `find_cinemorgue_film_page_structured`
+    that takes title metadata directly instead of reading it from a
+    live `conn` — every acquisition-wave manifest already carries
+    primaryTitle/originalTitle/startYear per title, so this needs no
+    DB connection at all and is safe to call from a worker thread
+    (Batch 8.1, mirrors `pipeline.enrich.fetch_title_ddd`'s network-
+    only, no-shared-connection contract). Identical matching strategy
+    and FOUND/NO_MATCH/SOURCE_FAILURE outcome semantics as the
+    `conn`-based function, which is now a thin wrapper around this
+    one — see it below for the DB-read step this skips."""
     if not title or not year:
         return CinemorguePageLookupResult(CINEMORGUE_LOOKUP_NO_MATCH, None)
 
@@ -701,9 +694,8 @@ def find_cinemorgue_film_page_structured(conn: sqlite3.Connection, tconst: str) 
                 return CinemorguePageLookupResult(CINEMORGUE_LOOKUP_FOUND, page_name)
             log.warning("  Cinemorgue page '%s' has a mismatched IMDb link — skipping.", page_name)
 
-        orig = row["originalTitle"]
-        if orig and orig != title:
-            page_name2 = f"{orig} ({year})"
+        if original_title and original_title != title:
+            page_name2 = f"{original_title} ({year})"
             wikitext2 = get_wikitext_or_raise(page_name2)
             if wikitext2 and _has_death_section(wikitext2):
                 if _film_page_matches(wikitext2, tconst):
@@ -721,6 +713,65 @@ def find_cinemorgue_film_page_structured(conn: sqlite3.Connection, tconst: str) 
         return CinemorguePageLookupResult(CINEMORGUE_LOOKUP_NO_MATCH, None)
     except CinemorgueSourceFailure:
         return CinemorguePageLookupResult(CINEMORGUE_LOOKUP_SOURCE_FAILURE, None)
+
+
+def find_cinemorgue_film_page_structured(conn: sqlite3.Connection, tconst: str) -> CinemorguePageLookupResult:
+    """Same matching strategy as `_find_cinemorgue_film_page` (exact
+    page name, then original title, then IMDb-link-verified search
+    fallback — that function is left completely unchanged and still
+    backs `enrich_title_deaths`/the existing tests), but with an
+    unambiguous FOUND/NO_MATCH/SOURCE_FAILURE result: any
+    `CinemorgueSourceFailure` raised by the underlying `_or_raise` API
+    calls short-circuits immediately to SOURCE_FAILURE — a search that
+    completes (successfully, even if every individual lookup came back
+    empty) without ever hitting that exception is a genuine NO_MATCH,
+    never confused with a failure the way a bare `None` return would be.
+
+    Batch 8.1: now a thin `conn`-reading wrapper around
+    `find_cinemorgue_film_page_by_title`, which holds the actual
+    matching logic — unchanged behavior for this function's existing
+    callers."""
+    row = conn.execute(
+        "SELECT primaryTitle, originalTitle, startYear FROM titles WHERE tconst = ?",
+        (tconst,),
+    ).fetchone()
+    if not row:
+        return CinemorguePageLookupResult(CINEMORGUE_LOOKUP_NO_MATCH, None)
+    return find_cinemorgue_film_page_by_title(
+        tconst, row["primaryTitle"], row["originalTitle"], row["startYear"],
+    )
+
+
+def fetch_cinemorgue_page_lookups_batch(
+    titles: list[tuple[str, str | None, str | None, int | None]], *, max_workers: int = 1,
+) -> dict[str, CinemorguePageLookupResult]:
+    """Bounded, network-only batch lookup for multiple titles at once
+    (Batch 8.1). `titles` is a list of
+    (tconst, primary_title, original_title, year) tuples — the same
+    metadata every acquisition-wave manifest already carries per
+    title. No SQLite connection is created or shared across workers;
+    persistence (`enrich_title_deaths` for the FOUND subset) stays
+    entirely the caller's responsibility and stays serial, mirroring
+    `pipeline.enrich.fetch_title_ddd_batch`'s contract exactly.
+
+    max_workers is hard-capped at 2, matching the DDD-accepted
+    concurrency ceiling (Batch 4.1A/4.1B) — Cinemorgue's own
+    `_throttle()` is the same lock-free, per-process politeness delay
+    DDD's already is, so the same accepted concurrency risk profile
+    applies here, not a new one."""
+    if max_workers < 1 or max_workers > 2:
+        raise ValueError(f"max_workers must be 1 or 2, got {max_workers}")
+    from concurrent.futures import ThreadPoolExecutor
+
+    results: dict[str, CinemorguePageLookupResult] = {}
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        future_to_tconst = {
+            executor.submit(find_cinemorgue_film_page_by_title, tconst, title, original_title, year): tconst
+            for tconst, title, original_title, year in titles
+        }
+        for future, tconst in future_to_tconst.items():
+            results[tconst] = future.result()
+    return results
 
 
 def _find_cinemorgue_artist_page(
@@ -901,6 +952,55 @@ CINEMORGUE_TITLE_NO_MATCH = "no_match"
 CINEMORGUE_TITLE_SOURCE_FAILURE = "source_failure"
 
 
+def persist_cinemorgue_lookup_result(
+    conn: sqlite3.Connection, tconst: str, lookup: CinemorguePageLookupResult, *, force: bool = False,
+) -> str:
+    """DB-only Cinemorgue persistence layer (Batch 8.1A fetch/persist
+    split, mirrors `pipeline.enrich.persist_title_ddd_result` exactly).
+    `lookup` must already be a completed FOUND/NO_MATCH result from
+    `find_cinemorgue_film_page_structured` / `find_cinemorgue_film_page_by_title`
+    / `fetch_cinemorgue_page_lookups_batch` — SOURCE_FAILURE must never
+    reach here (its "stays retryable, nothing recorded" contract is
+    enforced the same way DDD's is: this function raises rather than
+    silently accepting it, so a batch runner can never accidentally
+    persist a failed lookup as a durable no-match).
+
+    Returns CINEMORGUE_TITLE_MATCHED / CINEMORGUE_TITLE_NO_MATCH,
+    identical outcome semantics to `enrich_title_cinemorgue`, which
+    (below) now composes a fresh lookup with this function."""
+    if lookup.status not in (CINEMORGUE_LOOKUP_FOUND, CINEMORGUE_LOOKUP_NO_MATCH):
+        raise ValueError(
+            f"persist_cinemorgue_lookup_result requires a FOUND or NO_MATCH lookup, "
+            f"got {lookup.status!r} (SOURCE_FAILURE must never be persisted)"
+        )
+
+    from pipeline.cinemorgue_attempts import (
+        CINEMORGUE_MATCHED as _CM_CACHE_MATCHED,
+        CINEMORGUE_NO_MATCH as _CM_CACHE_NO_MATCH,
+        record_attempt as record_cinemorgue_attempt,
+        table_exists as cinemorgue_attempts_table_exists,
+    )
+
+    cache_installed = cinemorgue_attempts_table_exists(conn)
+
+    if lookup.status == CINEMORGUE_LOOKUP_NO_MATCH:
+        if cache_installed:
+            record_cinemorgue_attempt(conn, tconst, _CM_CACHE_NO_MATCH)
+            conn.commit()
+        return CINEMORGUE_TITLE_NO_MATCH
+
+    # FOUND — same rollback guard enrich_title_cinemorgue always had.
+    try:
+        enrich_title_deaths(conn, tconst, force=force)
+        if cache_installed:
+            record_cinemorgue_attempt(conn, tconst, _CM_CACHE_MATCHED)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return CINEMORGUE_TITLE_MATCHED
+
+
 def enrich_title_cinemorgue(conn: sqlite3.Connection, tconst: str, *, force: bool = False) -> str:
     """Durable-state wrapper around `enrich_title_deaths` (left
     unchanged) via `pipeline.cinemorgue_attempts`. `cinemorgue_scraped`
@@ -942,7 +1042,6 @@ def enrich_title_cinemorgue(conn: sqlite3.Connection, tconst: str, *, force: boo
         CINEMORGUE_MATCHED as _CM_CACHE_MATCHED,
         CINEMORGUE_NO_MATCH as _CM_CACHE_NO_MATCH,
         attempt_state as cinemorgue_attempt_state,
-        record_attempt as record_cinemorgue_attempt,
         table_exists as cinemorgue_attempts_table_exists,
     )
 
@@ -961,26 +1060,10 @@ def enrich_title_cinemorgue(conn: sqlite3.Connection, tconst: str, *, force: boo
         # Never durably cached, never treated as no-match — stays retryable.
         return CINEMORGUE_TITLE_SOURCE_FAILURE
 
-    if lookup.status == CINEMORGUE_LOOKUP_NO_MATCH:
-        if cache_installed:
-            record_cinemorgue_attempt(conn, tconst, _CM_CACHE_NO_MATCH)
-            conn.commit()
-        return CINEMORGUE_TITLE_NO_MATCH
-
-    # FOUND — enrich_title_deaths itself has no rollback guard
-    # (pre-existing, left unchanged) — wrap its call here so a mid-write
-    # exception can never leak uncommitted partial state into a later
-    # title's commit() on the same connection, matching every other
-    # Batch 2 writer.
-    try:
-        enrich_title_deaths(conn, tconst, force=force)
-        if cache_installed:
-            record_cinemorgue_attempt(conn, tconst, _CM_CACHE_MATCHED)
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    return CINEMORGUE_TITLE_MATCHED
+    # Batch 8.1A: FOUND/NO_MATCH persistence now lives in
+    # persist_cinemorgue_lookup_result, so a batch runner can reuse the
+    # exact same helper for a pre-fetched lookup — unchanged behavior here.
+    return persist_cinemorgue_lookup_result(conn, tconst, lookup, force=force)
 
 
 def enrich_person_deaths(conn: sqlite3.Connection, nconst: str, *, force: bool = False) -> int:

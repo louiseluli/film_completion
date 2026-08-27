@@ -542,6 +542,48 @@ def wikidata_get_entity(qid: str) -> dict | None:
     return data.get("entities", {}).get(qid)
 
 
+def wikidata_get_entities_batch(qids: list[str]) -> tuple[dict[str, dict | None], set[str]]:
+    """Batch-fetch full entities (all claims, not just labels) for up to
+    50 QIDs per underlying request — the same `action=wbgetentities`
+    multi-`ids` batching `wikidata_get_labels` already uses below, just
+    without the `props=labels` restriction, so each returned entity has
+    the identical shape `wikidata_get_entity` returns for one QID
+    (`data["entities"][qid]`). Batch 8.1: proven byte-for-byte
+    equivalent to N one-QID-per-request calls across every claim this
+    module parses (P136/P166/P1411/P444 including P447/P459
+    qualifiers) on 40 real production QIDs, 0 mismatches — see
+    `scratchpad/full_catalog_enrichment/batch_8_1/wikidata_equivalence.json`.
+
+    Batch 8.1A: returns `(entities, failed_qids)`, NOT a single dict —
+    a whole underlying HTTP request failing (`_wikidata_get` returns
+    None after exhausting retries) must never be silently indistinguishable
+    from a QID Wikidata's own response genuinely omits. `failed_qids` is
+    every QID whose batch request failed; those QIDs are NOT present in
+    `entities` at all — a caller must check `qid in failed_qids` (or
+    equivalently `qid not in entities`) and treat that as SOURCE_FAILURE,
+    retryable, never a durable success/empty/not-applicable state, exactly
+    like `wikidata_get_entity` returning None for a single QID. A QID
+    present in `entities` with value None means the request succeeded but
+    Wikidata's own response omitted that QID (not currently expected in
+    practice — `wbgetentities` normally echoes every requested id, marking
+    a genuinely nonexistent one with its own `missing` stub rather than
+    omitting it — but the contract supports it for completeness)."""
+    entities: dict[str, dict | None] = {}
+    failed_qids: set[str] = set()
+    for i in range(0, len(qids), 50):
+        batch = qids[i : i + 50]
+        data = _wikidata_get({
+            "action": "wbgetentities", "ids": "|".join(batch), "format": "json",
+        }, f"batch entities ({len(batch)} qids)")
+        if data is None:
+            failed_qids.update(batch)
+            continue
+        returned = data.get("entities", {})
+        for qid in batch:
+            entities[qid] = returned.get(qid)
+    return entities, failed_qids
+
+
 def wikidata_get_labels(qids: list[str]) -> dict[str, str]:
     """Batch-fetch English labels for a list of QIDs.
 
@@ -2022,11 +2064,67 @@ def enrich_title_wikidata(
     wikidata_id = row["wikidata_id"]
     log.info("Wikidata enrichment for %s (%s)", tconst, wikidata_id)
 
-    entity = wikidata_get_entity(wikidata_id)
+    entity = fetch_title_wikidata_entity(wikidata_id)
     if not entity:
         log.warning("  Could not fetch Wikidata entity %s", wikidata_id)
         # Source failure — nothing recorded, stays retryable.
         return False
+
+    return persist_title_wikidata_result(
+        conn, tconst, entity,
+        full_table_installed=full_table_installed,
+        sync_effective_genres=sync_effective_genres,
+    )
+
+
+def fetch_title_wikidata_entity(wikidata_id: str) -> dict | None:
+    """Network-only: fetch one Wikidata entity by QID. Thin wrapper
+    around `wikidata_get_entity`, named/shaped to pair with
+    `persist_title_wikidata_result` (Batch 8.1 fetch/persist split,
+    mirroring `fetch_title_ddd`/`persist_title_ddd_result`) and with
+    `fetch_titles_wikidata_batch` for the batched multi-title path."""
+    return wikidata_get_entity(wikidata_id)
+
+
+def fetch_titles_wikidata_batch(wikidata_ids: list[str]) -> tuple[dict[str, dict | None], set[str]]:
+    """Network-only: fetch multiple titles' Wikidata entities in as few
+    HTTP requests as possible (up to 50 QIDs per request) instead of
+    one request per title. Batch 8.1: proven equivalent to N individual
+    `fetch_title_wikidata_entity` calls for every claim this module
+    parses, ~15-80x faster in practice (dominated by the fixed
+    per-request throttle, not response size) — see
+    `wikidata_candidate_benchmarks.json`/`wikidata_equivalence.json`.
+
+    Batch 8.1A: returns `(entities, failed_qids)` — see
+    `wikidata_get_entities_batch`'s docstring for the exact contract.
+    A QID in `failed_qids` (equivalently, absent from `entities`) MUST
+    be treated as SOURCE_FAILURE — retryable, never persisted as a
+    durable success/empty/not-applicable state — by the caller."""
+    return wikidata_get_entities_batch(wikidata_ids)
+
+
+def persist_title_wikidata_result(
+    conn: sqlite3.Connection, tconst: str, entity: dict, *,
+    full_table_installed: bool, sync_effective_genres: bool = True,
+) -> bool:
+    """DB-only: persist an already-fetched Wikidata `entity` for one
+    title. Batch 8.1 split of `enrich_title_wikidata`'s persistence
+    half (unchanged logic, just parameterized on a pre-fetched entity
+    instead of fetching it itself) so a batched fetch
+    (`fetch_titles_wikidata_batch`) can feed N titles' entities into N
+    serial calls of this function under ONE writer, exactly like DDD's
+    fetch/persist split. `enrich_title_wikidata` itself now composes
+    `fetch_title_wikidata_entity` + this function and is otherwise
+    unchanged for every existing caller.
+
+    Atomicity/rollback semantics identical to the pre-split function:
+    all writes for one title happen in one transaction, any exception
+    triggers an explicit rollback before re-raising."""
+    from pipeline.wikidata_full_attempts import (
+        WD_FULL_SUCCESS_EMPTY,
+        WD_FULL_SUCCESS_WITH_DATA,
+        record_attempt as record_full_wikidata_attempt,
+    )
 
     now = datetime.now(timezone.utc).isoformat()
     any_data_found = False

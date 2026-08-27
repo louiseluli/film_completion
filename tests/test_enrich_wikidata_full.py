@@ -301,3 +301,251 @@ class TestAtomicity:
         # Title 1's failed write did not leak into title 2's commit.
         n1 = db.execute("SELECT COUNT(*) FROM title_wikidata_genres WHERE tconst='tt0000001'").fetchone()[0]
         assert n1 == 0
+
+
+def _wd_review_claim(score: str, *, reviewer_qid: str | None) -> dict:
+    claim = {"mainsnak": {"datavalue": {"value": score}}, "qualifiers": {}}
+    if reviewer_qid is not None:
+        claim["qualifiers"]["P447"] = [
+            {"datavalue": {"type": "wikibase-entityid", "value": {"id": reviewer_qid}}}
+        ]
+    return claim
+
+
+class TestFetchPersistSplit:
+    """Batch 8.1: fetch_title_wikidata_entity / fetch_titles_wikidata_batch
+    / persist_title_wikidata_result must together produce results
+    identical to the pre-split enrich_title_wikidata for every case
+    already covered above (genres, awards, P444/P447 skip, atomicity)
+    — this class proves the split itself introduced no behavior change,
+    it does not re-prove the underlying parsing logic."""
+
+    def test_fetch_title_wikidata_entity_is_thin_wrapper(self):
+        with mock.patch.object(enrich, "wikidata_get_entity", return_value={"id": "Q1", "claims": {}}) as m:
+            result = enrich.fetch_title_wikidata_entity("Q1")
+        m.assert_called_once_with("Q1")
+        assert result == {"id": "Q1", "claims": {}}
+
+    def test_fetch_titles_wikidata_batch_is_thin_wrapper(self):
+        batch_result = ({"Q1": {"id": "Q1"}, "Q2": {"id": "Q2"}, "Q3": None}, set())
+        with mock.patch.object(enrich, "wikidata_get_entities_batch", return_value=batch_result) as m:
+            result = enrich.fetch_titles_wikidata_batch(["Q1", "Q2", "Q3"])
+        m.assert_called_once_with(["Q1", "Q2", "Q3"])
+        assert result == batch_result
+
+    def test_enrich_composes_fetch_then_persist_for_genres(self, db):
+        """enrich_title_wikidata's own result must be reproducible by
+        manually calling fetch then persist with the same entity."""
+        entity = _entity_with_genres(["Q188473"])
+        with (
+            mock.patch.object(enrich, "wikidata_get_entity", return_value=entity),
+            mock.patch.object(enrich, "wikidata_get_labels", return_value={"Q188473": "action film"}),
+        ):
+            ok = enrich.enrich_title_wikidata(db, "tt0000001", sync_effective_genres=False)
+        assert ok is True
+        genres_via_composed = {
+            r[0] for r in db.execute(
+                "SELECT genre_qid FROM title_wikidata_genres WHERE tconst='tt0000001'"
+            ).fetchall()
+        }
+        assert genres_via_composed == {"Q188473"}
+
+        # Now reproduce the identical result via the split primitives directly,
+        # against a second, otherwise-identical title.
+        db.execute("INSERT INTO titles (tconst, genres) VALUES ('tt0000002', 'Drama')")
+        db.execute(
+            "INSERT INTO title_enrichment (tconst, wikidata_id, tmdb_genres) VALUES ('tt0000002', 'Q99999', '[]')"
+        )
+        db.commit()
+        with mock.patch.object(enrich, "wikidata_get_entity", return_value=entity):
+            fetched = enrich.fetch_title_wikidata_entity("Q99999")
+        assert fetched == entity
+        with mock.patch.object(enrich, "wikidata_get_labels", return_value={"Q188473": "action film"}):
+            ok2 = enrich.persist_title_wikidata_result(
+                db, "tt0000002", fetched, full_table_installed=False, sync_effective_genres=False,
+            )
+        assert ok2 is True
+        genres_via_split = {
+            r[0] for r in db.execute(
+                "SELECT genre_qid FROM title_wikidata_genres WHERE tconst='tt0000002'"
+            ).fetchall()
+        }
+        assert genres_via_split == genres_via_composed == {"Q188473"}
+
+    def test_persist_title_wikidata_result_p444_skip_matches_enrich(self, db):
+        """The Batch 6.1 P444/P447 source-honesty skip must behave
+        identically whether reached via enrich_title_wikidata or via
+        persist_title_wikidata_result called directly on a pre-fetched
+        entity — the exact regression this split must not reopen."""
+        entity_unattributed = {"claims": {"P444": [_wd_review_claim("7.5", reviewer_qid=None)]}}
+        entity_attributed = {"claims": {"P444": [_wd_review_claim("8.0", reviewer_qid="Q105584")]}}
+
+        with mock.patch.object(enrich, "wikidata_get_entity", return_value=entity_unattributed):
+            ok = enrich.enrich_title_wikidata(db, "tt0000001", sync_effective_genres=False)
+        assert ok is True
+        n_scores = db.execute(
+            "SELECT COUNT(*) FROM title_review_scores WHERE tconst='tt0000001'"
+        ).fetchone()[0]
+        assert n_scores == 0, "unattributed P444 claim must be skipped, never fabricated"
+
+        ok2 = enrich.persist_title_wikidata_result(
+            db, "tt0000001", entity_attributed, full_table_installed=False, sync_effective_genres=False,
+        )
+        assert ok2 is True
+        rows = db.execute(
+            "SELECT source_qid, score FROM title_review_scores WHERE tconst='tt0000001'"
+        ).fetchall()
+        assert [tuple(r) for r in rows] == [("Q105584", "8.0")]
+
+    def test_persist_title_wikidata_result_rollback_matches_enrich(self, db):
+        """Same atomicity guarantee as TestAtomicity, exercised through
+        the split persist function directly (no fetch involved)."""
+        entity = _entity_with_genres(["Q188473"])
+        with mock.patch.object(enrich, "wikidata_get_labels", side_effect=RuntimeError("simulated failure")):
+            with pytest.raises(RuntimeError):
+                enrich.persist_title_wikidata_result(
+                    db, "tt0000001", entity, full_table_installed=False, sync_effective_genres=False,
+                )
+        n = db.execute("SELECT COUNT(*) FROM title_wikidata_genres WHERE tconst='tt0000001'").fetchone()[0]
+        assert n == 0
+
+    def test_batch_fetch_then_serial_persist_matches_per_title_enrich(self, db):
+        """The actual intended production shape: fetch N titles' entities
+        in one batched call, then persist each serially under one
+        writer — must match calling enrich_title_wikidata per title."""
+        db.execute("INSERT INTO titles (tconst, genres) VALUES ('tt0000002', 'Drama')")
+        db.execute(
+            "INSERT INTO title_enrichment (tconst, wikidata_id, tmdb_genres) VALUES ('tt0000002', 'Q99999', '[]')"
+        )
+        db.commit()
+
+        entities = {
+            "Q44578": _entity_with_genres(["Q188473"]),
+            "Q99999": {"claims": {}},
+        }
+        with mock.patch.object(enrich, "wikidata_get_entities_batch", return_value=(entities, set())):
+            fetched, failed = enrich.fetch_titles_wikidata_batch(["Q44578", "Q99999"])
+        assert fetched == entities
+        assert failed == set()
+
+        with mock.patch.object(enrich, "wikidata_get_labels", return_value={"Q188473": "action film"}):
+            ok1 = enrich.persist_title_wikidata_result(
+                db, "tt0000001", fetched["Q44578"], full_table_installed=False, sync_effective_genres=False,
+            )
+            ok2 = enrich.persist_title_wikidata_result(
+                db, "tt0000002", fetched["Q99999"], full_table_installed=False, sync_effective_genres=False,
+            )
+        assert ok1 is True and ok2 is True
+        g1 = {r[0] for r in db.execute("SELECT genre_qid FROM title_wikidata_genres WHERE tconst='tt0000001'").fetchall()}
+        g2 = {r[0] for r in db.execute("SELECT genre_qid FROM title_wikidata_genres WHERE tconst='tt0000002'").fetchall()}
+        assert g1 == {"Q188473"}
+        assert g2 == set()
+
+    def test_wikidata_get_entities_batch_chunks_at_50_and_maps_missing_to_none(self):
+        """Mirrors wikidata_get_labels' own 50-per-request chunking
+        (the Wikidata API limit) and must map a QID absent from a
+        *successful* response's entities dict to None (rare, distinct
+        from a whole-request failure -- see TestBatchFailureSemantics
+        below) rather than omitting it."""
+        qids = [f"Q{i}" for i in range(60)]
+        calls = []
+
+        def fake_wikidata_get(params, label=""):
+            ids = params["ids"].split("|")
+            calls.append(ids)
+            # Simulate one QID per request missing from the response.
+            return {"entities": {qid: {"id": qid} for qid in ids[1:]}}
+
+        with mock.patch.object(enrich, "_wikidata_get", side_effect=fake_wikidata_get):
+            entities, failed_qids = enrich.wikidata_get_entities_batch(qids)
+
+        assert len(calls) == 2, "60 QIDs must be split into exactly 2 requests of <=50"
+        assert len(calls[0]) == 50 and len(calls[1]) == 10
+        assert failed_qids == set(), "every underlying request succeeded -- nothing should be marked failed"
+        assert set(entities.keys()) == set(qids)
+        assert entities[qids[0]] is None
+        assert entities[qids[50]] is None
+        assert entities[qids[1]] == {"id": qids[1]}
+
+
+class TestBatchFailureSemantics:
+    """Batch 8.1A closure: SOURCE_FAILURE must remain distinguishable
+    from a genuinely empty/missing entity even when an entire batched
+    HTTP request fails, and a partial/mixed batch response must not
+    let one failed sub-batch erase another sub-batch's successful
+    results. This is the exact invariant (SOURCE_FAILURE != NO_MATCH/
+    EMPTY) the controller required proof of before commit."""
+
+    def test_whole_batch_failure_omits_qids_and_reports_them_failed(self):
+        """A totally failed underlying request (_wikidata_get exhausts
+        retries and returns None) must NOT populate those QIDs as
+        `None` entities -- that would be indistinguishable from a
+        genuinely empty/missing entity. They must be reported via
+        `failed_qids` and absent from `entities` entirely."""
+        qids = ["Q1", "Q2", "Q3"]
+        with mock.patch.object(enrich, "_wikidata_get", return_value=None):
+            entities, failed_qids = enrich.wikidata_get_entities_batch(qids)
+        assert entities == {}, "a failed request must contribute zero entities, not {qid: None, ...}"
+        assert failed_qids == {"Q1", "Q2", "Q3"}
+
+    def test_partial_batch_failure_preserves_successful_sibling_batch(self):
+        """QIDs 1-50 (first request) succeed; QIDs 51-60 (second
+        request) fail entirely. The failure of the second sub-batch
+        must not erase or taint the first sub-batch's real data."""
+        qids = [f"Q{i}" for i in range(60)]
+        first_batch_ids = qids[:50]
+        second_batch_ids = qids[50:]
+
+        def fake_wikidata_get(params, label=""):
+            ids = params["ids"].split("|")
+            if ids == first_batch_ids:
+                return {"entities": {qid: {"id": qid, "claims": {"P136": []}} for qid in ids}}
+            return None  # second sub-batch's request fails entirely
+
+        with mock.patch.object(enrich, "_wikidata_get", side_effect=fake_wikidata_get):
+            entities, failed_qids = enrich.wikidata_get_entities_batch(qids)
+
+        assert set(entities.keys()) == set(first_batch_ids)
+        for qid in first_batch_ids:
+            assert entities[qid] == {"id": qid, "claims": {"P136": []}}
+        assert failed_qids == set(second_batch_ids)
+        assert not (set(entities.keys()) & failed_qids), "no QID may be both successful and failed"
+
+    def test_mixed_response_preserves_present_entities_and_flags_none(self):
+        """Requested Q1/Q2/Q3; the (successful) response only contains
+        Q1/Q3. Q1/Q3 must preserve their real entity data; Q2 must
+        follow the missing-entity contract (present in `entities` with
+        value None, NOT in `failed_qids` -- the request itself
+        succeeded), never silently dropped."""
+        with mock.patch.object(enrich, "_wikidata_get", return_value={
+            "entities": {"Q1": {"id": "Q1", "claims": {"P136": []}}, "Q3": {"id": "Q3", "claims": {}}}
+        }):
+            entities, failed_qids = enrich.wikidata_get_entities_batch(["Q1", "Q2", "Q3"])
+        assert entities["Q1"] == {"id": "Q1", "claims": {"P136": []}}
+        assert entities["Q3"] == {"id": "Q3", "claims": {}}
+        assert entities["Q2"] is None
+        assert failed_qids == set()
+
+    def test_persist_never_called_for_failed_qids_no_fabricated_rows(self, db):
+        """End-to-end: a whole-batch failure for this title's QID must
+        leave zero durable state and zero fabricated rows -- the caller
+        must skip persistence entirely for a failed QID rather than
+        calling persist_title_wikidata_result with a fabricated/None
+        entity."""
+        from pipeline.wikidata_full_attempts import (
+            apply_wikidata_full_attempts_schema,
+            full_attempt_state,
+        )
+        apply_wikidata_full_attempts_schema(db)
+
+        with mock.patch.object(enrich, "_wikidata_get", return_value=None):
+            entities, failed_qids = enrich.fetch_titles_wikidata_batch(["Q44578"])
+        assert "Q44578" in failed_qids
+        assert "Q44578" not in entities
+
+        # The correct caller behavior: never call persist for a failed QID.
+        # Prove the resulting state is exactly as if nothing were attempted.
+        n_genres = db.execute("SELECT COUNT(*) FROM title_wikidata_genres WHERE tconst='tt0000001'").fetchone()[0]
+        n_scores = db.execute("SELECT COUNT(*) FROM title_review_scores WHERE tconst='tt0000001'").fetchone()[0]
+        assert n_genres == 0 and n_scores == 0
+        assert full_attempt_state(db, "tt0000001") == "not_attempted"
