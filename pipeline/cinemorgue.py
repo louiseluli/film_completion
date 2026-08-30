@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import random
 import re
 import sqlite3
 import sys
@@ -41,6 +42,8 @@ logging.basicConfig(
 CINEMORGUE_API = "https://cinemorgue.fandom.com/api.php"
 _REQUEST_DELAY = 0.5          # seconds between API calls (be polite)
 _last_request: float = 0.0
+_backoff: float = 0.0         # extra delay after a 429, mirrors pipeline.enrich's per-service backoff
+_JITTER_FRACTION = 0.35       # +0-35% random jitter, so request timing isn't perfectly periodic
 
 # Cinemorgue's own convention for an empty section is a literal placeholder
 # bullet line ('* None'), not an omitted/empty section — e.g. Life Is
@@ -116,12 +119,43 @@ def ensure_schema(conn: sqlite3.Connection):
 # ── MediaWiki API helpers ────────────────────────────────
 
 def _throttle():
-    """Polite rate-limiting."""
+    """Polite rate-limiting. Batch 9 canary lockout finding: a perfectly
+    fixed 0.5s cadence with no jitter and no backoff escalation on 429
+    (unlike every other source's `_throttle(service)` in
+    pipeline/enrich.py) made Cinemorgue traffic both more mechanical-
+    looking and slower to back off once actually rate-limited. Mirrors
+    that existing, already-proven contract: jittered base delay, plus
+    honoring an elevated `_backoff` set by `_handle_cinemorgue_rate_limit`
+    until a genuine 2xx response clears it."""
     global _last_request
+    delay = max(_REQUEST_DELAY, _backoff) * (1 + random.random() * _JITTER_FRACTION)
     elapsed = time.time() - _last_request
-    if elapsed < _REQUEST_DELAY:
-        time.sleep(_REQUEST_DELAY - elapsed)
+    if elapsed < delay:
+        time.sleep(delay - elapsed)
     _last_request = time.time()
+
+
+def _handle_cinemorgue_rate_limit(response: requests.Response) -> bool:
+    """If `response` is HTTP 429, honor Retry-After (or a 5s default),
+    elevate `_backoff` so subsequent `_throttle()` calls back off harder,
+    and return True (caller should retry). A genuine 2xx response clears
+    the elevated backoff to 0. Mirrors `pipeline.enrich._handle_rate_limit`
+    exactly, including the Batch 5.1.1 fix (only 2xx clears backoff, not
+    "any non-429" -- a 4xx/5xx that isn't 429 must never be misread as
+    recovery)."""
+    global _backoff
+    if response.status_code == 429:
+        try:
+            retry_after = int(response.headers.get("Retry-After", 5))
+        except (TypeError, ValueError):
+            retry_after = 5
+        _backoff = max(_backoff, retry_after + 1)
+        log.warning("  Cinemorgue rate-limited (429). Backing off %ds…", _backoff)
+        time.sleep(_backoff)
+        return True
+    if 200 <= response.status_code < 300:
+        _backoff = 0.0
+    return False
 
 
 class CinemorgueSourceFailure(Exception):
@@ -156,12 +190,26 @@ def _api_get(params: dict, *, raise_on_failure: bool = False) -> dict | None:
     "genuinely no page" from "source failed" (see
     `find_cinemorgue_film_page_structured`) can tell the two apart —
     both cases still ultimately trace back through this one retry loop,
-    just reported differently."""
+    just reported differently.
+
+    Batch 9: a 429 is now handled explicitly (honoring Retry-After,
+    elevating `_backoff`) before falling through to the generic
+    exception path, mirroring `_tmdb_get`/`_ddd_get`/`_wikidata_get`'s
+    existing contract exactly — a 429 still counts as one of the 3
+    attempts, matching those callers."""
     params["format"] = "json"
     for attempt in range(3):
         _throttle()
         try:
             resp = requests.get(CINEMORGUE_API, params=params, timeout=15)
+        except requests.RequestException as e:
+            log.warning("Cinemorgue API request failed (attempt %d/3): %s", attempt + 1, e)
+            if attempt < 2:
+                time.sleep(2 ** attempt)
+            continue
+        if _handle_cinemorgue_rate_limit(resp):
+            continue  # retry after backoff
+        try:
             resp.raise_for_status()
             return resp.json()
         except requests.RequestException as e:

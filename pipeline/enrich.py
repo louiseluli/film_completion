@@ -1790,8 +1790,21 @@ def enrich_title_full_detail(
 
         conn.execute("DELETE FROM title_images WHERE tconst = ?", (tconst,))
         image_count = 0
+        seen_images: set[tuple[str, str]] = set()
         for img_type in ("backdrops", "posters", "logos"):
             for img in images_by_type.get(img_type, []):
+                # Batch 9: title_images has no UNIQUE constraint on
+                # (tconst, type, file_path) -- TMDB's own response can
+                # (rarely, observed live: 5/162,352 rows in production
+                # before this fix) list the exact same image twice
+                # within one images.<type> array, which a bare INSERT
+                # would durably duplicate. Dedup here rather than add a
+                # schema constraint -- this is the actual point where
+                # the duplicate is created.
+                image_key = (img_type.rstrip("s"), img["file_path"])
+                if image_key in seen_images:
+                    continue
+                seen_images.add(image_key)
                 conn.execute(
                     """INSERT INTO title_images (tconst, type, file_path, width, height,
                        vote_average, vote_count, iso_639_1)
@@ -1806,10 +1819,12 @@ def enrich_title_full_detail(
 
         conn.execute("DELETE FROM title_videos WHERE tconst = ?", (tconst,))
         video_count = 0
+        seen_video_keys: set[str] = set()
         for vid in videos:
             key = vid.get("key")
-            if not key:
+            if not key or key in seen_video_keys:
                 continue
+            seen_video_keys.add(key)
             conn.execute(
                 """INSERT INTO title_videos
                    (tconst, video_key, site, video_type, name, official, size)

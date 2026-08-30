@@ -13,6 +13,8 @@ from __future__ import annotations
 import sqlite3
 from unittest import mock
 
+import pytest
+
 import pipeline.cinemorgue as cm
 import pipeline.enrich as enrich
 from pipeline.cinemorgue import (
@@ -244,6 +246,45 @@ class TestWikidataRunnerShape:
             "SELECT COUNT(*) FROM title_wikidata_genres WHERE tconst='tt_wd_fail'"
         ).fetchone()[0]
         assert n_genres_fail == 0, "no fabricated rows for a title whose batch request failed"
+        conn.close()
+
+    def test_entity_present_but_none_must_never_reach_persist(self):
+        """Batch 9 live production crash: fetch_titles_wikidata_batch
+        can return a QID present in `entities` with value None -- the
+        underlying request succeeded, but that one QID's entity is
+        missing from Wikidata's own response (distinct from
+        `failed_qids`, a whole-request failure). A runner that only
+        checks `qid in failed_qids` before calling
+        persist_title_wikidata_result will crash with AttributeError
+        on `entity.get(...)`. The correct runner pattern (now used by
+        both scratch runners) must check BOTH conditions."""
+        conn = _make_db()
+        entities = {"Q1": {"id": "Q1", "claims": {"P136": []}}, "Q2": None}
+        failed_qids = set()  # Q2's request succeeded; Q2 itself is just absent.
+        qid_to_tconst = {"Q1": "tt_wd_data", "Q2": "tt_wd_empty"}
+
+        outcomes = {}
+        for qid, tconst in qid_to_tconst.items():
+            # This is the exact check that was missing in production.
+            if qid in failed_qids or entities.get(qid) is None:
+                outcomes[tconst] = "source_failure"
+                continue
+            outcomes[tconst] = enrich.persist_title_wikidata_result(
+                conn, tconst, entities[qid], full_table_installed=True, sync_effective_genres=False,
+            )
+
+        assert outcomes["tt_wd_data"] is True
+        assert outcomes["tt_wd_empty"] == "source_failure"
+        # No fabricated/partial rows for the None-entity title.
+        n = conn.execute("SELECT COUNT(*) FROM title_wikidata_genres WHERE tconst='tt_wd_empty'").fetchone()[0]
+        assert n == 0
+
+        # And prove the naive (buggy) pattern really does crash, so this
+        # test would fail loudly again if the check were ever removed.
+        with pytest.raises(AttributeError):
+            enrich.persist_title_wikidata_result(
+                conn, "tt_wd_empty", entities["Q2"], full_table_installed=True, sync_effective_genres=False,
+            )
         conn.close()
 
 

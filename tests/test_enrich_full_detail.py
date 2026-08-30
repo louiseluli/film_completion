@@ -208,6 +208,67 @@ class TestChildTables:
         assert rows[0]["official"] == 1
         assert result.video_count == 1
 
+    def test_duplicate_image_in_tmdb_response_not_stored_twice(self, db):
+        """Batch 9 live finding: TMDB's own response can list the exact
+        same image (same file_path) twice within one images.<type>
+        array (observed live in production for tt1754055, and 4 other
+        pre-existing titles) -- title_images has no UNIQUE constraint,
+        so a naive insert loop durably duplicates it. Must be deduped
+        at the point of insertion."""
+        _seed_semantic_row(db)
+        detail = _full_detail(999)
+        detail["images"] = {
+            "backdrops": [],
+            "posters": [
+                {"file_path": "/dup.jpg", "width": 500, "height": 750,
+                 "vote_average": 6.0, "vote_count": 2, "iso_639_1": "en"},
+                {"file_path": "/dup.jpg", "width": 500, "height": 750,
+                 "vote_average": 6.0, "vote_count": 2, "iso_639_1": "en"},
+            ],
+            "logos": [],
+        }
+        with mock.patch.object(enrich, "tmdb_movie_detail", return_value=detail):
+            result = enrich_title_full_detail(db, "tt0000001")
+        rows = list(db.execute(
+            "SELECT type, file_path FROM title_images WHERE tconst='tt0000001' AND file_path='/dup.jpg'"
+        ))
+        assert len(rows) == 1
+        assert result.image_count == 1
+
+    def test_same_file_path_different_type_both_stored(self, db):
+        """The dedup key is (type, file_path), not file_path alone --
+        the same image legitimately appearing as both a poster and a
+        backdrop (TMDB does this) must not be conflated."""
+        _seed_semantic_row(db)
+        detail = _full_detail(999)
+        detail["images"] = {
+            "backdrops": [{"file_path": "/shared.jpg", "width": 1920, "height": 1080}],
+            "posters": [{"file_path": "/shared.jpg", "width": 500, "height": 750}],
+            "logos": [],
+        }
+        with mock.patch.object(enrich, "tmdb_movie_detail", return_value=detail):
+            result = enrich_title_full_detail(db, "tt0000001")
+        rows = list(db.execute(
+            "SELECT type FROM title_images WHERE tconst='tt0000001' AND file_path='/shared.jpg'"
+        ))
+        assert {r["type"] for r in rows} == {"backdrop", "poster"}
+        assert result.image_count == 2
+
+    def test_duplicate_video_key_in_tmdb_response_not_stored_twice(self, db):
+        """Same class of gap as images -- title_videos also has no
+        UNIQUE constraint on video_key."""
+        _seed_semantic_row(db)
+        detail = _full_detail(999)
+        detail["videos"] = {"results": [
+            {"key": "dupkey", "site": "YouTube", "type": "Trailer", "name": "T", "official": True, "size": 1080},
+            {"key": "dupkey", "site": "YouTube", "type": "Trailer", "name": "T", "official": True, "size": 1080},
+        ]}
+        with mock.patch.object(enrich, "tmdb_movie_detail", return_value=detail):
+            result = enrich_title_full_detail(db, "tt0000001")
+        rows = list(db.execute("SELECT video_key FROM title_videos WHERE tconst='tt0000001'"))
+        assert len(rows) == 1
+        assert result.video_count == 1
+
     def test_certifications_one_per_country(self, db):
         _seed_semantic_row(db)
         detail = _full_detail(999)

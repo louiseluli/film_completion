@@ -230,6 +230,7 @@ class TestCinemorgueApiRetry:
             if call_count["n"] < 3:
                 raise requests.RequestException("simulated transient failure")
             resp = mock.Mock()
+            resp.status_code = 200
             resp.raise_for_status = mock.Mock()
             resp.json = mock.Mock(return_value={"parse": {"wikitext": {"*": "content"}}})
             return resp
@@ -251,3 +252,87 @@ class TestCinemorgueApiRetry:
         ):
             result = cm._api_get({"action": "parse", "page": "Test"})
         assert result is None
+
+
+class TestCinemorgueRateLimitHandling:
+    """Batch 9: a 429 is honored explicitly (Retry-After, elevated
+    backoff) instead of falling through the generic RequestException
+    path with only a fixed 1-2s backoff -- mirrors
+    pipeline.enrich._handle_rate_limit's already-proven contract
+    (including the Batch 5.1.1 fix: only a genuine 2xx clears backoff,
+    never "any non-429")."""
+
+    def teardown_method(self):
+        # _backoff is module-level state; reset between tests.
+        cm._backoff = 0.0
+
+    def test_429_honors_retry_after_and_elevates_backoff(self):
+        resp = mock.Mock()
+        resp.status_code = 429
+        resp.headers = {"Retry-After": "7"}
+        with mock.patch("pipeline.cinemorgue.time.sleep"):
+            assert cm._handle_cinemorgue_rate_limit(resp) is True
+        assert cm._backoff == 8  # Retry-After + 1
+
+    def test_429_without_retry_after_uses_default(self):
+        resp = mock.Mock()
+        resp.status_code = 429
+        resp.headers = {}
+        with mock.patch("pipeline.cinemorgue.time.sleep"):
+            cm._handle_cinemorgue_rate_limit(resp)
+        assert cm._backoff == 6  # default Retry-After (5) + 1
+
+    def test_2xx_clears_elevated_backoff(self):
+        cm._backoff = 50.0
+        resp = mock.Mock()
+        resp.status_code = 200
+        assert cm._handle_cinemorgue_rate_limit(resp) is False
+        assert cm._backoff == 0.0
+
+    def test_non_429_error_does_not_clear_elevated_backoff(self):
+        """A 5xx (or any non-429, non-2xx) must never be misread as
+        recovery -- the exact Batch 5.1.1 regression, now guarded here
+        for Cinemorgue too."""
+        cm._backoff = 50.0
+        resp = mock.Mock()
+        resp.status_code = 503
+        assert cm._handle_cinemorgue_rate_limit(resp) is False
+        assert cm._backoff == 50.0
+
+    def test_api_get_retries_429_and_succeeds_on_recovery(self):
+        call_count = {"n": 0}
+
+        def flaky_get(*args, **kwargs):
+            call_count["n"] += 1
+            resp = mock.Mock()
+            if call_count["n"] < 2:
+                resp.status_code = 429
+                resp.headers = {"Retry-After": "1"}
+            else:
+                resp.status_code = 200
+                resp.raise_for_status = mock.Mock()
+                resp.json = mock.Mock(return_value={"parse": {"wikitext": {"*": "content"}}})
+            return resp
+
+        with (
+            mock.patch("pipeline.cinemorgue.requests.get", side_effect=flaky_get),
+            mock.patch("pipeline.cinemorgue.time.sleep"),
+        ):
+            result = cm._api_get({"action": "parse", "page": "Test"})
+        assert result == {"parse": {"wikitext": {"*": "content"}}}
+        assert call_count["n"] == 2
+        assert cm._backoff == 0.0
+
+    def test_throttle_applies_jitter_not_perfectly_periodic(self):
+        """The whole point of Batch 9's fix: request timing must not be
+        a perfectly fixed interval."""
+        cm._last_request = __import__("time").time()
+        with mock.patch("pipeline.cinemorgue.time.sleep") as mock_sleep:
+            cm._throttle()
+        assert mock_sleep.called
+        slept = mock_sleep.call_args[0][0]
+        # Base delay is 0.5s; jitter adds 0-35% on top -- essentially
+        # never exactly 0.5 (a small epsilon accounts for the real,
+        # tiny elapsed time between setting _last_request and the call).
+        assert slept != 0.5
+        assert 0.49 <= slept <= 0.5 * 1.35 + 0.01

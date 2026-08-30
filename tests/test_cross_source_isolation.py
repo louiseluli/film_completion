@@ -159,12 +159,21 @@ class TestCrossSourceIsolation:
 
         # ── Step 5: Cinemorgue ──
         before = _snapshot(db, exclude=("cinemorgue_deaths",))
+        godfather_wikitext = (
+            "[http://www.imdb.com/title/tt0068646/ The Godfather]\n"
+            "==Male Deaths==\n*[[Marlon Brando]] [''Don Vito Corleone'']\n"
+        )
         with (
+            # find_cinemorgue_film_page_structured (called first by
+            # enrich_title_cinemorgue) does its own network search via
+            # get_wikitext_or_raise/search_pages_or_raise -- this was
+            # previously unmocked, silently depending on live network
+            # access to the real Cinemorgue site for this "all sources
+            # mocked" test to pass.
+            mock.patch.object(cm, "get_wikitext_or_raise", return_value=godfather_wikitext),
+            mock.patch.object(cm, "search_pages_or_raise", return_value=[]),
             mock.patch.object(cm, "_find_cinemorgue_film_page", return_value="The Godfather (1972)"),
-            mock.patch.object(cm, "get_wikitext", return_value=(
-                "[http://www.imdb.com/title/tt0068646/ The Godfather]\n"
-                "==Male Deaths==\n*[[Marlon Brando]] [''Don Vito Corleone'']\n"
-            )),
+            mock.patch.object(cm, "get_wikitext", return_value=godfather_wikitext),
         ):
             cm_result = cm.enrich_title_cinemorgue(db, TCONST)
         assert cm_result == "matched"
