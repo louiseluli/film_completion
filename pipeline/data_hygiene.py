@@ -632,10 +632,32 @@ def find_ddd_contradictions(conn: sqlite3.Connection, tconsts: list[str]) -> lis
         f"SELECT tconst, status FROM title_ddd_attempts WHERE tconst IN ({placeholders})",
         tconsts,
     ).fetchall()
-    return [
+    out = [
         Contradiction("ddd", r["tconst"], f"unrecognized status {r['status']!r}")
         for r in rows if r["status"] not in _VALID_STATUSES
     ]
+
+    # Batch 10B: a NO_MATCH attempt asserts "DDD found nothing for this
+    # title" -- title_triggers (DDD's own, only, source-owned table)
+    # having rows for that same tconst directly contradicts that claim.
+    # This can only arise from a bug or a hand-edited row (the normal
+    # writer, persist_title_ddd_result, always deletes title_triggers
+    # before recording NO_MATCH) or the pre-migration legacy state this
+    # batch discovered -- never a legitimate steady-state outcome.
+    from pipeline.ddd_attempts import DDD_NO_MATCH as _DDD_NO_MATCH
+
+    no_match_tconsts = [r["tconst"] for r in rows if r["status"] == _DDD_NO_MATCH]
+    if no_match_tconsts and _table_exists(conn, "title_triggers"):
+        nm_placeholders = ",".join("?" * len(no_match_tconsts))
+        contradicting = conn.execute(
+            f"SELECT DISTINCT tconst FROM title_triggers WHERE tconst IN ({nm_placeholders})",
+            no_match_tconsts,
+        ).fetchall()
+        out.extend(
+            Contradiction("ddd", r["tconst"], "NO_MATCH status with existing title_triggers rows")
+            for r in contradicting
+        )
+    return out
 
 
 def find_cinemorgue_contradictions(conn: sqlite3.Connection, tconsts: list[str]) -> list[Contradiction]:

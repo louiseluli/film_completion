@@ -86,3 +86,65 @@ def attempt_state(conn: sqlite3.Connection, tconst: str) -> str:
         "SELECT status FROM title_ddd_attempts WHERE tconst = ?", (tconst,)
     ).fetchone()
     return row[0] if row else DDD_NOT_ATTEMPTED
+
+
+def reconcile_legacy_ddd_matches(
+    conn: sqlite3.Connection, tconsts: list[str] | None = None,
+) -> list[str]:
+    """Batch 10B: a title with >=1 `title_triggers` row and NO
+    `title_ddd_attempts` row predates this table's existence — its
+    trigger rows are DDD-native evidence that DDD was already
+    successfully matched for that title (by either DDD writer:
+    `enrich.persist_title_ddd_result` or the older single-title
+    `enrich.enrich_title` DDD block; `title_triggers` has no other
+    writer in this codebase). Recording that evidence as a durable
+    DDD_MATCHED attempt is migration, not fabrication, and closes the
+    exact gap that made a fresh DDD_NO_MATCH result destroy real
+    historical signal (see scratchpad/full_catalog_enrichment/
+    batch_10/legacy_ddd_safety.json) — once migrated, `ddd_state()`
+    reports 'matched' and the bulk runner's own resume-safety filter
+    (`pipeline.full_catalog_acquisition.ddd_unattempted`) skips the
+    title with zero network calls, exactly like any other already-
+    matched title.
+
+    Idempotent by construction: only titles with NO existing attempt
+    row are ever touched (the same `record_attempt` upsert this module
+    already uses elsewhere, called only for the not-yet-attempted
+    subset), so a second call finds nothing left to migrate. Never
+    touches `title_triggers` itself — network-free, DB-only, one
+    transaction for the whole call (rolled back as a unit on any
+    exception, since there is no per-title network step to make partial
+    progress worth preserving).
+
+    `tconsts`, if given, scopes the migration to just that set (e.g. a
+    single wave's cohort); `None` scopes it to the entire catalog.
+    Returns the sorted list of tconsts actually migrated (empty if none
+    needed it)."""
+    if tconsts is not None:
+        placeholders = ",".join("?" * len(tconsts))
+        scope_clause = f"AND t.tconst IN ({placeholders})"
+        params: tuple = tuple(tconsts)
+    else:
+        scope_clause = ""
+        params = ()
+
+    rows = conn.execute(
+        f"""
+        SELECT DISTINCT t.tconst FROM title_triggers t
+        LEFT JOIN title_ddd_attempts a ON a.tconst = t.tconst
+        WHERE a.tconst IS NULL {scope_clause}
+        """,
+        params,
+    ).fetchall()
+    to_migrate = sorted(r[0] for r in rows)
+    if not to_migrate:
+        return []
+
+    try:
+        for tconst in to_migrate:
+            record_attempt(conn, tconst, DDD_MATCHED, reason="legacy_trigger_evidence_migration")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return to_migrate
