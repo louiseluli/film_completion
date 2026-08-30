@@ -2984,6 +2984,195 @@ e32641dcfd69dd820447523c7b5f2ecc39581f77
 
 ---
 
+### Batch 9 — Full-catalog acquisition Wave 5 (25,000 titles)
+Controller verdict (corrected post-review): **BATCH 9 DATA CLEAN —
+WIKIDATA SOURCE RETRIES REMAIN 50** — not unconditional PASS. First
+production validation of both Batch 8.1 accelerations at real scale.
+25,000-title cohort (20,675 movie / 4,325 tvMovie, prior union checked
+21,102, zero deviations), gated behind a first-500-title in-wave
+canary before the remaining 24,500 proceeded automatically.
+
+Per-source final state: TMDB identity 13,175 matched / 11,825
+no-match (0.527h); TMDB full detail 13,175/13,175 enriched (0.529h);
+Cinemorgue 124 matched / 24,876 no-match (4.943h — see incident
+below); DDD 9,239 matched / 15,761 no-match (0.602h); Wikidata 4,952
+full-success-with-data / 1,132 full-success-empty / 18,866
+not-applicable / **50 not_attempted (retry-required)** (1.894h).
+Total productive source runtime ~8.5h.
+
+Three genuine live incidents were found, root-caused, and fixed
+during this wave — all against the running production wave, not in
+isolation:
+
+1. **Cinemorgue sustained rate-limit lockout.** max2 concurrency
+   triggered a 100%-failure lockout partway through. Root cause:
+   Cinemorgue's own throttle had zero jitter and no `Retry-After`
+   backoff escalation, unlike TMDB/DDD/Wikidata's shared pattern.
+   Fixed with jitter (`_JITTER_FRACTION`) and a proper
+   `_handle_cinemorgue_rate_limit` (honors `Retry-After`, elevates
+   backoff, clears only on genuine 2xx).
+2. **Three independent resume-safety bugs.** After the Cinemorgue
+   fix, relaunching the wave's own scratch runners
+   (`canary_500.py`/`phase_c.py`/`phase_w.py`) re-fetched
+   already-completed titles/QIDs on every resume, because none of
+   them checked durable source state before calling the batch-fetch
+   helpers. Fixed inline in all three at the time; this is the direct
+   origin of the reusable-runner work in Batch 9.1 below.
+3. **Wikidata None-entity uncaught crash.** `AttributeError:
+   'NoneType' object has no attribute 'get'` at chunk 018/25 —
+   `wikidata_get_entities_batch` can return a QID present in
+   `entities` with value `None` (individually absent from a
+   successful batch response) distinct from a QID in `failed_qids`
+   (whole-batch failure); the wave's runners checked only the latter.
+   DB verified safe (722/1000 committed cleanly before the crash,
+   per-title atomicity held). Fixed at all three call sites; this is
+   exactly the gap Batch 9.1 closed centrally (§ below).
+
+Separately, the TMDB image/video dedup fix applied live during this
+wave (`title_images`/`title_videos` can carry the same
+`file_path`/`key` twice within one TMDB API response; neither table
+has a UNIQUE constraint) also removed 4 pre-existing, out-of-cohort
+duplicate rows — audited in Batch 9.1 (§ below), no genuine data
+loss found.
+
+The 50 Wikidata `not_attempted` titles were correctly left unpersisted
+rather than fabricated — exactly the safe SOURCE_FAILURE behavior
+this program has maintained throughout. All scope-isolation,
+canonical/title_genres/watched/genre_mapping protection, and
+quick_check gates passed. No code committed yet at wave-close (fixes
+landed in Batch 9.1's commit, below).
+
+---
+
+### Batch 9.1 — Wave-5 closeout, reusable acquisition runner, cross-source overlap benchmark
+Controller verdict: pending final report; all gates below passed.
+
+**Image audit (read-only).** Compared the Batch-9 rollback
+(`pre_batch_9_79ee971.db`) against current production directly for
+the "5 pre-existing `title_images` rows" the controller flagged.
+Found exactly 4 pre-existing duplicate-key groups predating Wave 5
+(the 5th, `tt1754055`, was created during Batch 9's own run for an
+in-cohort title and is separately in-scope). All 4 out-of-cohort
+tconsts (`tt0099653`, `tt0770752`, `tt1735898`, `tt5676118`) confirmed
+via `enriched_at` (2026-08-08/09) to predate Wave 5 and to not be in
+the 25K cohort. Byte comparison: 2/4 pairs exactly byte-identical;
+2/4 differed only in `vote_average`/`vote_count`, with the row
+production kept always carrying the strictly *higher* vote_count
+(same TMDB image asset re-scraped at two different times, not two
+different images) — no `width`/`height`/`file_path`/`type`/`tconst`
+ever differed. `title_videos` had zero duplicate `video_key` groups in
+either the backup or production; that dedup fix was purely
+preventive, never actually triggered. Verdict: **out-of-scope repair
+deviation, no genuine data loss** — the exact mechanism that removed
+the 4 rows could not be reconstructed from visible session context,
+reported as such rather than glossed over.
+
+**Wikidata 50-QID debt.** A bounded, single-QID-per-request
+characterization pass (no batching, 1.35s spacing, no hammering)
+found 49/50 now resolve with real entity data and only 1/50
+(`tt0056982`) is genuinely absent from Wikidata's own response —
+contrary to the original hypothesis that these were permanently
+invalid/merged QIDs; more consistent with a transient systemic gap
+during Wave 5's live run. Persisted the 49 via the normal single-title
+`enrich_title_wikidata` path under `write_guard`, one targeted pass:
+38 full_success_with_data, 11 full_success_empty, zero write-guard
+violations, zero sentinel changes, canonical and title_genres
+fingerprints matched exactly. `tt0056982` remains the sole retryable
+debt carried forward.
+
+**Reusable acquisition runner.** The three independent resume-safety
+bugs found live in Batch 9 (same bug, three scratch scripts) were
+promoted into tracked code: `pipeline/full_catalog_acquisition.py`
+centralizes the durable-state resume-safety check
+(`cinemorgue_unattempted`/`ddd_unattempted`/`wikidata_unattempted`)
+and the fetch/persist composition for all three accelerated sources,
+split into separate `persist_*_results` (persist-only) and
+`run_*_chunk` (fetch+persist) functions specifically so a producer/
+consumer split could reuse the persist half without ever re-fetching.
+Deliberately excludes disk/git preflight, cohort construction, and CLI
+wiring — those vary legitimately per wave. 13 regression tests, one
+per exact incident class (including the live Wikidata-None crash).
+
+**Cross-source network overlap.** `pipeline/acquisition_overlap.py`
+runs Cinemorgue/DDD/Wikidata network fetch concurrently in separate
+producer threads (each keeping its own existing concurrency cap —
+Cinemorgue/DDD max2, Wikidata ≤50 QIDs/request), spooling each
+completed micro-batch as an atomic JSON file to a durable spool
+directory; ONE consumer, in the caller's thread, persists through the
+same resume-safe persist-only functions and is the sole SQLite writer.
+5 unit tests with mocked fetches (result parity with sequential, only
+one connection object ever writes, producer exceptions propagate, a
+spooled-but-undrained batch survives a simulated crash and persists
+without re-fetch on a second drain, atomic writes never leave a
+partial file) passed before any real network call was made.
+
+Fixes + reusable runner + overlap module + 6 updated/2 new test files
+committed together at:
+```
+838ea1cce706f1ea400f847a5e2c0c5f07dcdc32
+  fix: harden full-catalog acquisition at production scale
+  (pipeline/cinemorgue.py, pipeline/enrich.py,
+   pipeline/full_catalog_acquisition.py, pipeline/acquisition_overlap.py,
+   6 test files — 1,529 passing)
+```
+
+**Live overlap benchmark (real network, temporary APFS COW clones,
+production never touched).** Two disjoint 1,116-title cohorts (the
+entire pool of titles in the whole catalog with TMDB full detail done
+and zero prior attempts on all three post-TMDB sources — only 2,232
+such titles exist) were run once each, sequential vs overlapped,
+timed clean and uninterrupted end to end:
+
+| Arm | Total wall-clock | Cinemorgue outcomes | DDD outcomes | Wikidata outcomes |
+|---|---|---|---|---|
+| Sequential | 241.6 min (14,497s) | 553 no-match/563 matched/**0 failures** | 1,055 matched/61 no-match | 1,113 with-data/2 empty/1 n/a |
+| Overlapped | 187.4 min (11,247s) | 388 matched/581 no-match/**147 failures (13.2%)** | 1,074 matched/42 no-match | 1,055 with-data/35 empty/26 n/a |
+
+Speedup: **1.29x — below the required ≥1.7x acceptance floor.**
+Wikidata's own server-side rate limiting dominates wall-clock time
+almost independently of local concurrency (11,678s of the 14,497s
+sequential total, 80.5%); overlapping Cinemorgue+DDD inside that
+window recovers only partial benefit. Overlap also **measurably
+degraded Cinemorgue's reliability** (0% → 13.2% source_failure —
+consistent with Batch 9's own lockout incident under sustained
+concurrent load), a real cost beyond the missed speedup target.
+**Decision: overlap REJECTED for production per the pre-agreed rule.**
+`pipeline/acquisition_overlap.py` remains in the tree, correct and
+tested, as validated infrastructure not currently authorized for
+production traffic — the 50K wave proceeds sequentially via
+`pipeline/full_catalog_acquisition.py`.
+
+**Crash/resume test (real network).** Killed (`SIGKILL`) the original
+overlapped run mid-flight, after ≥1 completed microbatch per source
+(cinemorgue/ddd 3 spooled-but-undrained batches each, wikidata 18).
+Draining the leftover spool made zero fetch calls and persisted all
+903 leftover tconsts from disk alone; relaunching producers for the
+full cohort then completed the remaining work. A duplicate-check
+across every spooled batch from the entire crash+resume sequence
+found 0 duplicated tconsts per source out of 1,116 unique tconsts per
+source — proof nothing was ever fetched twice. (The test script's own
+live violation check initially reported "DIRTY"; traced to a bug in
+the *test* — a single `drained_tconsts` set shared across all three
+sources instead of tracked per-source, not a defect in the production
+modules — corrected and verified against direct DB state.) **Verdict:
+crash/resume safety confirmed live.**
+
+**Rollback retired.** `pre_batch_9_79ee971.db` deleted after the image
+audit passed, `PRAGMA quick_check` on production returned `ok`, and
+fixes were committed. Reclaim was negligible (~1GiB physical from a
+~47GiB logical clone), consistent with the established APFS
+clone-sharing pattern.
+
+Commits:
+```
+838ea1cce706f1ea400f847a5e2c0c5f07dcdc32
+  fix: harden full-catalog acquisition at production scale
+(this file's own commit)
+  docs: sync handoff through acquisition wave 5
+```
+
+---
+
 ## 13. Full-Catalog Acquisition Program — Current State through Batch 6.1
 > **SUPERSEDED as of 2026-08-27 (Batch 8.1).** This section's dated
 > snapshot (catalog identity, code checkpoint, DDD/rate-limit
@@ -3348,6 +3537,7 @@ live production DB (§13.9) are the durable restart basis. If
 
 ## 14. Full-Catalog Acquisition Program — Current State through Batch 8
 ### Updated 2026-08-27
+### Superseded by §15 (through Batch 9.1) — kept for history, not the restart basis
 
 This section supersedes §13 (see the pointer note at its top) as the
 durable restart basis. Everything in §13.1–§13.9 (DDD sparse-storage
@@ -3497,3 +3687,146 @@ Do NOT, at this checkpoint:
 gitignored evidence — useful forensically, never the restart source of
 truth. This document, the committed code at §14.1's HEAD, and the live
 production DB (§14.4) are the durable restart basis.
+
+---
+
+## 15. Full-Catalog Acquisition Program — Current State through Batch 9.1
+### Updated 2026-08-30
+
+This section supersedes §14 as the durable restart basis. Everything
+in §13.1–§13.9 and §14.2/§14.6 (DDD sparse-storage contract,
+rate-limit backoff semantics, catalog identity mechanics, rolling
+rollback-checkpoint policy) remains accurate and is not repeated here
+— only what changed.
+
+#### 15.1 Current code checkpoint
+
+```
+HEAD:      838ea1cce706f1ea400f847a5e2c0c5f07dcdc32
+Subject:   fix: harden full-catalog acquisition at production scale
+Parent:    79ee9713c356910fe5292b68c69b8679bf4c79e0
+Working tree: clean (this docs commit pending)
+data/ status: clean
+origin/main...HEAD: 0 behind / 43 ahead
+```
+
+Changed since §14.1: `pipeline/cinemorgue.py` (jitter + proper
+`Retry-After` backoff), `pipeline/enrich.py` (title_images/videos
+dedup on insert), new `pipeline/full_catalog_acquisition.py` (reusable
+resume-safety layer) and `pipeline/acquisition_overlap.py` (cross-
+source network overlap, built and tested but not authorized for
+production — see §15.7), plus 6 updated/2 new test files (1,529
+passing). See the §12 Batch 9 / Batch 9.1 log entries above for full
+incident and benchmark detail.
+
+#### 15.2 Catalog identity (unchanged)
+
+```
+movie-catalog@1
+count: 892,060  movie: 738,137  tvMovie: 153,923
+SHA256: 2f19eb2420f8bd0aad3ca6366d577549ea18d1e66726c878a154c3b8a00d63c9
+```
+
+#### 15.3 Cumulative acquisition-wave coverage
+
+```
+Batch 3B-R1:      32 titles
+Batch 4:       1,000 titles (30 overlap with 3B-R1, excluded)
+Batch 4.1B:      100 titles
+Batch 5 (Wave 1): 5,000 titles
+Batch 6 (Wave 2): 5,000 titles
+Batch 7 (Wave 3): 5,000 titles
+Batch 8 (Wave 4): 5,000 titles
+Batch 9 (Wave 5): 25,000 titles
+────────────────────────────
+Union:        46,102 unique titles fully attempted across all 5
+              sources (49/50 retried-clean in Batch 9.1; 1 genuine
+              retry-required debt carried forward, see §15.6)
+```
+
+Leaves ~845,958 of the 892,060-title catalog outside the coordinated
+acquisition waves.
+
+#### 15.4 Current production state
+
+```
+schema_version:  6
+watched:         2,347
+title_genres:    19,128,130
+genre_mapping:   690
+active_feature_build: None
+feature_builds:
+  core_20260812_b017dce6      FAILED
+  core_20260812_b017dce6_r2   COMPLETE (inactive, no ACTIVE build)
+PRAGMA quick_check: ok (re-verified 2026-08-30, 354.4s)
+```
+
+`tt15739804` (tmdb_id 888161) remains `enriched_at=NULL` — still
+correctly not treated as a terminal/dead state. `tt0056982` is the
+sole remaining Wikidata retry-required debt (was 50, resolved 49/50 in
+Batch 9.1 — see §15.6).
+
+#### 15.5 Cross-source network overlap benchmark — REJECTED for production
+
+Live network benchmark (temporary APFS COW clones, production never
+touched): two disjoint 1,116-title cohorts, sequential vs overlapped,
+timed clean and uninterrupted.
+
+| Arm | Total wall-clock | Cinemorgue failure rate |
+|---|---|---|
+| Sequential | 241.6 min | 0% |
+| Overlapped | 187.4 min | 13.2% |
+
+Speedup 1.29x, below the required ≥1.7x floor, and overlap measurably
+degraded Cinemorgue reliability rather than only under-delivering on
+speed — root cause is Wikidata's own server-side rate limiting
+dominating wall-clock time almost independently of local concurrency
+(80.5% of the sequential total). **Decision: the 50K wave (Batch 10)
+proceeds sequentially**, via `pipeline/full_catalog_acquisition.py`.
+`pipeline/acquisition_overlap.py` stays in the tree as tested,
+crash/resume-proven infrastructure not currently authorized for
+production traffic — do not activate it without a new benchmark
+showing the floor is met (e.g. if a future Wikidata-side change
+reduces its dominance of wall-clock time).
+
+#### 15.6 Wikidata debt (was 50, now 1)
+
+`tt0056982` is the only title still `not_attempted` for Wikidata full
+detail out of the original 50. Do not retry it via batching or
+hammering — it was individually confirmed absent from Wikidata's own
+`wbgetentities` response, not a transient failure. Safe to leave
+retryable indefinitely; safe to exclude from the Batch 10 (50K) wave's
+retry scope per the controller's explicit instruction.
+
+#### 15.7 Exact next authorized work: Batch 10 — Acquisition Wave 6 (50,000 titles)
+
+**This is the only currently authorized next work**, conditional on
+every Batch 9.1 gate above having passed (all have, as of this
+update). Uses the reusable runner (`pipeline.full_catalog_acquisition`),
+not a hand-written per-wave orchestrator. Sequential TMDB
+identity→full-detail, then post-TMDB sources sequentially (overlap
+benchmark failed — §15.5). First-1,000-title in-wave canary before
+the remaining 49,000 proceed automatically. Disk gates: ≥75GiB
+pre-wave, ≥70GiB post-clone, ≥60GiB before each stage, clean stop
+below 55GiB. Target cohort ~41,350 movie / 8,650 tvMovie, derived from
+the actual prior-manifest union (§15.3: 46,102), not assumed.
+`tt0056982` explicitly excluded from retry during this wave.
+
+Do NOT, at this checkpoint:
+- start a 100K wave before this 50K wave is accepted
+- activate `pipeline/acquisition_overlap.py` in production (benchmark
+  failed — §15.5)
+- activate Shadow, build features, rebuild taste/watch2vec/nn_embedding,
+  or change recommendation weights
+- project `title_genres` or populate `genre_mapping`
+- compact historical dense DDD rows
+- retry `tt15739804` or `tt0056982`
+- broadly clean host storage or delete model/app caches
+- push to any remote
+
+#### 15.8 Durability note (unchanged from §13.15/§14.8)
+
+`scratchpad/full_catalog_enrichment/` remains session-specific,
+gitignored evidence — useful forensically, never the restart source of
+truth. This document, the committed code at §15.1's HEAD, and the live
+production DB (§15.4) are the durable restart basis.
