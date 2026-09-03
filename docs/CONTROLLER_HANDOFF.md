@@ -3535,9 +3535,107 @@ This handoff document, the committed code at §13.1's HEAD, and the
 live production DB (§13.9) are the durable restart basis. If
 `scratchpad/` is gone, everything needed to continue safely is above.
 
+### Batch 10 — Full-catalog acquisition Wave 6 (50,000 titles)
+Controller verdict (final, after 10.1): BATCH 10 DATA CLEAN — EXTERNAL
+PROVIDER COVERAGE REMAINS (Cinemorgue 16,338; Wikidata reached 0).
+Cohort: 50,000 exactly (41,350 movie/8,650 tvMovie), zero deviations,
+zero overlap with the 46,102-title manifest-derived prior union
+(SHA `c027f2767086f333eaf1207833fdfdfa236e36008de9f052e409d9d7b38463d8`).
+
+**Batch 10A/10B — legacy-partial prestate discovery and DDD migration.**
+Pre-batch hygiene found 5,080 cohort titles carrying a pre-program
+legacy enrichment layer no tracked manifest ever recorded — proof that
+manifest-union membership was never a complete coverage index. Static
+safety proofs passed for TMDB/Cinemorgue/Wikidata; DDD failed:
+`persist_title_ddd_result`'s unconditional `DELETE FROM title_triggers`
+before the MATCHED/NO_MATCH branch would have destroyed real historical
+DDD signal (119 titles, overwhelmingly the user's own watched titles)
+on a NO_MATCH result, with nothing to replace it. Fixed by migrating
+legacy trigger evidence into durable state instead of re-querying:
+`pipeline.ddd_attempts.reconcile_legacy_ddd_matches` recorded 2,130
+titles globally (catalog-wide, not just the 119 in-cohort) as MATCHED
+from their existing `title_triggers` rows — zero network, `title_triggers`
+fingerprint byte-identical before/after (423,870 rows unchanged), zero
+sentinel changes. Also extended `find_ddd_contradictions` to flag
+NO_MATCH+existing-triggers as contradictory. 14 new tests. Committed
+at `7395bfa`.
+
+**Batch 10 execution.** TMDB identity 50,000/50,000 (17,873 matched,
+27,047 no-match, 5,080 legacy cache-skipped exactly as predicted).
+TMDB full detail 22,822/22,824 eligible succeeded (2 persistent 404s
+preserved, retryable; 129 legacy cache-skipped exactly as predicted).
+DDD 50,000/50,000 (21,323 matched, 28,558 no-match, 119 legacy
+cache-skipped with zero HTTP — direct proof the migration worked).
+Cinemorgue and Wikidata both passed their health gates cleanly but
+each degraded under sustained bulk load partway through — Cinemorgue
+after ~5.7h (12 consecutive 429-driven failures, 20,500/50,000
+processed, 29,601 remaining), Wikidata after ~41h (chunk times
+escalating 407s→43,908s without ever tripping the old consecutive-
+failure counter, 10,862/50,000 processed, 39,138 remaining; stopped
+proactively rather than let a single chunk run 12+ hours). Zero data
+loss either way — both parked with an exact, well-defined, safely
+retryable remaining queue. All protected state (watched/title_genres/
+genre_mapping/TMDB contradictions/feature builds) unchanged throughout.
+
+**Batch 10.1 — Wikidata request-fanout fix + degradation guard +
+coverage classifier + exact-queue recovery.** Root-caused Wikidata's
+degradation: `persist_title_wikidata_result` was documented "DB-only"
+but called `wikidata_get_labels` live, up to 4×/title, zero cross-
+title caching — measured at **604 label HTTP requests vs 10 entity
+requests for 500 titles** (98.4% of all Wikidata traffic), fully
+explaining why the Batch 8.1 entity-batching benchmark looked
+excellent in isolation while sustained bulk production degraded into
+hundreds of 429s. Fixed via `collect_wikidata_label_qids` + a
+`prefetched_labels` param on `persist_title_wikidata_result`, letting
+`run_wikidata_chunk` resolve every label QID in a chunk once,
+deduplicated, before persisting — **34.1x fewer total HTTP calls
+(614→18), 44.2x faster (3,650s→82.6s)** on the same measured 500-title
+sample, identical outcomes. Manual single-title callers unaffected
+(parameter defaults to `None`). New `pipeline/degradation_guard.py`
+detects sustained slowdown via a rolling baseline anchored on the
+*minimum* observed rate (median would let early-onset degradation
+poison the baseline, as Batch 10's own chunk 001-002 would have). One
+live false positive found and fixed (`0d7c465`): a single ordinary 429
+can swing retry-wall-fraction past 50% at the new lower request
+volumes — now requires ≥2 events. New `pipeline/coverage.py`: read-only
+per-title and aggregate-SQL coverage classification across all 5
+sources using existing state vocabulary (no fabricated
+RETRY_REQUIRED distinction — SOURCE_FAILURE-never-persisted makes
+"never tried" and "previously failed" genuinely indistinguishable,
+same as every other source). Global report (8.4s, full 892,060-title
+catalog): only 56,860 (6.4%) fully covered across all 5 sources at
+this checkpoint. Committed at `3836cc9` + `0d7c465`, 42 new tests
+(1,585 passing total).
+
+**Recovery against the exact Batch-10 remaining queues (no new
+cohort).** Wikidata: 39,138 → **0** — fully resolved, guard stayed
+healthy throughout (one false-positive park, fixed, resumed with zero
+re-fetch of already-done titles). Cinemorgue: 29,601 → **16,338** —
+131 consecutive healthy microbatches (~2h) then a sudden lockout (36%
+failure rate in one window); guard parked immediately via the acute
+failure-rate criterion rather than grind through an active lockout.
+Cinemorgue's `cinemorgue_deaths` legacy rows (559 in the Batch-10
+cohort) remain protected by the existing insert-only contract.
+
+Batch-10 rollback (`pre_batch_10_8dce05f.db`) retired after acceptance
+— negligible physical reclaim, same APFS clone-sharing pattern as
+every prior rollback in this program.
+
+#### Strategic decision: stable lane / fragile lane split
+Cinemorgue has now shown the identical sudden-lockout-after-healthy-
+sustained-run pattern three separate times (Batch 9, Batch 10, Batch
+10.1's own recovery) — a real, recurring provider-side ceiling
+independent of any code fix on this side. Wikidata's fix removes what
+was almost certainly its dominant bottleneck. Going forward: **TMDB
+identity + TMDB full detail + DDD + Wikidata form the "stable lane"**
+or scaled to 100K+ as a continuous wave; **Cinemorgue is a "fragile
+lane"** run only in bounded, provider-friendly windows (≤8,000
+titles or ≤3h, whichever first) with real cooldown between them, never
+letting its provider ceiling block the rest of the catalog's progress.
+
 ## 14. Full-Catalog Acquisition Program — Current State through Batch 8
 ### Updated 2026-08-27
-### Superseded by §15 (through Batch 9.1) — kept for history, not the restart basis
+### Superseded by §16 (through Batch 10.1) — kept for history, not the restart basis
 
 This section supersedes §13 (see the pointer note at its top) as the
 durable restart basis. Everything in §13.1–§13.9 (DDD sparse-storage
@@ -3692,6 +3790,7 @@ production DB (§14.4) are the durable restart basis.
 
 ## 15. Full-Catalog Acquisition Program — Current State through Batch 9.1
 ### Updated 2026-08-30
+### Superseded by §16 (through Batch 10.1) — kept for history, not the restart basis
 
 This section supersedes §14 as the durable restart basis. Everything
 in §13.1–§13.9 and §14.2/§14.6 (DDD sparse-storage contract,
@@ -3830,3 +3929,126 @@ Do NOT, at this checkpoint:
 gitignored evidence — useful forensically, never the restart source of
 truth. This document, the committed code at §15.1's HEAD, and the live
 production DB (§15.4) are the durable restart basis.
+
+---
+
+## 16. Full-Catalog Acquisition Program — Current State through Batch 10.1
+### Updated 2026-09-03
+
+This section supersedes §15. Everything in §13.1–§13.9 and §14.2/§14.6
+remains accurate and is not repeated here.
+
+#### 16.1 Current code checkpoint
+
+```
+HEAD:      0d7c465667231531c1759668facd9dca895e6d1a
+Subject:   fix: degradation guard false-positive on a single ordinary 429
+Parent:    3836cc93... (feat: harden fragile-source acquisition throughput)
+Grandparent: 7395bfa... (fix: reconcile legacy DDD matches into durable state)
+Working tree: clean
+data/ status: clean
+origin/main...HEAD: 0 behind / 47 ahead
+```
+
+Changed since §15.1: `pipeline/ddd_attempts.py` (`reconcile_legacy_ddd_matches`),
+`pipeline/data_hygiene.py` (NO_MATCH+triggers contradiction check),
+`pipeline/enrich.py` (`collect_wikidata_label_qids`, `prefetched_labels`
+on `persist_title_wikidata_result`), `pipeline/full_catalog_acquisition.py`
+(label prefetch wired into `run_wikidata_chunk`), new
+`pipeline/degradation_guard.py`, new `pipeline/coverage.py`, plus 5 new
+test files (1,585 passing).
+
+#### 16.2 Catalog identity (unchanged)
+
+```
+movie-catalog@1
+count: 892,060  movie: 738,137  tvMovie: 153,923
+SHA256: 2f19eb2420f8bd0aad3ca6366d577549ea18d1e66726c878a154c3b8a00d63c9
+```
+
+#### 16.3 Global acquisition coverage (the new authoritative metric)
+
+Manifest-union accounting is retired as the completion signal — Batch
+10 proved it incomplete (5,080 legacy-touched titles no manifest ever
+recorded). `pipeline.coverage.compute_global_coverage` is now
+authoritative. As of the Batch 10.1 checkpoint (before Batch 11):
+
+```
+total titles (movie/tvMovie):     892,060
+TMDB identity complete:           140,260  (91,118 matched + 49,142 no-match)
+TMDB full detail complete:         98,437  (49,295 full + 49,142 no-tmdb-id)
+DDD complete:                      98,080  (40,512 matched + 57,568 no-match)
+Cinemorgue complete:                66,401  (903 matched + 65,498 no-match)
+Wikidata complete/applicable:       56,863  (11,738 with-data + 2,337 empty + 42,788 n/a)
+fully covered across all 5:         56,860  (6.4%)
+```
+
+#### 16.4 Batch 10 / 10.1 summary (see §12 log entries above for full detail)
+
+50,000-title Wave 6. TMDB identity + TMDB full detail + DDD: complete
+for all 50,000 (2 persistent TMDB 404s carried as debt). Wikidata:
+39,138 → 0 (fully resolved after the request-fanout fix). Cinemorgue:
+29,601 → 16,338 (a real, recurring provider-side ceiling — three
+separate sudden-lockout-after-healthy-sustained-run incidents now
+across Batch 9/10/10.1). Legacy DDD migration: 2,130 titles globally
+moved to durable MATCHED from `title_triggers` evidence, zero data
+touched. Wikidata request-fanout fix: 34.1x fewer HTTP calls, 44.2x
+faster. New `pipeline/degradation_guard.py` and `pipeline/coverage.py`
+are now part of the tracked acquisition toolkit.
+
+#### 16.5 Stable lane / fragile lane architecture (adopted, in force)
+
+```
+STABLE LANE (scales to 100K+ continuous waves):
+  TMDB identity -> TMDB full detail -> DDD -> Wikidata (optimized)
+
+FRAGILE LANE (bounded windows only, never continuous):
+  Cinemorgue -- max 8,000 titles OR 3h wall time per window,
+  whichever first; only start a window if >=8h have elapsed since the
+  prior Cinemorgue network window ended (skip the window rather than
+  sleep to force the interval); max_workers=2 hard cap; degradation
+  guard enabled; never concurrent with any stable-lane source.
+```
+
+Rationale: Cinemorgue's provider ceiling would otherwise make the
+entire 892,060-title campaign take months if stable-lane progress
+waited on it. Decoupling lets the stable lane advance independently
+while Cinemorgue's backlog (16,338 remaining as of this checkpoint)
+is worked down opportunistically.
+
+#### 16.6 Rolling rollback-checkpoint policy (unchanged, in force)
+
+Batch-10 rollback (`pre_batch_10_8dce05f.db`) retired after acceptance
+— negligible physical reclaim, consistent with every prior rollback in
+this program.
+
+#### 16.7 Exact next authorized work: Batch 11 — 100K stable-lane acquisition
+
+**This is the only currently authorized next work.** 100,000-title
+cohort, selected by current coverage state (not manifest membership),
+target 82,700 movie/17,300 tvMovie. Sequential stable lane (TMDB
+identity → TMDB full detail → DDD → Wikidata optimized), with
+Cinemorgue run as separate bounded windows (≤8,000 titles/≤3h) working
+down its existing 16,338-title Batch-10 backlog first, interleaved
+between stable-lane phases only when the ≥8h cooldown interval has
+naturally elapsed. No cross-source overlap. Full detail in the
+Batch-11 order.
+
+Do NOT, at this checkpoint:
+- start a 200K wave or a second 100K wave before this one is accepted
+- run Cinemorgue as one continuous 100K-scale phase, or exceed
+  max_workers=2, or exceed the 8,000-title/3h window cap
+- activate Shadow, build features, rebuild taste/watch2vec/nn_embedding,
+  or change recommendation weights
+- project `title_genres` or populate `genre_mapping`
+- compact historical dense DDD rows
+- retry `tt15739804`, the 2 persistent TMDB full-detail 404s, or
+  `tt0056982` outside an explicit, separately-authorized retry policy
+- push to any remote
+
+#### 16.8 Durability note (unchanged from §13.15/§14.8/§15.8)
+
+`scratchpad/full_catalog_enrichment/` remains session-specific,
+gitignored evidence — useful forensically, never the restart source of
+truth. This document, the committed code at §16.1's HEAD, and the live
+production DB are the durable restart basis.
