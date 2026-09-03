@@ -2118,9 +2118,56 @@ def fetch_titles_wikidata_batch(wikidata_ids: list[str]) -> tuple[dict[str, dict
     return wikidata_get_entities_batch(wikidata_ids)
 
 
+def collect_wikidata_label_qids(entity: dict) -> set[str]:
+    """Batch 10.1: every QID `persist_title_wikidata_result` would need
+    a label for, across all claim types (P136 genres, P166/P1411 award
+    + P805 ceremony, P5021 assessment test/result/criterion, P921/P180
+    themes) -- extracted with the exact same claim-parsing logic that
+    function uses, but collecting only, never resolving or writing.
+    Lets a bulk caller union this across a whole chunk's entities and
+    resolve every QID with ONE deduplicated `wikidata_get_labels` call
+    instead of persist_title_wikidata_result's own up-to-4-calls-per-
+    title fanout (measured at 604 label HTTP calls for 500 titles in
+    Batch 10.1's fanout audit -- 98.4% of all Wikidata HTTP traffic,
+    with zero cross-title caching)."""
+    qids: set[str] = set(_wd_get_claim_qids(entity, "P136"))
+
+    for prop in ("P166", "P1411"):
+        for claim in entity.get("claims", {}).get(prop, []):
+            snak = claim.get("mainsnak", {})
+            award_qid = snak.get("datavalue", {}).get("value", {}).get("id")
+            if award_qid:
+                qids.add(award_qid)
+            ceremony_qid = _wd_parse_qualifier(claim, "P805")
+            if ceremony_qid:
+                qids.add(ceremony_qid)
+
+    for claim in entity.get("claims", {}).get("P5021", []):
+        snak = claim.get("mainsnak", {})
+        test_qid = snak.get("datavalue", {}).get("value", {}).get("id")
+        if test_qid:
+            qids.add(test_qid)
+        result_qid = _wd_parse_qualifier(claim, "P9259")
+        if result_qid:
+            qids.add(result_qid)
+        criterion_qid = _wd_parse_qualifier(claim, "P1013")
+        if criterion_qid:
+            qids.add(criterion_qid)
+
+    for prop in ("P921", "P180"):
+        for claim in entity.get("claims", {}).get(prop, []):
+            snak = claim.get("mainsnak", {})
+            theme_qid = snak.get("datavalue", {}).get("value", {}).get("id")
+            if theme_qid:
+                qids.add(theme_qid)
+
+    return qids
+
+
 def persist_title_wikidata_result(
     conn: sqlite3.Connection, tconst: str, entity: dict, *,
     full_table_installed: bool, sync_effective_genres: bool = True,
+    prefetched_labels: dict[str, str] | None = None,
 ) -> bool:
     """DB-only: persist an already-fetched Wikidata `entity` for one
     title. Batch 8.1 split of `enrich_title_wikidata`'s persistence
@@ -2131,6 +2178,22 @@ def persist_title_wikidata_result(
     fetch/persist split. `enrich_title_wikidata` itself now composes
     `fetch_title_wikidata_entity` + this function and is otherwise
     unchanged for every existing caller.
+
+    `prefetched_labels` (Batch 10.1): when given, every label lookup
+    below reads from this dict instead of calling `wikidata_get_labels`
+    -- true zero-HTTP persistence for a bulk caller that has already
+    resolved every QID in the chunk once via `collect_wikidata_label_qids`
+    + one deduplicated `wikidata_get_labels` call. `None` (the default)
+    preserves the exact original per-title live-fetch behavior for
+    `enrich_title_wikidata`'s existing single-title callers -- this
+    parameter is purely additive, no existing caller's behavior changes
+    unless it explicitly passes prefetched_labels. Each section below
+    preserves its own original fallback semantics exactly: genres/
+    assessments/themes fall back to the QID itself for an unresolved
+    label (`.get(qid, qid)`, identical whether the dict came from a
+    live call or the prefetched one); awards only updates QIDs actually
+    present in the resolved dict, leaving an unresolved one at its
+    initial empty-string label, also identical either way.
 
     Atomicity/rollback semantics identical to the pre-split function:
     all writes for one title happen in one transaction, any exception
@@ -2149,7 +2212,7 @@ def persist_title_wikidata_result(
         genre_qids = _wd_get_claim_qids(entity, "P136")
         if genre_qids:
             any_data_found = True
-            labels = wikidata_get_labels(genre_qids)
+            labels = prefetched_labels if prefetched_labels is not None else wikidata_get_labels(genre_qids)
             conn.execute("DELETE FROM title_wikidata_genres WHERE tconst = ?", (tconst,))
             for qid in genre_qids:
                 label = labels.get(qid, qid)
@@ -2205,7 +2268,10 @@ def persist_title_wikidata_result(
             ).fetchall()
             all_qids = [r["award_qid"] for r in award_rows] + [r["ceremony_qid"] for r in ceremony_rows]
             if all_qids:
-                labels = wikidata_get_labels(all_qids)
+                if prefetched_labels is not None:
+                    labels = {q: prefetched_labels[q] for q in all_qids if q in prefetched_labels}
+                else:
+                    labels = wikidata_get_labels(all_qids)
                 for qid, label in labels.items():
                     conn.execute(
                         "UPDATE title_awards SET award_label = ? WHERE tconst = ? AND award_qid = ? AND award_label = ''",
@@ -2288,7 +2354,7 @@ def persist_title_wikidata_result(
 
         if assessment_claims:
             any_data_found = True
-            labels = wikidata_get_labels(list(assessment_qids))
+            labels = prefetched_labels if prefetched_labels is not None else wikidata_get_labels(list(assessment_qids))
             conn.execute("DELETE FROM title_wikidata_assessments WHERE tconst = ?", (tconst,))
             for test_qid, result_qid, criterion_qid in assessment_claims:
                 conn.execute(
@@ -2316,7 +2382,7 @@ def persist_title_wikidata_result(
 
         if theme_claims:
             any_data_found = True
-            labels = wikidata_get_labels(list(theme_qids))
+            labels = prefetched_labels if prefetched_labels is not None else wikidata_get_labels(list(theme_qids))
             conn.execute("DELETE FROM title_wikidata_themes WHERE tconst = ?", (tconst,))
             for theme_qid, source in theme_claims:
                 conn.execute(

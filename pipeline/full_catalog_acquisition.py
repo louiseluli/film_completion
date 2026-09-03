@@ -38,11 +38,13 @@ from pipeline.cinemorgue import (
 )
 from pipeline.enrich import (
     DDD_LOOKUP_SOURCE_FAILURE,
+    collect_wikidata_label_qids,
     enrich_title_wikidata,
     fetch_title_ddd_batch,
     fetch_titles_wikidata_batch,
     persist_title_ddd_result,
     persist_title_wikidata_result,
+    wikidata_get_labels,
 )
 from pipeline.source_status import cinemorgue_title_state, ddd_state, wikidata_full_state
 
@@ -165,11 +167,23 @@ def persist_wikidata_not_applicable(conn: sqlite3.Connection, tconsts: list[str]
 
 def persist_wikidata_results(
     conn: sqlite3.Connection, entities: dict, failed_qids, qid_to_tconst: dict,
+    *, prefetched_labels: dict[str, str] | None = None,
 ) -> list[ChunkOutcome]:
     """Persist-only half of the Wikidata eligible-QID contract.
     `entities`/`failed_qids` are exactly `fetch_titles_wikidata_batch`'s
     return shape (or a JSON-round-tripped equivalent -- `failed_qids`
-    may be a list here, not just a set). Never re-fetches.
+    may be a list here, not just a set). Never re-fetches entities.
+
+    `prefetched_labels` (Batch 10.1): the deduplicated label map for
+    every QID referenced across this whole batch's entities, resolved
+    ONCE by the caller (see run_wikidata_chunk) instead of leaving
+    persist_title_wikidata_result to make its own up-to-4-HTTP-calls-
+    per-title label fetch (measured at 604 label requests for 500
+    titles -- 98.4% of all Wikidata HTTP traffic, zero cross-title
+    caching). Passing it through makes this function's persistence
+    genuinely zero-HTTP, matching its own name. `None` preserves the
+    old per-title live-fetch behavior for any caller that hasn't been
+    updated to prefetch (e.g. a not-yet-updated spool payload).
 
     Batch 9 hardening preserved: a QID present in `entities` with value
     None is treated identically to a QID in `failed_qids` -- both are
@@ -182,6 +196,7 @@ def persist_wikidata_results(
             continue
         persist_title_wikidata_result(
             conn, tconst, entities[qid], full_table_installed=True, sync_effective_genres=False,
+            prefetched_labels=prefetched_labels,
         )
         results.append(ChunkOutcome(tconst, wikidata_full_state(conn, tconst), persisted=True))
     return results
@@ -194,6 +209,13 @@ def run_wikidata_chunk(
     wikidata_id -- handled via the existing single-title contract, zero
     network) and eligible (batched fetch, up to 50 QIDs/request), then
     persists via persist_wikidata_not_applicable / persist_wikidata_results.
+
+    Batch 10.1: collects every label QID referenced across the whole
+    chunk's fetched entities and resolves them ONCE (deduplicated)
+    before persisting, instead of persist_title_wikidata_result doing
+    its own per-title, uncached label fetch -- the confirmed root cause
+    of Batch 10's Wikidata degradation (604 label HTTP calls for 500
+    titles vs 10 entity calls).
 
     Batch 9 hardening: a QID present in a successful batch response but
     individually None (`entities.get(qid) is None`) is treated
@@ -220,7 +242,16 @@ def run_wikidata_chunk(
         return results
 
     entities, failed_qids = fetch_titles_wikidata_batch(list(qid_to_tconst.keys()))
-    results.extend(persist_wikidata_results(conn, entities, failed_qids, qid_to_tconst))
+
+    label_qids: set[str] = set()
+    for entity in entities.values():
+        if entity is not None:
+            label_qids |= collect_wikidata_label_qids(entity)
+    prefetched_labels = wikidata_get_labels(list(label_qids)) if label_qids else {}
+
+    results.extend(persist_wikidata_results(
+        conn, entities, failed_qids, qid_to_tconst, prefetched_labels=prefetched_labels,
+    ))
     return results
 
 
