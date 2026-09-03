@@ -79,6 +79,26 @@ class TestRetryHeavyWindowParks:
         window = _window(n_requests=20, elapsed_seconds=100.0, n_429=2, backoff_seconds=20.0)
         assert guard.evaluate(window) == HEALTHY
 
+    def test_single_429_with_high_fraction_does_not_park(self):
+        """Regression for a live false positive found during Batch
+        10.1's own Wikidata recovery: chunk 8 had backoff_seconds=34.0
+        / elapsed=64.8 = 52.5% from exactly ONE 429, zero source
+        failures, otherwise a completely normal-paced 1000-title
+        chunk. At the low per-chunk request counts the label-fanout
+        fix produces, one ordinary rate-limit pause can trivially
+        exceed 50% of wall time on its own -- must not park on that
+        alone."""
+        guard = DegradationGuard(retry_fraction_threshold=0.5, baseline_window_count=2, min_requests_for_baseline=3)
+        guard.evaluate(_window(n_requests=14, elapsed_seconds=60.2, n_429=0, backoff_seconds=0.0))
+        guard.evaluate(_window(n_requests=9, elapsed_seconds=46.3, n_429=1, backoff_seconds=0.0))
+        verdict = guard.evaluate(_window(n_requests=9, elapsed_seconds=64.76, n_429=1, backoff_seconds=34.0))
+        assert verdict != PARK
+
+    def test_two_429s_with_high_fraction_still_parks(self):
+        guard = DegradationGuard(retry_fraction_threshold=0.5, baseline_window_count=3)
+        window = _window(n_requests=20, elapsed_seconds=100.0, n_429=3, backoff_seconds=70.0)
+        assert guard.evaluate(window) == PARK
+
 
 class TestSourceFailureRateParks:
     def test_high_failure_rate_parks_immediately(self):

@@ -113,8 +113,20 @@ class DegradationGuard:
             self.history.append((window, verdict))
             return verdict
 
-        # B: acute retry/429-dominated wall time.
-        if window.retry_wall_fraction >= self.retry_fraction_threshold:
+        # B: acute retry/429-dominated wall time. Requires >=2 separate
+        # 429 events, not just a high fraction from a single one -- at
+        # low per-window request counts (the norm after Batch 10.1's
+        # label-fanout fix cut most windows to single-digit requests),
+        # one ordinary rate-limit pause with a large Retry-After can
+        # trivially exceed 50% of a short window's wall time on its
+        # own, even though the retry mechanism already handled it fine
+        # and the window otherwise succeeded completely. Two or more
+        # 429s in one window is the actual "sustained retry pressure"
+        # signal this criterion is meant to catch (confirmed false-
+        # positive live during Batch 10.1's own Wikidata recovery:
+        # chunk 8, backoff_seconds=34.0/elapsed=64.8=52.5% from a
+        # single 429, zero failures, otherwise a normal-paced chunk).
+        if window.n_429 >= 2 and window.retry_wall_fraction >= self.retry_fraction_threshold:
             self._consecutive_slow = 0
             verdict = PARK
             self.history.append((window, verdict))
