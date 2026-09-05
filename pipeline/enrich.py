@@ -430,7 +430,7 @@ def persist_title_ddd_result(
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         tconst, topic_id,
-                        item.get("TopicCategory", {}).get("name", ""),
+                        (item.get("TopicCategory") or {}).get("name", ""),
                         item.get("doesName", ""),
                         item.get("slug", ""),
                         yes, no, outcome,
@@ -1462,7 +1462,7 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     tconst, topic_id,
-                    item.get("TopicCategory", {}).get("name", ""),
+                    (item.get("TopicCategory") or {}).get("name", ""),
                     item.get("doesName", ""),
                     item.get("slug", ""),
                     yes, no, result,

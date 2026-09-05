@@ -705,3 +705,120 @@ class TestBrowseTriggerQuerySparseCompatible:
         persist_title_ddd_result(db, "tt0000001", result)
         rows = db.execute(self._BROWSE_TRIGGER_SQL, ("not-assessed",)).fetchall()
         assert rows == []
+
+
+def _null_category_topic(topic_id, *, yes=1, no=0, comment=""):
+    """A topic item shaped exactly like the live payloads found during
+    Batch 11's DDD crash: TopicCategory is explicitly present but null,
+    not merely absent (14/33 sampled interrupted titles had this shape
+    -- a real, current DDD API response pattern, not a rare fluke)."""
+    return {
+        "TopicId": topic_id, "yesSum": yes, "noSum": no,
+        "TopicCategory": None, "doesName": "Someone dies", "slug": "someone-dies", "comment": comment,
+    }
+
+
+class TestNullTopicCategory:
+    """Regression coverage for the Batch 11 production crash:
+    persist_title_ddd_result raised AttributeError on
+    item.get('TopicCategory', {}).get('name', '') whenever TopicCategory
+    was explicitly None rather than absent -- .get(key, default) only
+    falls back to default when the KEY is missing, not when its value
+    is None."""
+
+    def test_normal_object_stores_category_name(self, db):
+        # Test A
+        topics = [_topic(1, yes=3, no=0, category="Animals")]
+        result = DDDLookupResult(DDD_LOOKUP_MATCHED, 42, _ddd_media(topics))
+        persist_title_ddd_result(db, "tt0000001", result)
+        row = db.execute("SELECT category FROM title_triggers WHERE tconst='tt0000001'").fetchone()
+        assert row["category"] == "Animals"
+
+    def test_topiccategory_key_absent_no_crash_empty_category(self, db):
+        # Test B
+        item = {"TopicId": 1, "yesSum": 3, "noSum": 0, "doesName": "Someone dies", "slug": "someone-dies", "comment": ""}
+        result = DDDLookupResult(DDD_LOOKUP_MATCHED, 42, _ddd_media([item]))
+        persist_title_ddd_result(db, "tt0000001", result)  # must not raise
+        row = db.execute("SELECT category FROM title_triggers WHERE tconst='tt0000001'").fetchone()
+        assert row["category"] == ""
+
+    def test_topiccategory_explicit_null_no_crash_empty_category(self, db):
+        # Test C -- the exact live crash shape
+        topics = [_null_category_topic(1, yes=3, no=0)]
+        result = DDDLookupResult(DDD_LOOKUP_MATCHED, 42, _ddd_media(topics))
+        persist_title_ddd_result(db, "tt0000001", result)  # must not raise
+        row = db.execute("SELECT category FROM title_triggers WHERE tconst='tt0000001'").fetchone()
+        assert row["category"] == ""
+
+    def test_signal_bearing_null_category_topic_is_persisted(self, db):
+        # Test D -- the topic itself must not be discarded merely
+        # because its category metadata is absent
+        apply_ddd_attempts_schema(db)
+        topics = [_null_category_topic(1, yes=5, no=1)]
+        result = DDDLookupResult(DDD_LOOKUP_MATCHED, 42, _ddd_media(topics))
+        stored = persist_title_ddd_result(db, "tt0000001", result)
+        assert stored == 1
+        row = db.execute("SELECT category, result FROM title_triggers WHERE tconst='tt0000001'").fetchone()
+        assert row["category"] == ""
+        assert row["result"] == "yes"
+        assert attempt_state(db, "tt0000001") == DDD_MATCHED
+
+    def test_zero_signal_null_category_topic_still_pruned(self, db):
+        # Test E -- the fix must not bypass the existing sparse-storage predicate
+        topics = [_null_category_topic(1, yes=0, no=0, comment="")]
+        result = DDDLookupResult(DDD_LOOKUP_MATCHED, 42, _ddd_media(topics))
+        stored = persist_title_ddd_result(db, "tt0000001", result)
+        assert stored == 0
+        rows = db.execute("SELECT * FROM title_triggers WHERE tconst='tt0000001'").fetchall()
+        assert rows == []
+
+    def test_mixed_batch_null_and_normal_categories(self, db):
+        topics = [
+            _topic(1, yes=3, no=0, category="Violence"),
+            _null_category_topic(2, yes=2, no=0),
+        ]
+        result = DDDLookupResult(DDD_LOOKUP_MATCHED, 42, _ddd_media(topics))
+        stored = persist_title_ddd_result(db, "tt0000001", result)
+        assert stored == 2
+        rows = {r["topic_id"]: r["category"] for r in db.execute("SELECT topic_id, category FROM title_triggers WHERE tconst='tt0000001'")}
+        assert rows == {1: "Violence", 2: ""}
+
+    def test_atomicity_preserved_on_unrelated_later_error(self, db):
+        # Test F -- rollback semantics must remain intact when a null-
+        # category topic is processed successfully but a LATER,
+        # genuinely unrelated topic in the same batch fails. Uses a
+        # real SQLite trigger (same technique as TestPersistAtomicity
+        # above), not a mock, so the failure is indistinguishable from
+        # a real constraint/IO error to persist_title_ddd_result.
+        apply_ddd_attempts_schema(db)
+        db.execute(
+            "INSERT INTO title_triggers (tconst, topic_id, category, topic_name, "
+            "yes_votes, no_votes, result) VALUES ('tt0000001', 999, 'Stale', 'stale', 5, 0, 'yes')"
+        )
+        db.commit()
+        from pipeline.ddd_attempts import record_attempt
+        record_attempt(db, "tt0000001", DDD_MATCHED)
+        db.commit()
+
+        topics = [_null_category_topic(1, yes=3, no=0), _topic(2, yes=2, no=0)]
+        result = DDDLookupResult(DDD_LOOKUP_MATCHED, 42, _ddd_media(topics))
+
+        db.execute("""
+            CREATE TRIGGER trg_fail_topic_2 BEFORE INSERT ON title_triggers
+            WHEN NEW.topic_id = 2
+            BEGIN
+                SELECT RAISE(ABORT, 'simulated unrelated write failure');
+            END
+        """)
+        db.commit()
+
+        with pytest.raises(sqlite3.IntegrityError):
+            persist_title_ddd_result(db, "tt0000001", result)
+
+        # Prior state fully preserved -- the null-category topic's own
+        # successful insert (topic_id=1) never leaks out despite
+        # happening before the later, unrelated failure.
+        rows = list(db.execute("SELECT * FROM title_triggers WHERE tconst='tt0000001'"))
+        assert len(rows) == 1
+        assert rows[0]["topic_id"] == 999
+        assert attempt_state(db, "tt0000001") == DDD_MATCHED

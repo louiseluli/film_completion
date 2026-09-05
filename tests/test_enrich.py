@@ -561,6 +561,30 @@ class TestEnrichPersonForceOverwriteGuard:
         assert row["biography"] == "A celebrated filmmaker."
 
 
+class TestEnrichTitleNullTopicCategory:
+    """Regression coverage for the Batch 11 production crash, fixed
+    consistently in this function's own inline DDD block too (order
+    Batch 11A sec 7): TopicCategory explicitly null (not merely absent)
+    crashed item.get('TopicCategory', {}).get('name', '')."""
+
+    def test_null_topiccategory_does_not_crash_enrich_title(self, enrich_db):
+        ddd_data = {"topicItemStats": [{
+            "TopicId": 1, "yesSum": 3, "noSum": 0,
+            "TopicCategory": None, "doesName": "Someone dies", "slug": "someone-dies", "comment": "",
+        }]}
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),
+            mock.patch.object(enrich, "tmdb_movie_detail", return_value=_tmdb_detail(999)),
+            mock.patch.object(enrich, "ddd_find_by_imdb", return_value=ddd_data),
+        ):
+            result = enrich.enrich_title(enrich_db, "tt0000001")  # must not raise
+
+        assert result is not None
+        row = enrich_db.execute("SELECT category, result FROM title_triggers WHERE tconst='tt0000001'").fetchone()
+        assert row["category"] == ""
+        assert row["result"] == "yes"
+
+
 class TestDddFindByImdbYearDisambiguation:
     """Regression coverage for: the fallback (no exact imdbId match) used to
     return the *first* "Movie" search result unconditionally, risking a
