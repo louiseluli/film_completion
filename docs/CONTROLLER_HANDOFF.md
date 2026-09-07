@@ -3788,6 +3788,112 @@ production DB (§14.4) are the durable restart basis.
 
 ---
 
+### Batch 11 — 100K stable-lane acquisition wave
+Controller verdict: BATCH 11 DATA CLEAN — STABLE-SOURCE RETRIES REMAIN
+(3 persistent TMDB full-detail 404s; Cinemorgue side-lane backlog
+8,481). Functionally 99,997/100,000 stable-lane complete. First wave
+built on the stable-lane/fragile-lane split adopted in §16.5 — TMDB
+identity + TMDB full detail + DDD + Wikidata as one continuous 100K
+run, Cinemorgue decoupled into bounded side-lane windows.
+
+**Cohort.** 100,000 titles, coverage-selected via `pipeline.coverage`
+(NOT manifest-union membership — Batch 10 proved that incomplete),
+82,700 movie/17,300 tvMovie exactly on target, zero deviations. 5,556
+partial-state titles included as legitimate candidates; 4 carried
+debts (`tt15739804`, the 2 Batch-10 persistent 404s, `tt0056982`)
+explicitly excluded. Cohort SHA
+`91f1c6b3f3d4c15604b740be8c3f5e03f6b2d202da6a22b14ba42d21ce21fbf3`.
+
+**Stable-lane results (all 100,000 titles accounted for):**
+- TMDB identity: 100,000/100,000 — 43,314 matched, 51,180 no-match,
+  5,506 cache-skipped, zero unresolved failures.
+- TMDB full detail: 99,997/100,000 — 48,582 success, 235 cache-skipped,
+  51,180 correctly ineligible, **3 new persistent 404s** carried as
+  debt (not retried within the wave).
+- DDD: 100,000/100,000 — 39,882 matched, 60,118 no-match, zero
+  remaining failures (see incident below).
+- Wikidata: 100,000/100,000, zero park — 21,133 with-data, 5,485
+  empty, 73,382 not-applicable. **829 total HTTP requests, 36×429s,
+  ~258s total backoff, 1.7h runtime** — the Batch 10.1 request-fanout
+  fix validated decisively at double the prior scale (Batch 10.1's own
+  recovery needed ~450 requests for half as many titles under a much
+  worse rate-limit regime).
+
+**DDD `TopicCategory: null` production defect (found and fixed live).**
+`persist_title_ddd_result` (bulk path) and `enrich_title()`'s old
+inline DDD block both crashed with `AttributeError` on
+`item.get("TopicCategory", {}).get("name", "")` whenever DDD's API
+returned `"TopicCategory": null` explicitly — `dict.get(key, default)`
+only falls back when the *key* is absent, not when its value is
+`None`. Found after 33,204 titles had processed cleanly across this
+program's entire DDD history; characterizing the 33 interrupted
+titles found **14/33 (42%) with this exact shape** — a real, current
+API pattern, not a rare fluke. Per the standing rule, production was
+stopped immediately rather than patched silently: DB safety was
+verified first (the crashing title's transaction rolled back
+completely via the function's existing try/except/rollback — zero
+orphaned `title_triggers` rows, zero partial `title_ddd_attempts`
+rows, `quick_check: ok`), then the defect was characterized and
+reported for controller authorization. Fixed with
+`(item.get("TopicCategory") or {}).get("name", "")`, applied
+consistently to both occurrences (a whitespace mismatch meant the
+first attempt landed on only one — caught before commit). 8 new
+regression tests (7 in `tests/test_enrich_ddd.py`, 1 in
+`tests/test_enrich.py`): normal object, absent key, explicit null,
+signal-bearing null-category topic still persisted (with an empty
+category label, never discarded), zero-signal null-category topic
+still pruned by the existing sparse predicate, mixed batch, and
+atomicity preserved when a *later* unrelated topic fails. Full suite
+1,585 → 1,593 passing. Validated live: 5 of the original culprit
+titles reprocessed with zero exceptions, then all 33 originally-
+interrupted titles reprocessed as a batch (14 matched, 19 no-match,
+zero failures, hygiene CLEAN) before the full DDD phase resumed.
+Committed at `0d1ed9a`.
+
+Separately, the *first* DDD stop that day (74 consecutive failures)
+was a transient local DNS resolution failure
+(`NameResolutionError: Failed to resolve 'www.doesthedogdie.com'`),
+confirmed resolved via direct `nslookup`/`curl` before resuming — not
+a DDD or code defect, and explicitly not treated as evidence DDD needs
+new rate-limit engineering.
+
+**Cinemorgue bounded side-lane windows** (8,000-title/3h cap,
+max_workers=2, ≥8h cooldown between windows, priority = the existing
+Batch-10 backlog): Window 1 — 400/8,000 processed, parked after an
+acute 20%-failure-rate spike (611s). Window 2 — 7,200/8,000 processed,
+**fully healthy throughout**, clean stop at the 3h time cap (the
+strongest validation yet of the bounded-window strategy — stopping
+before the provider gets a chance to degrade, rather than waiting for
+a failure). Window 3 — 300/8,000 processed, parked after another
+sudden 23%-failure spike (616s). Batch-10 backlog: 16,338 → **8,481
+remaining**. Cinemorgue continues to show the identical sudden-
+lockout-after-healthy-sustained-run pattern (now 5 separate incidents
+across Batches 9/10/10.1/11) — a real, recurring provider-side ceiling
+this program cannot fix, only contain via the bounded-window design.
+
+**Global coverage after Batch 11** (`pipeline.coverage`, full
+892,060-title catalog):
+```
+                            before Batch 11   after Batch 11
+TMDB identity complete:         140,260          234,754
+TMDB full detail complete:       98,437          198,199
+DDD complete:                    98,080          197,805
+Wikidata complete/applicable:    96,001          196,001
+Cinemorgue complete:             79,664           87,521
+Fully covered (all 5):           79,660           87,517
+```
+
+Protected state confirmed unchanged throughout: `watched=2347`,
+`title_genres=19,128,130`, `genre_mapping=690`, TMDB contradictions=0,
+feature builds unchanged, 100K-cohort canonical and title_genres
+fingerprints both unchanged. `quick_check: ok`. Zero DB handles at
+close. Commits this wave: `0d1ed9a` (the DDD fix; no separate
+feature/perf commit was needed — Batch 11 reused the exact tracked
+runner and fixes from Batch 10/10.1 without modification, per the
+controller's explicit "no new engineering detour" instruction).
+
+---
+
 ## 15. Full-Catalog Acquisition Program — Current State through Batch 9.1
 ### Updated 2026-08-30
 ### Superseded by §16 (through Batch 10.1) — kept for history, not the restart basis
@@ -3934,6 +4040,7 @@ production DB (§15.4) are the durable restart basis.
 
 ## 16. Full-Catalog Acquisition Program — Current State through Batch 10.1
 ### Updated 2026-09-03
+### Superseded by §17 (through Batch 11) — kept for history, not the restart basis
 
 This section supersedes §15. Everything in §13.1–§13.9 and §14.2/§14.6
 remains accurate and is not repeated here.
@@ -4051,4 +4158,118 @@ Do NOT, at this checkpoint:
 `scratchpad/full_catalog_enrichment/` remains session-specific,
 gitignored evidence — useful forensically, never the restart source of
 truth. This document, the committed code at §16.1's HEAD, and the live
+production DB are the durable restart basis.
+
+---
+
+## 17. Full-Catalog Acquisition Program — Current State through Batch 11
+### Updated 2026-09-06
+
+This section supersedes §16. Everything in §13.1–§13.9, §14.2/§14.6,
+and §16.5 (the stable-lane/fragile-lane architecture) remains accurate
+and is not repeated here.
+
+#### 17.1 Current code checkpoint
+
+```
+HEAD:      0d1ed9af6e4a5dcfa964a949cee18f4f5eeaa6a9
+Subject:   fix: handle null DDD topic categories
+Parent:    f77996d847b607906c21a692392e2b02e575ac6a (docs sync through fragile-source recovery)
+Working tree: clean
+data/ status: clean
+origin/main...HEAD: 0 behind / 49 ahead
+```
+
+Changed since §16.1: `pipeline/enrich.py` (null-safe `TopicCategory`
+access in both `persist_title_ddd_result` and `enrich_title`'s inline
+DDD block), plus 2 test files (1,593 passing). No changes to
+`pipeline/full_catalog_acquisition.py`, `pipeline/degradation_guard.py`,
+or `pipeline/coverage.py` — Batch 11 reused all of it unmodified,
+consistent with the controller's "no new engineering detour, only stop
+for a new measured defect" instruction.
+
+#### 17.2 Catalog identity (unchanged)
+
+```
+movie-catalog@1
+count: 892,060  movie: 738,137  tvMovie: 153,923
+SHA256: 2f19eb2420f8bd0aad3ca6366d577549ea18d1e66726c878a154c3b8a00d63c9
+```
+
+#### 17.3 Global acquisition coverage (authoritative metric)
+
+Manifest-union accounting remains retired. As of this checkpoint,
+before the fresh Batch-12 baseline recompute:
+
+```
+total titles (movie/tvMovie):     892,060
+TMDB identity complete:           234,754
+TMDB full detail complete:        198,199
+DDD complete:                     197,805
+Cinemorgue complete:               87,521
+Wikidata complete/applicable:     196,001
+fully covered across all 5:        87,517
+```
+
+#### 17.4 Batch 11 summary (see §12 log entry above for full detail)
+
+100,000-title stable-lane wave, coverage-selected. TMDB identity +
+TMDB full detail (except 3 new persistent 404s) + DDD: complete for
+99,997/100,000. Wikidata: 100,000/100,000, zero park, 829 total HTTP
+requests — decisive validation of the Batch 10.1 request-fanout fix at
+2x scale. A real, previously-unseen DDD defect
+(`TopicCategory: null` crashing an unsafe `.get()` chain) was found
+live, characterized, authorized, fixed consistently in both call
+sites, tested (8 new tests), and validated live before resuming —
+committed at `0d1ed9a`. Cinemorgue's bounded-window side lane ran 3
+windows (1 fully healthy to its 3h cap, 2 parked quickly on acute
+lockouts), reducing the Batch-10 backlog from 16,338 to 8,481 — this
+program's 5th independent sudden-lockout-after-healthy-run incident
+for that source specifically.
+
+#### 17.5 Stable lane / fragile lane architecture (validated at 100K, unchanged)
+
+Batch 11 is the first wave built entirely on the split adopted in
+§16.5. It held cleanly at double Batch 10's scale: stable-lane
+completion reached 99.997% in one continuous run, and the Cinemorgue
+side lane correctly contained three separate degradation events to
+well under an hour each, never blocking stable-lane progress. No
+change to the architecture is authorized or needed at this checkpoint.
+
+#### 17.6 Exact next authorized work: Batch 12 — 200K stable-lane acquisition
+
+**This is the only currently authorized next work**, conditional on
+Batch 11.1 closeout (this docs sync, Batch-11 rollback retirement, a
+fresh coverage baseline) completing first. 200,000-title cohort,
+coverage-selected (target 165,400 movie/34,600 tvMovie), excluding all
+carried debts (`tt15739804`, `tt0056982` if still unresolved, the 2
+Batch-10 persistent 404s, the 3 Batch-11 persistent 404s). Same
+sequential stable lane (TMDB identity → TMDB full detail → DDD →
+Wikidata optimized), same reusable runner and fixes, no new
+engineering. Cinemorgue's bounded side lane continues unchanged (still
+8,000-title/3h cap, still max_workers=2 — explicitly does NOT scale
+with cohort size), working down the 8,481-title Batch-10 backlog
+first. Full detail in the Batch-12 order.
+
+Do NOT, at this checkpoint:
+- start a 300K wave or a second 200K wave before this one is accepted
+- redesign TMDB, DDD concurrency, Wikidata batching, coverage
+  selection, the degradation guard, or the one-writer architecture —
+  only stop for a genuinely new measured implementation defect
+- increase Cinemorgue's window cap (8,000 titles / 3h / max_workers=2)
+  regardless of stable-lane scale
+- activate Shadow, build features, rebuild taste/watch2vec/nn_embedding,
+  or change recommendation weights
+- project `title_genres` or populate `genre_mapping`
+- compact historical dense DDD rows
+- retry `tt15739804`, `tt0056982`, or any of the 5 persistent TMDB
+  full-detail 404s outside an explicit, separately-authorized retry
+  policy
+- push to any remote
+
+#### 17.7 Durability note (unchanged from §13.15/§14.8/§15.8/§16.8)
+
+`scratchpad/full_catalog_enrichment/` remains session-specific,
+gitignored evidence — useful forensically, never the restart source of
+truth. This document, the committed code at §17.1's HEAD, and the live
 production DB are the durable restart basis.
