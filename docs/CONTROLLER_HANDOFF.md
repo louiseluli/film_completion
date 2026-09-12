@@ -3894,6 +3894,92 @@ controller's explicit "no new engineering detour" instruction).
 
 ---
 
+### Batch 12 — 200K stable-lane acquisition wave
+Controller verdict: BATCH 12 DATA CLEAN — STABLE-SOURCE RETRIES
+REMAIN (12 new persistent TMDB full-detail 404s; cumulative carried
+debt 19 titles). 199,988/200,000 (99.994%) stable-lane complete. No
+code changes needed — reused the exact tracked runner and fixes from
+Batch 11 unmodified, per the controller's "no new engineering detour"
+instruction. HEAD unchanged through the wave (`0d1ed9a`) until this
+docs commit.
+
+**Cohort.** 200,000 titles, coverage-selected (NOT manifest-union),
+165,400 movie/34,600 tvMovie exactly on target, zero deviations.
+11,174 partial-state titles included as legitimate candidates. Cohort
+SHA `c12afc614957f5076101e843ee9feac153de96d70efc4642ddbb106faf66b977`.
+7 pre-existing carried debts excluded from selection.
+
+**Stable-lane results (all 200,000 titles accounted for each phase):**
+- TMDB identity: 200,000/200,000 — 87,477 matched, 101,349 no-match,
+  11,071 cache-skipped matched, 103 cache-skipped no-match, zero
+  unresolved failures. Runtime 109,895s (30.5h).
+- TMDB full detail: 98,018 eligible — 98,006 success, 530
+  already-`full_enriched` cache-skips (independently verified live,
+  all 530 confirmed genuinely pre-existing), 101,452 correctly
+  ineligible, **12 new persistent 404s** carried as debt. Runtime
+  141,603s (39.3h).
+- DDD: 200,000/200,000 — 79,769 matched, 119,733 no-match, 498
+  cache-skipped, zero remaining failures. **Zero recurrence of the
+  Batch 11 `TopicCategory: null` defect** — all 100/100 chunk hygiene
+  checkpoints CLEAN, zero `AttributeError`/`Traceback` in the full
+  run log, confirming the `0d1ed9a` fix holds at 2x the scale it was
+  first found and fixed at. Runtime 131,386s (36.5h).
+- Wikidata: 200,000/200,000, zero park — 42,241 with-data, 11,192
+  empty, 146,567 not-applicable. **1,659 total HTTP requests (0.0083
+  requests/title, identical rate to Batch 11), 99×429s, 2,196s total
+  backoff, 100/100 chunks guard-verdict `healthy`.** Runtime 12,018s
+  (3.3h) — the fastest of any stable-lane phase by an order of
+  magnitude, continuing to validate the Batch 10.1 request-fanout fix
+  decisively.
+
+**Cinemorgue bounded side-lane, 3 windows (8,000-title/3h cap,
+max_workers=2, health-gated, ≥8h cooldown honored — 36-50h actual
+gaps observed, well past the floor):** Window 4 — 8,000/8,000, fully
+healthy, queue exhausted (Batch-10 backlog only). Window 5 —
+8,000/8,000, fully healthy, queue exhausted (cleared the final 481
+Batch-10 backlog titles + 7,519 coverage-based spillover). Window 6 —
+7,400/8,000, fully healthy, clean stop at the 3h cap (pure
+coverage-based spillover, backlog already zero). **All three windows
+ran with zero degradation and zero parks** — a marked change from
+every prior wave's Cinemorgue behavior, attributable to consistently
+honoring the full cooldown interval rather than relaunching soon
+after a park. **The entire original 29,601-title Batch-10 Cinemorgue
+backlog reached exactly 0** after Window 5, confirmed by live query
+before Window 6 launched.
+
+**Global coverage after Batch 12** (`pipeline.coverage`, full
+892,060-title catalog):
+```
+                            before Batch 12   after Batch 12
+TMDB identity complete:         234,754          423,580
+TMDB full detail complete:      198,199          397,554
+DDD complete:                   197,805          397,307
+Wikidata complete/applicable:   196,001          395,997
+Cinemorgue complete:             87,521          110,921
+Fully covered (all 5):           87,517          110,917
+```
+**Stable-lane fully covered (4 sources, excluding Cinemorgue):
+395,983 / 892,060 (44.4%)** — computed read-only in scratch per the
+controller's explicit note that `pipeline.coverage` need not be
+modified just for this metric; now the primary program-completion
+signal going forward.
+
+Protected state confirmed unchanged throughout: `watched=2347`,
+`title_genres=19,128,130`, `genre_mapping=690`, TMDB contradictions=0,
+feature builds unchanged, 200K-cohort canonical and title_genres
+fingerprints both unchanged. `quick_check: ok` (389.6s). Zero DB
+handles at close. Full suite: 1,593 passed (unchanged baseline — no
+code committed this wave). Database growth: ~622 MiB for 200,000
+titles across 4 sources (~3.1 KB/title). Batch-11 rollback
+(`pre_batch_11_0d7c465.db`) retired after acceptance; Batch-12
+rollback (`pre_batch_12_0d1ed9a.db`) retained pending controller
+review of this closeout.
+
+Full per-field reconstruction retained at
+`scratchpad/full_catalog_enrichment/batch_12/BATCH_12_FINAL_REPORT.md`.
+
+---
+
 ## 15. Full-Catalog Acquisition Program — Current State through Batch 9.1
 ### Updated 2026-08-30
 ### Superseded by §16 (through Batch 10.1) — kept for history, not the restart basis
@@ -4164,6 +4250,7 @@ production DB are the durable restart basis.
 
 ## 17. Full-Catalog Acquisition Program — Current State through Batch 11
 ### Updated 2026-09-06
+### Superseded by §18 (through Batch 12) — kept for history, not the restart basis
 
 This section supersedes §16. Everything in §13.1–§13.9, §14.2/§14.6,
 and §16.5 (the stable-lane/fragile-lane architecture) remains accurate
@@ -4272,4 +4359,111 @@ Do NOT, at this checkpoint:
 `scratchpad/full_catalog_enrichment/` remains session-specific,
 gitignored evidence — useful forensically, never the restart source of
 truth. This document, the committed code at §17.1's HEAD, and the live
+production DB are the durable restart basis.
+
+---
+
+## 18. Full-Catalog Acquisition Program — Current State through Batch 12
+### Updated 2026-09-12
+
+This section supersedes §17. Everything in §13.1–§13.9, §14.2/§14.6,
+and §16.5 (the stable-lane/fragile-lane architecture) remains accurate
+and is not repeated here.
+
+#### 18.1 Current code checkpoint
+
+```
+HEAD:      (this docs commit, parent 0d1ed9af6e4a5dcfa964a949cee18f4f5eeaa6a9)
+Subject:   docs: sync handoff through 200k stable-lane wave
+Working tree: clean
+data/ status: clean
+```
+
+No code changed during Batch 12 — it reused the exact tracked runner
+and fixes from Batch 11 (`0d1ed9a`) unmodified, per the controller's
+"no new engineering detour" instruction. Full suite: 1,593 passed
+(unchanged baseline).
+
+#### 18.2 Catalog identity (unchanged)
+
+```
+movie-catalog@1
+count: 892,060  movie: 738,137  tvMovie: 153,923
+SHA256: 2f19eb2420f8bd0aad3ca6366d577549ea18d1e66726c878a154c3b8a00d63c9
+```
+
+#### 18.3 Global acquisition coverage (authoritative metric)
+
+```
+total titles (movie/tvMovie):     892,060
+TMDB identity complete:           423,580
+TMDB full detail complete:        397,554
+DDD complete:                     397,307
+Cinemorgue complete:              110,921
+Wikidata complete/applicable:     395,997
+fully covered across all 5:       110,917
+stable-lane fully covered (4):    395,983  (44.4% of catalog)
+```
+
+#### 18.4 Batch 12 summary (see §12 log entry above for full detail)
+
+200,000-title stable-lane wave, coverage-selected, zero code changes.
+Stable lane 199,988/200,000 (99.994%) complete — 12 new persistent
+TMDB full-detail 404s. DDD's `TopicCategory: null` defect (fixed at
+`0d1ed9a` in Batch 11) showed zero recurrence across the full 200,000
+titles. Wikidata: 1,659 total HTTP requests, zero park, 100/100
+chunks healthy — the request-fanout fix continues to hold cleanly at
+scale. Cinemorgue's 3 bounded windows all ran with **zero
+degradation, zero parks** (a first for this program), clearing the
+entire original 29,601-title Batch-10 backlog to 0.
+
+#### 18.5 Cumulative carried-debt inventory (19 titles)
+
+TMDB full-detail debts (18): `tt15739804` (Batch 5); `tt6505126`,
+`tt9716208` (Batch 10); `tt15736658`, `tt0105300`, `tt0129009` (Batch
+11); `tt0227269`, `tt0074187`, `tt35142220`, `tt11680698`,
+`tt0414322`, `tt20114364`, `tt1020553`, `tt0361933`, `tt6244196`,
+`tt6284550`, `tt1524588`, `tt31285667` (Batch 12).
+
+Wikidata debt (1): `tt0056982` (Batch 9/9.1).
+
+None retried within any wave since discovery; no terminal-state/retry
+policy has been decided for any of them.
+
+#### 18.6 Stable lane / fragile lane architecture (validated at 200K)
+
+Batch 12 is the second wave on the §16.5 split and the first to show
+Cinemorgue behaving with **zero degradation across all three of its
+windows** — directly attributable to consistently honoring the full
+≥8h cooldown (actual gaps observed: 36-50h) rather than relaunching
+soon after a park, as earlier batches sometimes did under schedule
+pressure. No architecture change is needed or authorized.
+
+#### 18.7 Exact next authorized work: remaining-catalog preflight only
+
+The controller has authorized a **read-only preflight** for a
+possible final stable-lane job covering the remaining catalog —
+manifest generation and read-only SQL analysis only. Provider
+requests, production writes, a new rollback clone, new acquisition
+scripts, and Batch 13 execution are explicitly NOT yet authorized.
+See `scratchpad/full_catalog_enrichment/batch_13/` (if created) for
+the preflight evidence once produced.
+
+Do NOT, at this checkpoint:
+- start Batch 13 or any further acquisition wave
+- run another Cinemorgue window
+- create a new rollback clone
+- activate Shadow, build features, rebuild taste/watch2vec/nn_embedding,
+  or change recommendation weights
+- project `title_genres` or populate `genre_mapping`
+- compact historical dense DDD rows
+- retry any of the 19 carried-debt titles outside an explicit,
+  separately-authorized retry policy
+- push to any remote
+
+#### 18.8 Durability note (unchanged from §13.15/§14.8/§15.8/§16.8/§17.7)
+
+`scratchpad/full_catalog_enrichment/` remains session-specific,
+gitignored evidence — useful forensically, never the restart source of
+truth. This document, the committed code at §18.1's HEAD, and the live
 production DB are the durable restart basis.
