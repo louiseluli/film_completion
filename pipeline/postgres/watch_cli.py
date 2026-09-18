@@ -138,6 +138,95 @@ def cmd_history(args):
               f"(completed {completed_at}){rating_str}")
 
 
+def _print_parsed(parsed):
+    print("Parsed interpretation:")
+    for field_name in ("overall_response", "engagement", "more_like_this", "rewatch_intent", "recommendation_intent"):
+        value = getattr(parsed, field_name)
+        if value:
+            print(f"  {field_name}: {value}")
+    for dimension, tag, stance in parsed.tags:
+        print(f"  tag: {dimension}/{tag} ({stance})")
+    if parsed.unmatched_hint:
+        print(f"  note: {parsed.unmatched_hint}")
+
+
+def cmd_react(args):
+    from pipeline.postgres.watch_reactions import parse_natural_language_reaction, record_reaction
+
+    conn = _connect()
+    cur = conn.cursor()
+    cur.execute("SELECT user_id, tconst FROM personal.watch_sessions WHERE session_id=%s", (args.session_id,))
+    row = cur.fetchone()
+    if row is None:
+        print(f"No session {args.session_id}", file=sys.stderr)
+        sys.exit(1)
+    user_id, tconst = row
+
+    tags = []
+    if args.text:
+        parsed = parse_natural_language_reaction(args.text)
+        _print_parsed(parsed)
+        if not args.save:
+            print("\n(dry run -- pass --save to store this)")
+            return
+        reaction_id = record_reaction(
+            conn, args.session_id, user_id, tconst,
+            overall_response=parsed.overall_response, engagement=parsed.engagement,
+            more_like_this=parsed.more_like_this, rewatch_intent=parsed.rewatch_intent,
+            recommendation_intent=parsed.recommendation_intent, free_text=args.text, tags=parsed.tags,
+        )
+        print(f"saved reaction {reaction_id}")
+        return
+
+    for raw in args.tag or []:
+        dimension, tag, stance = raw.split(":")
+        tags.append((dimension, tag, stance))
+    reaction_id = record_reaction(
+        conn, args.session_id, user_id, tconst,
+        overall_response=args.overall, engagement=args.engagement, more_like_this=args.more_like_this,
+        rewatch_intent=args.rewatch_intent, recommendation_intent=args.recommendation_intent, tags=tags,
+    )
+    print(f"saved reaction {reaction_id}")
+
+
+def cmd_reaction(args):
+    from pipeline.postgres.watch_reactions import get_reaction_history
+
+    conn = _connect()
+    history = get_reaction_history(conn, DEFAULT_USER_ID, args.tconst)
+    if not history:
+        print("No reaction recorded for this title.")
+        return
+    latest = [r for r in history if r["supersedes_reaction_id"] is None or
+              not any(h["reaction_id"] == r["supersedes_reaction_id"] for h in history)][-1]
+    _print_reaction(latest)
+
+
+def cmd_reaction_history(args):
+    from pipeline.postgres.watch_reactions import get_reaction_history
+
+    conn = _connect()
+    history = get_reaction_history(conn, DEFAULT_USER_ID, args.tconst)
+    if not history:
+        print("No reaction recorded for this title.")
+        return
+    for r in history:
+        superseded_note = f" (supersedes {r['supersedes_reaction_id']})" if r["supersedes_reaction_id"] else ""
+        print(f"-- session {r['session_id']}, reaction {r['reaction_id']}{superseded_note} --")
+        _print_reaction(r)
+
+
+def _print_reaction(r):
+    for field_name in ("overall_response", "engagement", "more_like_this", "rewatch_intent", "recommendation_intent"):
+        if r.get(field_name):
+            print(f"  {field_name}: {r[field_name]}")
+    for tag in r.get("tags", []):
+        custom_note = " [custom]" if tag["is_custom"] else ""
+        print(f"  tag: {tag['dimension']}/{tag['tag']} ({tag['stance']}){custom_note}")
+    if r.get("free_text"):
+        print(f"  original text: {r['free_text']!r}")
+
+
 def main():
     parser = argparse.ArgumentParser(prog="watch")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -177,6 +266,40 @@ def main():
     p = sub.add_parser("history")
     p.add_argument("tconst")
     p.set_defaults(func=cmd_history)
+
+    p = sub.add_parser("react")
+    p.add_argument("session_id", type=int)
+    p.add_argument("--text", type=str, default=None, help="natural-language reaction, parsed for confirmation")
+    p.add_argument("--save", action="store_true", help="actually store a --text reaction (otherwise dry run)")
+    p.add_argument("--overall", choices=[
+        "new_favorite", "loved_it", "enjoyed_it", "admired_more_than_enjoyed", "mixed_feelings",
+        "interesting_not_for_me", "disliked_it", "need_time_to_process", "unfair_to_judge",
+    ], default=None)
+    p.add_argument("--engagement", choices=[
+        "completely_absorbed", "consistently_engaged", "engaged_in_parts",
+        "struggled_to_stay_interested", "bored", "stopped_watching",
+    ], default=None)
+    p.add_argument("--more-like-this", dest="more_like_this", choices=[
+        "yes_very_similar", "yes_certain_aspects", "maybe_right_mood", "no", "actively_avoid_similar",
+    ], default=None)
+    p.add_argument("--rewatch-intent", dest="rewatch_intent", choices=[
+        "rewatch_soon", "rewatch_someday", "rewatch_with_someone", "worth_seeing_once",
+        "would_not_rewatch", "never_again",
+    ], default=None)
+    p.add_argument("--recommendation-intent", dest="recommendation_intent", choices=[
+        "recommend_enthusiastically", "recommend_to_right_person", "recommend_with_caveats",
+        "would_not_recommend", "not_sure_yet",
+    ], default=None)
+    p.add_argument("--tag", action="append", metavar="dimension:tag:stance", default=None)
+    p.set_defaults(func=cmd_react)
+
+    p = sub.add_parser("reaction")
+    p.add_argument("tconst")
+    p.set_defaults(func=cmd_reaction)
+
+    p = sub.add_parser("reaction-history")
+    p.add_argument("tconst")
+    p.set_defaults(func=cmd_reaction_history)
 
     args = parser.parse_args()
     args.func(args)
