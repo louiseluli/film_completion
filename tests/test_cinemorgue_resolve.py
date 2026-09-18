@@ -139,6 +139,60 @@ class TestResolveActorName:
         result = resolve_actor_name(cur, "Definitely Not A Real Person Xyz123", {})
         assert result is None
 
+    def test_ambiguous_name_resolves_via_cast_overlap_on_the_specific_title(self, pg_conn):
+        # A real, if rare, case: two different people share the exact
+        # same primary_name in core.persons (e.g. two actors both
+        # named "Robert Russell"). A bare name lookup must stay
+        # unresolved (len(rows) > 1), but if exactly ONE of them is
+        # actually credited as cast on THIS specific tconst, that's
+        # real structural evidence -- not a guess from the name alone.
+        cur = pg_conn.cursor()
+        cur.execute(
+            "SELECT primary_name, array_agg(nconst) FROM core.persons GROUP BY primary_name HAVING count(*) > 1",
+        )
+        candidates = cur.fetchall()
+        if not candidates:
+            pytest.skip("no name-colliding persons in this database")
+        for name, nconsts in candidates:
+            cur.execute(
+                "SELECT tconst FROM core.title_principals WHERE nconst = ANY(%s) "
+                "AND category IN ('actor','actress') GROUP BY tconst HAVING count(DISTINCT nconst) = 1",
+                (nconsts,),
+            )
+            title_row = cur.fetchone()
+            if title_row is not None:
+                break
+        else:
+            pytest.skip("no name-colliding pair with a resolvable cast-overlap title")
+        tconst = title_row[0]
+        cur.execute(
+            "SELECT nconst FROM core.title_principals WHERE tconst=%s AND nconst = ANY(%s) LIMIT 1",
+            (tconst, nconsts),
+        )
+        expected_nconst = cur.fetchone()[0]
+
+        assert resolve_actor_name(cur, name, {}) is None   # bare lookup stays ambiguous
+        assert resolve_actor_name(cur, name, {}, tconst=tconst) == expected_nconst
+
+    def test_ambiguous_name_with_no_cast_overlap_stays_unresolved(self, pg_conn):
+        cur = pg_conn.cursor()
+        cur.execute(
+            "SELECT primary_name, array_agg(nconst) FROM core.persons GROUP BY primary_name "
+            "HAVING count(*) > 1 LIMIT 1",
+        )
+        row = cur.fetchone()
+        if row is None:
+            pytest.skip("no name-colliding persons in this database")
+        name, nconsts = row
+        cur.execute(
+            "SELECT tconst FROM core.titles WHERE NOT EXISTS "
+            "(SELECT 1 FROM core.title_principals pr WHERE pr.tconst = core.titles.tconst "
+            "AND pr.nconst = ANY(%s)) LIMIT 1",
+            (nconsts,),
+        )
+        tconst = cur.fetchone()[0]
+        assert resolve_actor_name(cur, name, {}, tconst=tconst) is None
+
 
 @requires_pg
 class TestResolveClaimTitle:

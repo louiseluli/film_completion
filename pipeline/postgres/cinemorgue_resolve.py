@@ -14,9 +14,14 @@ Resolution order, most to least reliable:
      first check whether that exact Cinemorgue page title already has
      a resolved person_matches row (ties a title-page claim to the
      SAME identity as that actor's own person page, rather than
-     re-deriving it from a second, independent name lookup); only
-     falls back to a direct core.persons.primary_name lookup if no
-     such Cinemorgue person page/match exists yet.
+     re-deriving it from a second, independent name lookup); then a
+     direct core.persons.primary_name lookup, but ONLY if it's
+     unambiguous (exactly one person with that name in the whole
+     cohort); if that name collides across multiple people, narrow by
+     cast overlap -- exactly one of the name-colliding candidates
+     credited as actor/actress on THIS specific tconst in
+     core.title_principals -- never by name alone. Two or zero cast-
+     overlap hits stays unresolved.
 """
 from __future__ import annotations
 
@@ -127,21 +132,38 @@ def resolve_title_page(cur, source_page_id: int, page_title: str, raw_wikitext: 
     return match
 
 
-def resolve_actor_name(cur, actor_name: str, resolved_person_pages: dict[str, str]) -> str | None:
+def resolve_actor_name(
+    cur, actor_name: str, resolved_person_pages: dict[str, str], tconst: str | None = None,
+) -> str | None:
     """actor_name is the (unresolved) actor string from a title-page
     claim. resolved_person_pages maps {cinemorgue page_title: nconst}
     from already-resolved person pages in this batch -- checked first
     so a title-page claim about 'Vincent Price' reuses the SAME
     identity as his own person page rather than a second independent
     lookup. Falls back to an exact core.persons.primary_name match
-    only when no such Cinemorgue person page/match exists; returns
-    None (never guesses) if that's ambiguous or absent too."""
+    only when no such Cinemorgue person page/match exists; if that
+    name collides across MULTIPLE people (a real, if rare, case --
+    e.g. two actors both named "Robert Russell"), narrows by cast
+    overlap: exactly one of the colliding candidates is credited as
+    actor/actress on tconst itself. This is structural evidence (this
+    specific film's own known cast), never a guess from the name
+    alone -- two or zero cast-overlap hits stays unresolved."""
     if actor_name in resolved_person_pages:
         return resolved_person_pages[actor_name]
     cur.execute("SELECT nconst FROM core.persons WHERE primary_name = %s", (actor_name,))
     rows = cur.fetchall()
     if len(rows) == 1:
         return rows[0][0]
+    if len(rows) > 1 and tconst:
+        candidate_nconsts = [r[0] for r in rows]
+        cur.execute(
+            "SELECT DISTINCT nconst FROM core.title_principals WHERE tconst = %s "
+            "AND category IN ('actor', 'actress') AND nconst = ANY(%s)",
+            (tconst, candidate_nconsts),
+        )
+        cast_matches = cur.fetchall()
+        if len(cast_matches) == 1:
+            return cast_matches[0][0]
     return None
 
 

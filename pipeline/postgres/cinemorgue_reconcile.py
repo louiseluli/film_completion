@@ -291,7 +291,7 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
         _store_categories(cur, page_id, wikitext)
         for claim in parse_title_page(wikitext or ""):
             actor_name = claim.counterpart_title_or_actor
-            nconst = resolve_actor_name(cur, actor_name, resolved_person_pages) if actor_name else None
+            nconst = resolve_actor_name(cur, actor_name, resolved_person_pages, tconst) if actor_name else None
             if nconst is None:
                 unresolved_actor_count += 1
                 if actor_name:
