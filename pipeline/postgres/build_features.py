@@ -1,0 +1,321 @@
+"""Tracked feature-vector builder for film_completion_v2's 17-component
+contract (features.title_vectors + features.coverage_masks). Moved
+from the scratchpad prototype -- the vector-construction logic itself
+was not part of the quality-correction phase's criticism (only the
+CLUSTERING step that consumes these vectors was; see
+build_taste_profiles.py), so this is a structural move plus two real
+additions: automatic 'failed' status on exception (previously a crash
+left a stale 'building' row that needed manual deletion before a
+retry), and a handful of pure one-hot builders extracted for direct
+unit testing.
+
+Honest per-title availability, never invented zeros -- see each
+component's mark_unavailable() reason string for why. Never touches
+title_features, never activates a feature store, never changes
+recommender.py.
+"""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+
+
+def one_hot_vector(items: set, index: dict[object, int]) -> list[float]:
+    """Pure multi-hot encoder: given a title's set of category values
+    and a fixed {value: dimension_index} vocabulary, returns the
+    multi-hot vector. Used for imdb_genre_vector, extended_genre_vector,
+    theme_vector, language_vector (singleton set), country_vector."""
+    vec = [0.0] * len(index)
+    for item in items:
+        vec[index[item]] = 1.0
+    return vec
+
+
+def build_vocab_index(values: list) -> dict[object, int]:
+    return {v: i for i, v in enumerate(sorted(values, key=str))}
+
+
+def build_mood_content_vector(topic_idx: dict[str, int], results_by_topic: dict[str, str]) -> list[float]:
+    """DDD mood/content vector for a matched title: 0.5 default for any
+    topic the page didn't cover, overridden per topic actually present."""
+    result_score = {"yes": 1.0, "no": 0.0, "unknown": 0.5, "unclear": 0.5}
+    vec = [0.5] * len(topic_idx)
+    for topic, result in results_by_topic.items():
+        vec[topic_idx[topic]] = result_score.get(result, 0.5)
+    return vec
+
+
+def build_death_content_vector(death_rows: list[tuple[str | None, str]]) -> list[float]:
+    """death_rows: list of (death_sex, source_type) for one matched
+    Cinemorgue title. Dimensions: [total, male, female, unknown_sex,
+    film_sourced, artist_sourced]."""
+    return [
+        float(len(death_rows)),
+        float(sum(1 for s, _ in death_rows if s == "male")),
+        float(sum(1 for s, _ in death_rows if s == "female")),
+        float(sum(1 for s, _ in death_rows if s is None)),
+        float(sum(1 for _, s in death_rows if s == "film")),
+        float(sum(1 for _, s in death_rows if s == "artist")),
+    ]
+
+
+def build_metadata_vector(
+    runtime_minutes: int | None, is_adult: bool, title_type: str, title_type_idx: dict[str, int],
+) -> list[float]:
+    vec = [runtime_minutes if runtime_minutes is not None else 0.0, 1.0 if is_adult else 0.0]
+    vec += [0.0] * len(title_type_idx)
+    vec[2 + title_type_idx[title_type]] = 1.0
+    return vec
+
+
+def build_watched_features(conn, build_id: str, *, sentence_model_name: str,
+                            sentence_model_revision: str, normalize_embeddings: bool) -> dict:
+    """Builds all 17 feature components for every title in core.titles
+    and persists them to features.title_vectors/coverage_masks/
+    title_person_sets, tied to `build_id`. Marks the build 'failed'
+    (with the exception message) rather than leaving a stale 'building'
+    row if anything raises -- a retry can then proceed without a manual
+    DELETE first."""
+    import json
+
+    import psycopg2.extras
+    from sentence_transformers import SentenceTransformer
+
+    cur = conn.cursor()
+    cur.execute("SELECT tconst FROM core.titles ORDER BY tconst")
+    tconsts = [r[0] for r in cur.fetchall()]
+    n = len(tconsts)
+
+    manifest = {
+        "model_name": sentence_model_name, "model_revision": sentence_model_revision,
+        "normalize_embeddings": normalize_embeddings,
+    }
+    cur.execute(
+        "INSERT INTO features.feature_builds (build_id, status, builder_contract_id, manifest) "
+        "VALUES (%s, 'building', 'pg-watched-feature-build@1', %s) "
+        "ON CONFLICT (build_id) DO UPDATE SET status='building', manifest=EXCLUDED.manifest, failure_reason=NULL",
+        (build_id, json.dumps(manifest)),
+    )
+    conn.commit()
+
+    try:
+        vectors, masks = [], []
+
+        def add_vector(t, component, vec):
+            vectors.append((build_id, t, component, vec))
+            masks.append((build_id, t, component, True, None))
+
+        def mark_unavailable(t, component, reason):
+            masks.append((build_id, t, component, False, reason))
+
+        cur.execute("SELECT tconst, genre FROM core.title_genres_imdb")
+        genres_by_t = defaultdict(set)
+        for t, g in cur.fetchall():
+            genres_by_t[t].add(g)
+        imdb_genre_idx = build_vocab_index(sorted({g for gs in genres_by_t.values() for g in gs}))
+        for t in tconsts:
+            gs = genres_by_t.get(t)
+            if gs:
+                add_vector(t, "imdb_genre_vector", one_hot_vector(gs, imdb_genre_idx))
+            else:
+                mark_unavailable(t, "imdb_genre_vector", "no_imdb_genres_listed")
+
+        cur.execute("SELECT tconst, genre FROM enrichment.tmdb_genres")
+        tmdb_g_by_t = defaultdict(set)
+        for t, g in cur.fetchall():
+            tmdb_g_by_t[t].add(("tmdb", g))
+        cur.execute("SELECT tconst, genre_qid FROM enrichment.wikidata_genres")
+        wd_g_by_t = defaultdict(set)
+        for t, q in cur.fetchall():
+            wd_g_by_t[t].add(("wikidata", q))
+        ext_vocab = {k for s in list(tmdb_g_by_t.values()) + list(wd_g_by_t.values()) for k in s}
+        ext_idx = build_vocab_index(sorted(ext_vocab, key=str))
+        for t in tconsts:
+            combined = tmdb_g_by_t.get(t, set()) | wd_g_by_t.get(t, set())
+            if combined:
+                add_vector(t, "extended_genre_vector", one_hot_vector(combined, ext_idx))
+            else:
+                mark_unavailable(t, "extended_genre_vector", "no_tmdb_or_wikidata_genres")
+
+        cur.execute("SELECT tconst, theme_qid FROM enrichment.wikidata_themes")
+        themes_by_t = defaultdict(set)
+        for t, q in cur.fetchall():
+            themes_by_t[t].add(q)
+        theme_idx = build_vocab_index({q for qs in themes_by_t.values() for q in qs})
+        for t in tconsts:
+            ts = themes_by_t.get(t)
+            if ts:
+                add_vector(t, "theme_vector", one_hot_vector(ts, theme_idx))
+            else:
+                mark_unavailable(t, "theme_vector", "no_wikidata_themes")
+
+        for t in tconsts:
+            mark_unavailable(t, "imdb_plot_embedding", "imdb_bulk_files_have_no_plot_field")
+            mark_unavailable(t, "imdb_keyword_vector", "imdb_bulk_files_have_no_keyword_field")
+            mark_unavailable(t, "omdb_text_embedding", "no_omdb_data_acquired")
+
+        cur.execute("SELECT tconst, overview, tagline FROM enrichment.tmdb_detail")
+        text_by_t = {
+            t: " ".join(x for x in (ov, tg) if x) for t, ov, tg in cur.fetchall()
+            if (ov and ov.strip()) or (tg and tg.strip())
+        }
+        model = SentenceTransformer(sentence_model_name, revision=sentence_model_revision)
+        ordered_t = list(text_by_t.keys())
+        embeddings = model.encode(
+            [text_by_t[t] for t in ordered_t], normalize_embeddings=normalize_embeddings, show_progress_bar=False,
+        )
+        emb_by_t = {t: embeddings[i].tolist() for i, t in enumerate(ordered_t)}
+        for t in tconsts:
+            if t in emb_by_t:
+                add_vector(t, "tmdb_text_embedding", emb_by_t[t])
+                add_vector(t, "combined_text_embedding", emb_by_t[t])
+            else:
+                mark_unavailable(t, "tmdb_text_embedding", "no_tmdb_overview_or_tagline")
+                mark_unavailable(t, "combined_text_embedding", "no_text_source_available")
+
+        cur.execute("SELECT tconst, keyword FROM enrichment.tmdb_keywords")
+        kw_pairs = cur.fetchall()
+        top_keywords = [k for k, _ in Counter(k for _, k in kw_pairs).most_common(500)]
+        kw_idx = build_vocab_index(top_keywords)
+        kw_by_t = defaultdict(set)
+        for t, k in kw_pairs:
+            if k in kw_idx:
+                kw_by_t[t].add(k)
+        for t in tconsts:
+            ks = kw_by_t.get(t)
+            if ks:
+                add_vector(t, "enrichment_keyword_vector", one_hot_vector(ks, kw_idx))
+            else:
+                mark_unavailable(t, "enrichment_keyword_vector", "no_tmdb_keywords_in_top_500_vocab")
+
+        cur.execute("SELECT tconst, original_language FROM enrichment.tmdb_detail WHERE original_language IS NOT NULL")
+        lang_by_t = dict(cur.fetchall())
+        lang_idx = build_vocab_index(set(lang_by_t.values()))
+        for t in tconsts:
+            lg = lang_by_t.get(t)
+            if lg:
+                add_vector(t, "language_vector", one_hot_vector({lg}, lang_idx))
+            else:
+                mark_unavailable(t, "language_vector", "no_tmdb_original_language")
+
+        cur.execute("SELECT tconst, origin_country FROM enrichment.tmdb_detail WHERE origin_country IS NOT NULL")
+        country_by_t = {t: oc for t, oc in cur.fetchall() if oc}
+        country_idx = build_vocab_index({c for codes in country_by_t.values() for c in codes})
+        for t in tconsts:
+            codes = country_by_t.get(t)
+            if codes:
+                add_vector(t, "country_vector", one_hot_vector(set(codes), country_idx))
+            else:
+                mark_unavailable(t, "country_vector", "no_tmdb_origin_country")
+
+        cur.execute("SELECT tconst, start_year FROM core.titles")
+        year_by_t = {t: y for t, y in cur.fetchall() if y is not None}
+        decade_idx = build_vocab_index({(y // 10) * 10 for y in year_by_t.values()})
+        for t in tconsts:
+            y = year_by_t.get(t)
+            if y is not None:
+                add_vector(t, "era_vector", one_hot_vector({(y // 10) * 10}, decade_idx))
+            else:
+                mark_unavailable(t, "era_vector", "no_start_year")
+
+        cur.execute("SELECT tconst FROM enrichment.ddd_content WHERE resolution_state = 'matched'")
+        ddd_matched = {r[0] for r in cur.fetchall()}
+        cur.execute("SELECT tconst, topic_name, result FROM enrichment.ddd_triggers")
+        trig_by_t = defaultdict(dict)
+        topics = set()
+        for t, tp, res in cur.fetchall():
+            trig_by_t[t][tp] = res
+            topics.add(tp)
+        topic_idx = build_vocab_index(topics)
+        for t in tconsts:
+            if t in ddd_matched:
+                add_vector(t, "mood_content_vector", build_mood_content_vector(topic_idx, trig_by_t.get(t, {})))
+            else:
+                mark_unavailable(t, "mood_content_vector", "ddd_not_matched")
+
+        cur.execute("SELECT tconst FROM enrichment.cinemorgue_status WHERE resolution_state = 'matched'")
+        cm_matched = {r[0] for r in cur.fetchall()}
+        cur.execute("SELECT tconst, death_sex, source_type FROM enrichment.cinemorgue_deaths")
+        deaths_by_t = defaultdict(list)
+        for t, sex, stype in cur.fetchall():
+            deaths_by_t[t].append((sex, stype))
+        for t in tconsts:
+            if t in cm_matched:
+                add_vector(t, "death_content_vector", build_death_content_vector(deaths_by_t.get(t, [])))
+            else:
+                mark_unavailable(t, "death_content_vector", "cinemorgue_not_matched_or_not_yet_processed")
+
+        cur.execute("SELECT tconst, average_rating, num_votes FROM core.ratings")
+        imdb_rating_by_t = {t: (r, v) for t, r, v in cur.fetchall()}
+        cur.execute("SELECT tconst, vote_average, vote_count, popularity FROM enrichment.tmdb_detail")
+        tmdb_rating_by_t = {t: (va, vc, pop) for t, va, vc, pop in cur.fetchall()}
+        for t in tconsts:
+            ir, tr = imdb_rating_by_t.get(t), tmdb_rating_by_t.get(t)
+            if ir or tr:
+                add_vector(t, "quality_vector", [
+                    ir[0] if ir else 0.0, float(ir[1]) if ir else 0.0,
+                    tr[0] if tr and tr[0] is not None else 0.0,
+                    float(tr[1]) if tr and tr[1] is not None else 0.0,
+                    tr[2] if tr and tr[2] is not None else 0.0,
+                ])
+            else:
+                mark_unavailable(t, "quality_vector", "no_imdb_or_tmdb_rating")
+
+        cur.execute("SELECT tconst, result FROM enrichment.wikidata_awards")
+        awards_by_t = defaultdict(Counter)
+        for t, res in cur.fetchall():
+            awards_by_t[t][res] += 1
+        for t in tconsts:
+            c = awards_by_t.get(t)
+            if c:
+                add_vector(t, "awards_vector", [float(c.get("won", 0)), float(c.get("nominated", 0))])
+            else:
+                mark_unavailable(t, "awards_vector", "no_wikidata_awards_recorded")
+
+        cur.execute("SELECT tconst, runtime_minutes, is_adult, title_type FROM core.titles")
+        meta_by_t = {t: (rt, adult, tt) for t, rt, adult, tt in cur.fetchall()}
+        title_type_idx = build_vocab_index({tt for _, _, tt in meta_by_t.values()})
+        for t in tconsts:
+            rt, adult, tt = meta_by_t[t]
+            add_vector(t, "metadata_vector", build_metadata_vector(rt, adult, tt, title_type_idx))
+
+        for i in range(0, len(vectors), 500):
+            psycopg2.extras.execute_values(
+                cur, "INSERT INTO features.title_vectors (build_id, tconst, component, vector) VALUES %s "
+                "ON CONFLICT (build_id, tconst, component) DO UPDATE SET vector=EXCLUDED.vector",
+                vectors[i:i + 500],
+            )
+        for i in range(0, len(masks), 2000):
+            psycopg2.extras.execute_values(
+                cur, "INSERT INTO features.coverage_masks (build_id, tconst, component, available, reason) "
+                "VALUES %s ON CONFLICT (build_id, tconst, component) DO UPDATE SET available=EXCLUDED.available, "
+                "reason=EXCLUDED.reason", masks[i:i + 2000],
+            )
+
+        person_rows = []
+        cur.execute("SELECT tconst, nconst, role FROM core.title_crew_members")
+        for t, nc, role in cur.fetchall():
+            person_rows.append((build_id, t, role, nc))
+        cur.execute("SELECT tconst, nconst FROM core.title_principals WHERE category IN ('actor','actress')")
+        for t, nc in cur.fetchall():
+            person_rows.append((build_id, t, "principal_cast", nc))
+        for i in range(0, len(person_rows), 2000):
+            psycopg2.extras.execute_values(
+                cur, "INSERT INTO features.title_person_sets (build_id, tconst, role, nconst) VALUES %s "
+                "ON CONFLICT DO NOTHING", person_rows[i:i + 2000],
+            )
+
+        cur.execute(
+            "UPDATE features.feature_builds SET status='complete', completed_at=now(), row_count=%s WHERE build_id=%s",
+            (n, build_id),
+        )
+        conn.commit()
+        return {"build_id": build_id, "titles": n, "vectors": len(vectors), "masks": len(masks),
+                "person_rows": len(person_rows), "text_embeddings": len(emb_by_t)}
+    except Exception as exc:
+        conn.rollback()
+        cur.execute(
+            "UPDATE features.feature_builds SET status='failed', failure_reason=%s WHERE build_id=%s",
+            (str(exc), build_id),
+        )
+        conn.commit()
+        raise
