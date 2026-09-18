@@ -1,195 +1,148 @@
-"""Qualitative watch reactions (migration 015): a multidimensional
-reaction profile per watch SESSION, never collapsed into one numerical
-score. "Loved it but would never rewatch" and "admired it more than I
-enjoyed it" are both valid, storable, non-contradictory combinations --
-each dimension is independent.
+"""Qualitative watch reactions (migration 015, simplified revision): a
+minimal, session-specific reaction -- never a 1-10/star score, but
+also deliberately NOT the original five-field, seven-dimension design
+(too elaborate for everyday use, per direct feedback after building
+it -- reverted before any real reaction was ever saved).
 
-Corrections are versioned via supersedes_reaction_id, exactly like
-watch_events' 'corrected' type -- a correction never overwrites or
-deletes the prior reaction.
+The whole reaction is: one overall_feeling, up to three tags from a
+small fixed vocabulary (personal.reaction_tag_definitions -- stable
+ids only, no ad hoc spellings), an optional free-text note, and an
+optional more_like_this. engagement/rewatch_intent/recommendation_intent
+exist as dormant columns for possible future use but are never asked
+for here.
 
-The natural-language parser below is a deliberately narrow, documented
-keyword/phrase matcher -- NOT an ML model, NOT full NLU. It exists to
-turn "I admired it more than I enjoyed it..." into a structured draft
-that gets shown back for confirmation (per the executor order's
-"Display the parsed interpretation for confirmation when ambiguous"),
-not to silently commit a guess. Anything it can't confidently map is
-left as None / omitted, never fabricated.
+Corrections version through supersedes_reaction_id, exactly as before
+-- a correction never overwrites history. A rewatch gets its own
+reaction tied to its own session.
+
+The natural-language parser is a narrow keyword/phrase matcher, not
+NLU -- it drafts an interpretation for confirmation and never saves
+anything by itself.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 
-OVERALL_RESPONSE_VALUES = (
-    "new_favorite", "loved_it", "enjoyed_it", "admired_more_than_enjoyed", "mixed_feelings",
-    "interesting_not_for_me", "disliked_it", "need_time_to_process", "unfair_to_judge",
-)
-ENGAGEMENT_VALUES = (
-    "completely_absorbed", "consistently_engaged", "engaged_in_parts",
-    "struggled_to_stay_interested", "bored", "stopped_watching",
-)
-MORE_LIKE_THIS_VALUES = ("yes_very_similar", "yes_certain_aspects", "maybe_right_mood", "no", "actively_avoid_similar")
-REWATCH_INTENT_VALUES = (
-    "rewatch_soon", "rewatch_someday", "rewatch_with_someone", "worth_seeing_once",
-    "would_not_rewatch", "never_again",
-)
-RECOMMENDATION_INTENT_VALUES = (
-    "recommend_enthusiastically", "recommend_to_right_person", "recommend_with_caveats",
-    "would_not_recommend", "not_sure_yet",
-)
+OVERALL_FEELING_VALUES = ("loved", "liked", "mixed", "not_for_me", "disliked", "unsure")
+MORE_LIKE_THIS_VALUES = ("yes", "some_aspects", "no")
+MAX_TAGS = 3
 
-TAG_VOCABULARY = {
-    "emotion": ["moved", "comforted", "amused", "thrilled", "tense", "unsettled", "disturbed",
-                "fascinated", "surprised", "nostalgic", "angry"],
-    "strength": ["performances", "characters", "dialogue", "direction", "cinematography",
-                 "editing", "music", "atmosphere", "concept", "themes", "ending"],
-    "reservation": ["too slow", "uneven", "too long", "predictable", "confusing", "shallow",
-                    "emotionally distant", "weak ending", "too intense", "problematic"],
-    "personal_relationship": ["comfort movie", "formative", "guilty pleasure",
-                               "culturally meaningful", "personally relatable", "great with friends"],
-    "context": ["wrong mood", "distracted", "tired", "watched socially", "cinema experience",
-                "background viewing"],
-    "desired_more_of": ["director", "actor", "characters", "genre", "atmosphere", "visual style",
-                         "historical period", "country", "language", "themes", "pacing", "humor",
-                         "intensity", "ending"],
+# tag_id -> (dimension, [phrases that map to it, longest/most specific first])
+TAG_PATTERNS: dict[str, tuple[str, list[str]]] = {
+    "moving": ("experience", ["moving", "moved me"]),
+    "fun": ("experience", ["fun", "a blast", "enjoyable romp"]),
+    "tense": ("experience", ["tense", "suspenseful"]),
+    "unsettling": ("experience", ["unsettling"]),
+    "comforting": ("experience", ["comforting", "cozy"]),
+    "thought_provoking": ("experience", ["thought-provoking", "thought provoking", "made me think"]),
+    "acting": ("strength", ["acting", "performances"]),
+    "characters": ("strength", ["characters"]),
+    "direction": ("strength", ["direction"]),
+    "writing": ("strength", ["writing", "script", "dialogue"]),
+    "atmosphere": ("strength", ["atmosphere", "mood"]),
+    "visuals": ("strength", ["visuals", "cinematography", "visually stunning"]),
+    "music": ("strength", ["music", "score", "soundtrack"]),
+    "originality": ("strength", ["originality", "original", "fresh"]),
+    "predictable": ("reservation", ["predictable"]),
+    "slow": ("reservation", ["slow", "dragged"]),
+    "confusing": ("reservation", ["confusing", "hard to follow"]),
+    "shallow": ("reservation", ["shallow"]),
+    "too_long": ("reservation", ["too long"]),
+    "weak_ending": ("reservation", ["weak ending"]),
 }
+VALID_TAG_IDS = frozenset(TAG_PATTERNS)
 
 
 @dataclass
-class ParsedReaction:
-    overall_response: str | None = None
-    engagement: str | None = None
+class ReactionDraft:
+    overall_feeling: str | None = None
+    tags: list[str] = field(default_factory=list)   # up to MAX_TAGS tag_ids, in order of appearance
     more_like_this: str | None = None
-    rewatch_intent: str | None = None
-    recommendation_intent: str | None = None
-    tags: list[tuple[str, str, str]] = field(default_factory=list)  # (dimension, tag, stance)
-    unmatched_hint: str | None = None  # set when input had content we couldn't confidently map
+    free_text: str | None = None
+    unmatched_hint: str | None = None
 
 
 def _first_match(text: str, patterns: list[tuple[str, str]]) -> str | None:
-    """patterns: [(regex, value), ...] in priority order -- first match wins."""
     for pattern, value in patterns:
         if re.search(pattern, text, re.IGNORECASE):
             return value
     return None
 
 
-def parse_natural_language_reaction(text: str) -> ParsedReaction:
-    """Best-effort structured draft from free text. Always review/confirm
-    before saving -- this is a starting point, not a final answer."""
+def parse_reaction_draft(text: str) -> ReactionDraft:
+    """Best-effort structured draft from free text: one overall
+    feeling, up to three tags, and an optional more_like_this. Always
+    confirm before saving -- see record_reaction / the CLI's --save gate."""
     t = text.lower()
-    result = ParsedReaction()
+    draft = ReactionDraft(free_text=text)
 
-    result.overall_response = _first_match(t, [
-        (r"\bnew favorite\b", "new_favorite"),
-        (r"\badmired it more than i (enjoyed|liked)\b", "admired_more_than_enjoyed"),
-        (r"\bloved it\b|\bi loved\b", "loved_it"),
-        (r"\benjoyed it\b|\bi enjoyed\b", "enjoyed_it"),
-        (r"\bmixed feelings\b", "mixed_feelings"),
-        (r"\bnot for me\b", "interesting_not_for_me"),
-        (r"\bdisliked it\b|\bdidn'?t like\b", "disliked_it"),
-        (r"\bneed (time|to process)\b", "need_time_to_process"),
-        (r"\bunfair to judge\b|\bwrong mood\b.*\bjudge\b", "unfair_to_judge"),
+    draft.overall_feeling = _first_match(t, [
+        (r"\bloved it\b|\bi loved\b", "loved"),
+        (r"\bliked it\b|\bi liked\b", "liked"),
+        (r"\bmixed feelings\b|\bmixed\b", "mixed"),
+        (r"\bnot for me\b", "not_for_me"),
+        (r"\bdisliked it\b|\bdidn'?t like\b|\bhated\b", "disliked"),
+        (r"\bunsure\b|\bnot sure how i feel\b|\bdon'?t know how i feel\b", "unsure"),
     ])
 
-    result.engagement = _first_match(t, [
-        (r"\bcompletely absorbed\b|\bcouldn'?t look away\b", "completely_absorbed"),
-        (r"\bconsistently engaged\b", "consistently_engaged"),
-        (r"\bengaged in parts\b", "engaged_in_parts"),
-        (r"\bstruggled to stay interested\b|\bhard to stay interested\b", "struggled_to_stay_interested"),
-        (r"\bbored\b", "bored"),
-        (r"\bstopped watching\b", "stopped_watching"),
+    draft.more_like_this = _first_match(t, [
+        (r"\bsome aspects\b|\bcertain aspects\b", "some_aspects"),
+        (r"\bnot?\b.{0,15}\bmore like (this|it)\b|\bwouldn'?t want more like (this|it)\b", "no"),
+        (r"\bmore like (this|it)\b|\bmore (films?|movies?) like (this|it)\b", "yes"),
     ])
 
-    result.more_like_this = _first_match(t, [
-        (r"\bvery similar\b", "yes_very_similar"),
-        (r"\bcertain aspects\b|\bsome aspects\b", "yes_certain_aspects"),
-        (r"\bactively avoid\b", "actively_avoid_similar"),
-        (r"\bright mood\b|\bmaybe\b", "maybe_right_mood"),
-    ])
+    found: list[tuple[int, str]] = []
+    for tag_id, (_dimension, phrases) in TAG_PATTERNS.items():
+        for phrase in phrases:
+            m = re.search(re.escape(phrase), t)
+            if m:
+                found.append((m.start(), tag_id))
+                break
+    found.sort(key=lambda x: x[0])
+    seen = set()
+    for _pos, tag_id in found:
+        if tag_id not in seen:
+            seen.add(tag_id)
+            draft.tags.append(tag_id)
+        if len(draft.tags) == MAX_TAGS:
+            break
 
-    result.rewatch_intent = _first_match(t, [
-        (r"\bnever want to (see|experience|watch) (it |this )?again\b|\bnever again\b", "never_again"),
-        (r"\brewatch (it )?soon\b", "rewatch_soon"),
-        (r"\brewatch (it )?someday\b|\brewatch again someday\b", "rewatch_someday"),
-        (r"\brewatch (it )?with\b", "rewatch_with_someone"),
-        (r"\bworth seeing once\b", "worth_seeing_once"),
-        (r"\bwouldn'?t rewatch\b|\bwould not rewatch\b|\bwon'?t rewatch\b", "would_not_rewatch"),
-    ])
-
-    result.recommendation_intent = _first_match(t, [
-        (r"\brecommend (it )?enthusiastically\b|\bhighly recommend\b", "recommend_enthusiastically"),
-        (r"\brecommend (it )?to the right person\b", "recommend_to_right_person"),
-        (r"\brecommend (it )?with caveats\b", "recommend_with_caveats"),
-        (r"\bwouldn'?t recommend\b|\bwould not recommend\b", "would_not_recommend"),
-        (r"\bnot sure\b", "not_sure_yet"),
-    ])
-
-    tags: list[tuple[str, str, str]] = []
-    positive_context = bool(re.search(r"\bexcellent\b|\bgreat\b|\bloved\b|\bstrong\b|\bimpressive\b|\bgood\b", t))
-    for phrase in TAG_VOCABULARY["reservation"]:
-        if phrase in t:
-            tags.append(("reservation", phrase.replace(" ", "_"), "negative"))
-    remainder = t
-    for phrase in TAG_VOCABULARY["reservation"]:
-        remainder = remainder.replace(phrase, "")
-    for word in TAG_VOCABULARY["strength"]:
-        if word in remainder:
-            tags.append(("strength", word, "positive" if positive_context else "descriptive"))
-    for word in TAG_VOCABULARY["emotion"]:
-        if word in t:
-            tags.append(("emotion", word, "descriptive"))
-    for word in TAG_VOCABULARY["context"]:
-        if word in t:
-            tags.append(("context", word, "descriptive"))
-    for word in TAG_VOCABULARY["personal_relationship"]:
-        if word in t:
-            tags.append(("personal_relationship", word, "positive"))
-
-    desired_more_match = re.search(
-        r"(?:watch |see )?(?:another|more)\b[^.]*?\bby the (director|actor)\b", t,
-    )
-    if desired_more_match:
-        tags.append(("desired_more_of", desired_more_match.group(1), "want_more"))
-    else:
-        for word in ("director", "actor"):
-            if re.search(rf"\bmore {word}s?\b|\bsame {word}\b|\banother .* by the {word}\b", t):
-                tags.append(("desired_more_of", word, "want_more"))
-
-    result.tags = tags
-    if result.overall_response is None and not tags:
-        result.unmatched_hint = "Could not confidently extract a structured reaction from this text."
-    return result
+    if draft.overall_feeling is None and not draft.tags and draft.more_like_this is None:
+        draft.unmatched_hint = "Could not confidently extract a structured reaction from this text."
+    return draft
 
 
 def record_reaction(
     conn, session_id: int, user_id: int, tconst: str, *,
-    overall_response: str | None = None, engagement: str | None = None,
-    more_like_this: str | None = None, rewatch_intent: str | None = None,
-    recommendation_intent: str | None = None, free_text: str | None = None,
-    tags: list[tuple[str, str, str]] | None = None,
+    overall_feeling: str | None = None, tags: list[str] | None = None,
+    more_like_this: str | None = None, free_text: str | None = None,
     source: str = "manual_conversation", supersedes_reaction_id: int | None = None,
 ) -> int:
-    """Inserts one reaction (and its tags). Every categorical field is
-    optional -- a partial reaction is valid and complete on its own
-    terms, not something to fill in with guesses."""
+    """Inserts one reaction (and its tags). Every field is optional --
+    a bare overall_feeling with nothing else is a complete, valid
+    reaction. Raises ValueError for more than MAX_TAGS tags or a tag_id
+    outside the controlled vocabulary, rather than silently truncating
+    or letting the FK constraint surface a confusing raw error."""
+    tags = tags or []
+    if len(tags) > MAX_TAGS:
+        raise ValueError(f"At most {MAX_TAGS} tags per reaction (got {len(tags)}).")
+    unknown = set(tags) - VALID_TAG_IDS
+    if unknown:
+        raise ValueError(f"Unknown tag id(s): {sorted(unknown)}. Use only ids from reaction_tag_definitions.")
+
     cur = conn.cursor()
     cur.execute(
-        "INSERT INTO personal.watch_reactions (session_id, user_id, tconst, overall_response, engagement, "
-        "more_like_this, rewatch_intent, recommendation_intent, free_text, source, supersedes_reaction_id) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING reaction_id",
-        (session_id, user_id, tconst, overall_response, engagement, more_like_this, rewatch_intent,
-         recommendation_intent, free_text, source, supersedes_reaction_id),
+        "INSERT INTO personal.watch_reactions (session_id, user_id, tconst, overall_feeling, more_like_this, "
+        "free_text, source, supersedes_reaction_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+        "RETURNING reaction_id",
+        (session_id, user_id, tconst, overall_feeling, more_like_this, free_text, source, supersedes_reaction_id),
     )
     reaction_id = cur.fetchone()[0]
-
-    controlled = {word for words in TAG_VOCABULARY.values() for word in words}
-    for dimension, tag, stance in (tags or []):
-        is_custom = tag.replace("_", " ") not in controlled and tag not in controlled
+    for tag_id in tags:
         cur.execute(
-            "INSERT INTO personal.watch_reaction_tags (reaction_id, dimension, tag, stance, is_custom) "
-            "VALUES (%s, %s, %s, %s, %s)", (reaction_id, dimension, tag, stance, is_custom),
+            "INSERT INTO personal.watch_reaction_tags (reaction_id, tag_id) VALUES (%s, %s)",
+            (reaction_id, tag_id),
         )
     conn.commit()
     return reaction_id
@@ -218,19 +171,20 @@ def get_reaction_history(conn, user_id: int, tconst: str) -> list[dict]:
     sessions and all correction versions, oldest first."""
     cur = conn.cursor()
     cur.execute(
-        "SELECT reaction_id, session_id, overall_response, engagement, more_like_this, rewatch_intent, "
-        "recommendation_intent, free_text, supersedes_reaction_id, created_at FROM personal.watch_reactions "
+        "SELECT reaction_id, session_id, overall_feeling, more_like_this, free_text, "
+        "supersedes_reaction_id, created_at FROM personal.watch_reactions "
         "WHERE user_id = %s AND tconst = %s ORDER BY created_at", (user_id, tconst),
     )
-    columns = ["reaction_id", "session_id", "overall_response", "engagement", "more_like_this",
-               "rewatch_intent", "recommendation_intent", "free_text", "supersedes_reaction_id", "created_at"]
+    columns = ["reaction_id", "session_id", "overall_feeling", "more_like_this", "free_text",
+               "supersedes_reaction_id", "created_at"]
     reactions = [dict(zip(columns, row, strict=True)) for row in cur.fetchall()]
     for r in reactions:
         cur.execute(
-            "SELECT dimension, tag, stance, is_custom FROM personal.watch_reaction_tags WHERE reaction_id = %s",
-            (r["reaction_id"],),
+            "SELECT t.tag_id, t.dimension, t.label FROM personal.watch_reaction_tags rt "
+            "JOIN personal.reaction_tag_definitions t ON t.tag_id = rt.tag_id "
+            "WHERE rt.reaction_id = %s", (r["reaction_id"],),
         )
-        r["tags"] = [{"dimension": d, "tag": t, "stance": s, "is_custom": c} for d, t, s, c in cur.fetchall()]
+        r["tags"] = [{"tag_id": tid, "dimension": dim, "label": label} for tid, dim, label in cur.fetchall()]
     return reactions
 
 
@@ -246,11 +200,15 @@ def get_current_reaction(conn, session_id: int) -> dict | None:
     if row is None:
         return None
     cur.execute(
-        "SELECT overall_response, engagement, more_like_this, rewatch_intent, recommendation_intent, "
-        "free_text, created_at FROM personal.watch_reactions WHERE reaction_id = %s", (row[0],),
+        "SELECT overall_feeling, more_like_this, free_text, created_at FROM personal.watch_reactions "
+        "WHERE reaction_id = %s", (row[0],),
     )
-    columns = ["overall_response", "engagement", "more_like_this", "rewatch_intent",
-               "recommendation_intent", "free_text", "created_at"]
+    columns = ["overall_feeling", "more_like_this", "free_text", "created_at"]
     result = dict(zip(columns, cur.fetchone(), strict=True))
     result["reaction_id"] = row[0]
+    cur.execute(
+        "SELECT t.tag_id, t.dimension, t.label FROM personal.watch_reaction_tags rt "
+        "JOIN personal.reaction_tag_definitions t ON t.tag_id = rt.tag_id WHERE rt.reaction_id = %s", (row[0],),
+    )
+    result["tags"] = [{"tag_id": tid, "dimension": dim, "label": label} for tid, dim, label in cur.fetchall()]
     return result
