@@ -125,35 +125,71 @@ CREATE INDEX ix_death_events_claim ON cinemorgue.death_events(claim_id);
 -- distinct, explicit classification -- 'not_checked' and
 -- 'no_death_information' are never collapsed into each other, and
 -- neither is ever read as "no death" the way an empty PIVOT would be.
+-- Built from the actual acting relationships in core.title_principals
+-- (not just pairs that happen to already have a claim) so a pair that
+-- was genuinely checked and found silent -- e.g. Vincent Price is not
+-- listed in House on Haunted Hill (1959)'s Male Deaths section, and
+-- he really doesn't die there -- resolves to 'no_death_information',
+-- not nothing. 'not_checked' is reserved for pairs where neither the
+-- person's nor the title's Cinemorgue page has been resolved at all.
 CREATE VIEW cinemorgue.person_title_outcomes AS
-WITH claim_summary AS (
+WITH relevant_pairs AS (
+    SELECT DISTINCT nconst, tconst FROM core.title_principals WHERE category IN ('actor', 'actress')
+),
+claim_summary AS (
     SELECT
         oc.nconst, oc.tconst,
-        bool_or(oc.outcome_claimed = 'dies' AND sp_actor.page_type = 'person') AS actor_page_claims_death,
-        bool_or(oc.outcome_claimed = 'dies' AND sp_title.page_type = 'title') AS title_page_claims_death,
+        bool_or(oc.outcome_claimed = 'dies' AND sp.page_type = 'person') AS actor_page_claims_death,
+        bool_or(oc.outcome_claimed = 'dies' AND sp.page_type = 'title') AS title_page_claims_death,
         bool_or(oc.outcome_claimed = 'survives') AS any_claims_survival,
-        bool_or(oc.outcome_claimed = 'unclear') AS any_claims_unclear,
-        count(*) FILTER (WHERE pm.match_status != 'matched' OR tm.match_status != 'matched') AS unresolved_identity_claims,
-        count(*) AS total_claims
+        bool_or(oc.outcome_claimed = 'unclear') AS any_claims_unclear
     FROM cinemorgue.outcome_claims oc
     JOIN cinemorgue.source_pages sp ON sp.id = oc.source_page_id
-    LEFT JOIN cinemorgue.source_pages sp_actor ON sp_actor.id = oc.source_page_id AND sp_actor.page_type = 'person'
-    LEFT JOIN cinemorgue.source_pages sp_title ON sp_title.id = oc.source_page_id AND sp_title.page_type = 'title'
-    LEFT JOIN cinemorgue.person_matches pm ON pm.source_page_id = oc.source_page_id
-    LEFT JOIN cinemorgue.title_matches tm ON tm.source_page_id = oc.source_page_id
-    WHERE oc.nconst IS NOT NULL AND oc.tconst IS NOT NULL
     GROUP BY oc.nconst, oc.tconst
+),
+person_status AS (
+    SELECT nconst, true AS has_matched_page FROM cinemorgue.person_matches
+    WHERE match_status = 'matched' GROUP BY nconst
+),
+title_status AS (
+    SELECT tconst, true AS has_matched_page FROM cinemorgue.title_matches
+    WHERE match_status = 'matched' GROUP BY tconst
 )
+-- Note: 'identity_unresolved' is deliberately NOT produced by this
+-- view. A Cinemorgue page with match_status IN ('needs_review',
+-- 'ambiguous') has no nconst/tconst at all (that's exactly what
+-- "unresolved" means -- see cinemorgue_resolve.py), so it structurally
+-- cannot be attributed to one specific relevant_pairs row here. It's a
+-- PAGE-level concern (a Cinemorgue page nobody has confidently linked
+-- to any IMDb identity yet), surfaced separately by querying
+-- person_matches/title_matches directly for those statuses -- not a
+-- state this per-pair view can honestly assign.
 SELECT
-    nconst, tconst,
+    rp.nconst, rp.tconst,
     CASE
-        WHEN unresolved_identity_claims > 0 AND total_claims = unresolved_identity_claims THEN 'identity_unresolved'
-        WHEN actor_page_claims_death AND title_page_claims_death THEN 'confirmed_death'
-        WHEN actor_page_claims_death AND NOT title_page_claims_death AND any_claims_survival THEN 'source_conflict'
-        WHEN title_page_claims_death AND NOT actor_page_claims_death AND any_claims_survival THEN 'source_conflict'
-        WHEN actor_page_claims_death OR title_page_claims_death THEN 'confirmed_death'
-        WHEN any_claims_survival THEN 'confirmed_no_death'
-        WHEN any_claims_unclear THEN 'ambiguous'
-        ELSE 'no_death_information'
+        WHEN cs.actor_page_claims_death AND cs.title_page_claims_death THEN 'confirmed_death'
+        WHEN cs.any_claims_survival AND (cs.actor_page_claims_death OR cs.title_page_claims_death) THEN 'source_conflict'
+        WHEN cs.actor_page_claims_death OR cs.title_page_claims_death THEN 'confirmed_death'
+        WHEN cs.any_claims_survival THEN 'confirmed_no_death'
+        WHEN cs.any_claims_unclear THEN 'ambiguous'
+        WHEN COALESCE(ps.has_matched_page, false) AND COALESCE(ts.has_matched_page, false) THEN 'no_death_information'
+        ELSE 'not_checked'
     END AS resolved_state
-FROM claim_summary;
+FROM relevant_pairs rp
+LEFT JOIN claim_summary cs ON cs.nconst = rp.nconst AND cs.tconst = rp.tconst
+LEFT JOIN person_status ps ON ps.nconst = rp.nconst
+LEFT JOIN title_status ts ON ts.tconst = rp.tconst;
+
+-- Page-level companion to the pair-level view above: Cinemorgue pages
+-- carrying real evidence that could not be confidently linked to any
+-- IMDb identity ('identity_unresolved' in the seven-state model --
+-- see the note above on why this can't live in person_title_outcomes).
+CREATE VIEW cinemorgue.unresolved_pages AS
+SELECT sp.page_title, sp.page_type, 'person' AS side, pm.evidence, pm.match_status
+FROM cinemorgue.source_pages sp JOIN cinemorgue.person_matches pm ON pm.source_page_id = sp.id
+WHERE pm.match_status IN ('needs_review', 'ambiguous')
+UNION ALL
+SELECT sp.page_title, sp.page_type, 'title' AS side,
+       tm.normalized_title || COALESCE(' (' || tm.normalized_year || ')', ''), tm.match_status
+FROM cinemorgue.source_pages sp JOIN cinemorgue.title_matches tm ON tm.source_page_id = sp.id
+WHERE tm.match_status IN ('needs_review', 'ambiguous');
