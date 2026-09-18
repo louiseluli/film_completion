@@ -32,22 +32,26 @@ IMDB_NAME_RE = re.compile(r"imdb\.com/name/(nm\d+)", re.IGNORECASE)
 IMDB_TITLE_RE = re.compile(r"imdb\.com/title/(tt\d+)", re.IGNORECASE)
 
 SURVIVE_RE = re.compile(r"\bsurviv(e[sd]?|ing)\b", re.IGNORECASE)
-NEGATED_SURVIVE_RE = re.compile(r"\b(does not|doesn'?t|never|fails to)\s+surviv", re.IGNORECASE)
+NEGATED_SURVIVE_RE = re.compile(
+    r"\b(does not|doesn'?t|never|fails to|won'?t|will not|wouldn'?t|would not|"
+    r"can'?t|cannot|couldn'?t|could not)\s+surviv", re.IGNORECASE,
+)
 PARENTHETICAL_RE = re.compile(r"\([^)]*\)")
 # Explicit "the real-world story resolves this as survival" language --
 # distinct from SURVIVE_RE (which, unscoped, wrongly fired on asides
 # about a co-victim, e.g. "Jodie Foster (who survives the assault)").
 CANONICAL_SURVIVES_RE = re.compile(
-    r"\bsurvive[sd]?\b.{0,25}\bin reality\b|\breal\b.{0,30}\bsurvives\b", re.IGNORECASE,
+    r"\bsurvive[sd]?\b.{0,25}\bin reality\b|\breal\b.{0,30}\bsurvives\b|"
+    r"\bsurvives?\b.{0,25}\b(actual|real)\s+(movie|film)\b",
+    re.IGNORECASE,
 )
 FEIGNED_DEATH_RE = re.compile(
-    r"\(faked\)|\bfeign(s|ed)?\s+(his|her|their)?\s*death\b|\bfake[sd]?\s+(his|her|their)?\s*death\b|"
-    r"\bfaked\s+(his|her|their)\s+own\s+death\b",
+    r"\bfaked\b|\bfeign(s|ed)?\s+(his|her|their)?\s*death\b|\bfake[sd]?\s+(his|her|their)?\s*death\b",
     re.IGNORECASE,
 )
 DELETED_SCENE_RE = re.compile(
     r"\bdeleted scenes?\b|\bcut from the film\b|\babandoned version\b|\bnever released\b|"
-    r"\bunused footage\b|\berased and buried\b|\balternate cut\b|\bworkprint\b",
+    r"\bunused footage\b|\berased and buried\b|\balternate cut\b|\bworkprint\b|\balternate ending\b",
     re.IGNORECASE,
 )
 UNCLEAR_RE = re.compile(
@@ -71,7 +75,7 @@ VOICE_RE = re.compile(r"\bvoice(d|s)?\s+(role|only|of)?\b|\bvoice[\s-]?over\b", 
 
 FLASHBACK_RE = re.compile(r"\bflashback\b", re.IGNORECASE)
 TIME_LOOP_RE = re.compile(r"\btime[\s-]?loop\b|\bloops?\b", re.IGNORECASE)
-VISION_RE = re.compile(r"\b(vision|dream|daydream|hallucination)\b", re.IGNORECASE)
+VISION_RE = re.compile(r"\b(vision|dream|daydream|hallucination|premonition)\b", re.IGNORECASE)
 ALTERNATE_TIMELINE_RE = re.compile(r"\balternate\s+(timeline|universe|reality)\b", re.IGNORECASE)
 
 REVERSED_FINALITY_RE = re.compile(

@@ -194,6 +194,18 @@ class TestSurvivalDetection:
         )
         assert claims[0].outcome_claimed == "dies"
 
+    def test_wont_survive_is_also_a_negation(self):
+        # Real Interstellar/Older Murphy text: "won't survive" was
+        # previously missed by NEGATED_SURVIVE_RE (only "does not/
+        # doesn't/never/fails to" were covered), so SURVIVE_RE's bare
+        # match on "survive" flipped this dies-claim to 'survives' --
+        # exactly backwards from what the sentence says.
+        claims = parse_person_page(
+            "==Film Deaths==\n*'''''Interstellar'' (2014)''' [''Older Murphy'']: Likely dies of old age; "
+            "given her age and poor health, it's easy to say that she won't survive too long.\n"
+        )
+        assert claims[0].outcome_claimed == "dies"
+
 
 # Real content sampled from James McAvoy's Cinemorgue page (as supplied
 # directly by the user from the live site, and confirmed identical to
@@ -339,6 +351,47 @@ class TestFeignedDeath:
         text = "* [[Cary Grant]] [''Roger Thornhill''] (faked)"
         claims = parse_title_page(f"==Male Deaths==\n{text}\n")
         assert claims[0].death_depiction == "feigned_death"
+        assert claims[0].canonical_outcome == "survives"
+
+    def test_faked_word_inside_a_compound_parenthetical_still_detected(self):
+        # Real The Dark Knight Rises bullet: "faked" isn't the sole
+        # content of its parenthetical (unlike North by Northwest's
+        # bare "(faked)"), so the original \(faked\)-only pattern
+        # missed it entirely.
+        text = "*[[Christian Bale]] (Bruce Wayne / Batman; '''faked''')"
+        claims = parse_title_page(f"==Male Deaths==\n{text}\n")
+        assert claims[0].death_depiction == "feigned_death"
+        assert claims[0].canonical_outcome == "survives"
+
+
+class TestPremonitionIsAVisionScope:
+    def test_premonition_death_with_explicit_reality_survival_is_a_vision_death(self):
+        # Real Final Destination/Clear Rivers text: the franchise's
+        # central device is a "premonition", not covered by the
+        # original vision/dream/hallucination keyword list, so this
+        # depicted death within it was missed entirely (depiction=None)
+        # despite an explicit "survives in reality" resolution.
+        text = (
+            "==Film Deaths==\n*'''''Final Destination'' (2000)''' [''Clear Rivers'']: Blown up on Flight 180 "
+            "during a premonition. However, she survives in reality.\n"
+        )
+        claims = parse_person_page(text)
+        assert claims[0].event_scope == "vision"
+        assert claims[0].death_depiction == "dream_or_vision_death"
+        assert claims[0].canonical_outcome == "survives"
+
+
+class TestCanonicalSurvivesPhraseVariants:
+    def test_survives_the_actual_movie_counts_as_canonical_survival(self):
+        # Real Final Destination/Alex Browning text: "survives the
+        # actual movie" wasn't recognized by the original CANONICAL_
+        # SURVIVES_RE (only "...in reality" / "real...survives" were).
+        text = (
+            "==Film Deaths==\n*'''''Final Destination'' (2000)''' [''Alex Browning'']: Although he survives "
+            "the actual movie, the DVD includes an alternate ending in which he is electrocuted.\n"
+        )
+        claims = parse_person_page(text)
+        assert claims[0].death_depiction == "deleted_scene_death"
         assert claims[0].canonical_outcome == "survives"
 
 

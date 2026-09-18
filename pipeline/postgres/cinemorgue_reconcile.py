@@ -352,10 +352,16 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
             # raw outcome_claimed -- a vision-death claim (outcome_claimed=
             # 'dies') and its own "survives in reality" resolution, or a
             # terse title-page listing with canonical_outcome='unresolved',
-            # are NOT conflicts with each other. 'unresolved' never counts
-            # toward the disagreement set -- it's a non-committal
-            # placeholder, not a stance.
-            canonical_outcomes = {c.canonical_outcome for _cid, c in members} - {"unresolved"}
+            # are NOT conflicts with each other. Neither is a deleted-scene/
+            # alternate-ending claim (canonical_outcome='not_applicable')
+            # against an explicit 'survives' elsewhere -- "this footage
+            # never aired" and "he survives the film" both agree nothing
+            # happens to him in the released story (see Final Destination's
+            # Alex Browning: an alternate-ending death vs. the person page's
+            # "survives the actual movie"). Neither 'unresolved' nor
+            # 'not_applicable' is a STANCE on the canonical outcome, so
+            # neither counts toward the disagreement set.
+            canonical_outcomes = {c.canonical_outcome for _cid, c in members} - {"unresolved", "not_applicable"}
             disputed = len(canonical_outcomes) > 1 or any(c.needs_manual_review for _cid, c in members)
             certainty = "disputed" if disputed else primary.certainty
             cur.execute(
