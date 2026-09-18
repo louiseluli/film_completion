@@ -1,0 +1,144 @@
+"""Expands core.persons with IMDb people needed by Cinemorgue evidence
+about the watched cohort -- never by adding new titles, and never by
+creating a person from an unverified Cinemorgue name alone.
+
+core.persons already includes every title.principals/title.crew row
+for the 2,358 watched titles, unconditionally (see import_imdb_watched.
+py). But IMDb's own title.principals dataset averages only ~10 actor/
+actress rows per title -- most of a Cinemorgue death list's 15-40
+named characters were never IN that dataset for any title, so a
+"cohort scoping" fix alone can't resolve them.
+
+The safe expansion: name.basics.tsv (the full IMDb name catalog, not
+title-scoped) carries each person's own knownForTitles -- their few
+most notable credits. When a Cinemorgue-mentioned name has EXACTLY ONE
+name.basics candidate whose knownForTitles includes the specific
+tconst in question, that's real, title-specific IMDb evidence. Zero or
+multiple hits stays unresolved -- conservative, same as every other
+tier in this pipeline.
+"""
+from __future__ import annotations
+
+import gzip
+from dataclasses import dataclass, field
+
+
+def _read_name_basics(path: str, names_needed: set[str]) -> dict[str, list[tuple]]:
+    """Streams name.basics.tsv.gz once, keeping only rows whose
+    primaryName is one we're looking for. Returns {name: [(nconst,
+    birth_year, death_year, professions, known_for_titles_set), ...]}."""
+    matches: dict[str, list[tuple]] = {}
+    with gzip.open(path, "rt", encoding="utf-8", errors="replace") as f:
+        f.readline()  # header
+        for line in f:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 6:
+                continue
+            nconst, primary_name, birth, death, prof, known_for = parts
+            if primary_name in names_needed:
+                matches.setdefault(primary_name, []).append(
+                    (nconst, birth, death, prof, set(known_for.split(",")))
+                )
+    return matches
+
+
+def _nn(value: str) -> int | None:
+    return None if value in ("\\N", "", None) else int(value)
+
+
+@dataclass
+class PersonImportReport:
+    pairs_checked: int = 0
+    resolved_known_for_titles: int = 0
+    ambiguous: int = 0
+    not_found_in_imdb: int = 0
+    new_persons_imported: int = 0
+    already_in_cohort: int = 0
+    candidate_examples: list = field(default_factory=list)
+
+
+def import_persons_from_cinemorgue_evidence(
+    conn, name_basics_path: str, snapshot_id: str, cinemorgue_snapshot_id: str,
+) -> PersonImportReport:
+    """For every unresolved (mentioned_name, tconst) pair on a title
+    page from cinemorgue_snapshot_id, searches name.basics for title-
+    specific evidence and imports any unambiguous new person into
+    core.persons (registered under the IMDb snapshot_id). Records a
+    full audit row (resolved or not) in
+    cinemorgue.person_identity_candidates every time -- rerunning is
+    safe and idempotent (ON CONFLICT upserts the same pair).
+
+    Scoped to one Cinemorgue snapshot, like every other step in this
+    pipeline -- an unscoped sweep of the whole unresolved_mentions
+    table would make this unsafe to run against a database that also
+    holds other snapshots' data (tests included)."""
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT DISTINCT um.mentioned_name, tm.tconst
+        FROM cinemorgue.unresolved_mentions um
+        JOIN cinemorgue.source_pages sp ON sp.id = um.source_page_id
+        JOIN cinemorgue.title_matches tm ON tm.source_page_id = sp.id
+        WHERE tm.tconst IS NOT NULL AND sp.snapshot_id = %s
+    """, (cinemorgue_snapshot_id,))
+    pairs = cur.fetchall()
+    report = PersonImportReport(pairs_checked=len(pairs))
+
+    names_needed = {n for n, _t in pairs}
+    matches = _read_name_basics(name_basics_path, names_needed)
+
+    cur.execute("SELECT nconst FROM core.persons")
+    already_in_cohort = {r[0] for r in cur.fetchall()}
+
+    to_import: dict[str, tuple] = {}
+    candidate_rows = []  # (mentioned_name, tconst, candidate_nconst, candidate_count, evidence_type, resolved)
+    for name, tconst in pairs:
+        candidates = matches.get(name, [])
+        hits = [c for c in candidates if tconst in c[4]]
+        if len(hits) == 1:
+            nconst, birth, death, prof, _kft = hits[0]
+            candidate_rows.append((name, tconst, nconst, 1, "known_for_titles", True))
+            if nconst in already_in_cohort:
+                report.already_in_cohort += 1
+            else:
+                to_import[nconst] = (nconst, name, _nn(birth), _nn(death), prof)
+            report.resolved_known_for_titles += 1
+            if len(report.candidate_examples) < 15:
+                report.candidate_examples.append({"name": name, "tconst": tconst, "nconst": nconst})
+        elif len(hits) == 0:
+            candidate_rows.append((name, tconst, None, 0, "not_found_in_imdb", False))
+            report.not_found_in_imdb += 1
+        else:
+            candidate_rows.append((name, tconst, None, len(hits), "ambiguous", False))
+            report.ambiguous += 1
+
+    cur.execute(
+        "INSERT INTO provenance.imdb_snapshots (snapshot_id, downloaded_at, import_status) "
+        "VALUES (%s, now(), 'complete') ON CONFLICT (snapshot_id) DO NOTHING", (snapshot_id,),
+    )
+    if to_import:
+        cur.executemany(
+            "INSERT INTO core.persons (nconst, primary_name, birth_year, death_year, snapshot_id) "
+            "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (nconst) DO NOTHING",
+            [(nconst, name, birth, death, snapshot_id) for nconst, name, birth, death, _prof in to_import.values()],
+        )
+        profession_rows = []
+        for nconst, _name, _birth, _death, prof in to_import.values():
+            for rank, profession in enumerate(p for p in prof.split(",") if p and p != "\\N"):
+                profession_rows.append((nconst, profession, rank))
+        if profession_rows:
+            cur.executemany(
+                "INSERT INTO core.person_professions (nconst, profession, rank) VALUES (%s, %s, %s) "
+                "ON CONFLICT DO NOTHING", profession_rows,
+            )
+        report.new_persons_imported = len(to_import)
+
+    cur.executemany(
+        "INSERT INTO cinemorgue.person_identity_candidates "
+        "(mentioned_name, tconst, candidate_nconst, candidate_count, evidence_type, resolved) "
+        "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (mentioned_name, tconst) DO UPDATE SET "
+        "candidate_nconst=EXCLUDED.candidate_nconst, candidate_count=EXCLUDED.candidate_count, "
+        "evidence_type=EXCLUDED.evidence_type, resolved=EXCLUDED.resolved, checked_at=now()",
+        candidate_rows,
+    )
+    conn.commit()
+    return report

@@ -246,6 +246,10 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
         "DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id IN "
         "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
     )
+    cur.execute(
+        "DELETE FROM cinemorgue.unresolved_title_mentions WHERE source_page_id IN "
+        "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+    )
     conn.commit()
 
     # person-page claims: nconst known (from person_matches), tconst per-claim
@@ -259,6 +263,7 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
 
     resolved_claims = []   # (source_page_id, nconst, tconst, RawClaim)
     unresolved_title_count = 0
+    unresolved_title_mentions = []   # (source_page_id, title_str, year, character_name) -- stay visible, never disappear
     for page_id, nconst, wikitext in person_rows:
         _store_categories(cur, page_id, wikitext)
         for claim in parse_person_page(wikitext or ""):
@@ -273,8 +278,14 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
             tconst = resolve_claim_title(cur, title_str, year)
             if tconst is None:
                 unresolved_title_count += 1
+                unresolved_title_mentions.append((page_id, title_str, year, claim.character_name))
                 continue
             resolved_claims.append((page_id, nconst, tconst, claim))
+    if unresolved_title_mentions:
+        cur.executemany(
+            "INSERT INTO cinemorgue.unresolved_title_mentions (source_page_id, mentioned_title, mentioned_year, "
+            "character_name) VALUES (%s, %s, %s, %s)", unresolved_title_mentions,
+        )
 
     # title-page claims: tconst known (from title_matches), nconst per-claim
     cur.execute(
@@ -395,8 +406,26 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
                     "ON CONFLICT DO NOTHING",
                     [(eid, cid) for eid in linked_event_ids for cid, _c in members],
                 )
-            # else: quarantined -- the claim stays in outcome_claims
-            # (already disputed) but contributes no death_event.
+            else:
+                # Quarantined -- no event at all. A wildcard (empty-
+                # character) claim can cluster with the composite here
+                # via _character_names_match's None-matches-anything
+                # rule (e.g. a bare title-page "* [[Vincent Price]]"
+                # bullet next to his own page's unsplit "Charles Dexter
+                # Ward/Joseph Curwen" dual role) -- that's the SAME
+                # unresolved situation seen from two source pages, not
+                # a second independent fact. Every claim in the cluster
+                # must show as disputed, not just the one that
+                # originally carried needs_manual_review, or the
+                # outcomes view ends up reporting one unlinked claim as
+                # a confident 'dies' right alongside the same pair's
+                # 'ambiguous' -- two contradictory-looking rows for
+                # what is really one open question.
+                cur.executemany(
+                    "UPDATE cinemorgue.outcome_claims SET manual_verification_status='disputed' "
+                    "WHERE claim_id = %s AND manual_verification_status != 'disputed'",
+                    [(cid,) for cid, _c in members],
+                )
     conn.commit()
 
     return {
@@ -404,4 +433,5 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
         "person_claims_unresolved_title": unresolved_title_count,
         "title_claims_unresolved_actor": unresolved_actor_count,
         "unresolved_mentions_recorded": len(unresolved_mentions),
+        "unresolved_title_mentions_recorded": len(unresolved_title_mentions),
     }

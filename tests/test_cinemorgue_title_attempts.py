@@ -87,19 +87,69 @@ class TestClassifyTitleAttempt:
             pg_conn.commit()
 
     def test_no_candidate_page_anywhere_is_source_absent(self, pg_conn):
+        # Deterministic fixture rather than hoping a title with zero
+        # AKAs and zero matches happens to already exist live -- a
+        # synthetic title with a nonsense name guarantees no candidate
+        # page could possibly exist for it, regardless of live DB state.
+        cur = pg_conn.cursor()
+        tconst = "tt9999999"
+        cur.execute(
+            "INSERT INTO core.titles (tconst, title_type, primary_title, start_year, snapshot_id) "
+            "SELECT %s, 'movie', 'Definitely Not A Real Title Xyz123', 1899, snapshot_id "
+            "FROM core.titles LIMIT 1", (tconst,),
+        )
+        pg_conn.commit()
+        try:
+            result = classify_title_attempt(cur, tconst)
+            assert result["coverage_state"] == "source_absent"
+            assert result["candidate_page_ids"] == []
+        finally:
+            cur.execute("DELETE FROM core.titles WHERE tconst=%s", (tconst,))
+            pg_conn.commit()
+
+    def test_resolved_person_page_claim_with_no_title_page_is_person_claims_only(self, pg_conn):
+        # The Beyond the Forest pattern: a claim resolves straight from
+        # an actor's OWN person page (resolve_claim_title) to a tconst
+        # without ever touching cinemorgue.title_matches at all -- this
+        # title genuinely has real Cinemorgue data and must not be
+        # classified as if nothing exists just because it has no
+        # dedicated title page of its own.
         cur = pg_conn.cursor()
         cur.execute(
-            "SELECT tconst FROM core.titles t WHERE NOT EXISTS "
-            "(SELECT 1 FROM cinemorgue.title_matches tm WHERE tm.tconst = t.tconst) "
-            "AND NOT EXISTS (SELECT 1 FROM core.title_akas a WHERE a.tconst = t.tconst) LIMIT 1",
+            "SELECT p.nconst, p.primary_name, t.tconst, t.primary_title, t.start_year "
+            "FROM core.title_principals pr JOIN core.persons p ON p.nconst = pr.nconst "
+            "JOIN core.titles t ON t.tconst = pr.tconst WHERE pr.category IN ('actor','actress') "
+            "AND NOT EXISTS (SELECT 1 FROM cinemorgue.outcome_claims oc "
+            "WHERE oc.nconst = p.nconst AND oc.tconst = t.tconst) "
+            "AND NOT EXISTS (SELECT 1 FROM cinemorgue.title_matches tm WHERE tm.tconst = t.tconst) LIMIT 1",
         )
         row = cur.fetchone()
         if row is None:
-            pytest.skip("every title has some AKA or existing match in this database")
-        tconst = row[0]
-        result = classify_title_attempt(cur, tconst)
-        assert result["coverage_state"] == "source_absent"
-        assert result["candidate_page_ids"] == []
+            pytest.skip("no title without an existing title-page match is available in this database")
+        nconst, actor_name, tconst, title, year = row
+        snapshot_id = "pytest-person-claims-only"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+        )
+        person_wikitext = (
+            f"[http://www.imdb.com/name/{nconst}/ {actor_name}]\n\n"
+            f"==Film Deaths==\n*'''''{title}'' ({year})''' [''Some Character'']: Shot to death.\n"
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES (%s, 'p1', %s, 'person', 0, %s, 'x')",
+            (snapshot_id, actor_name, person_wikitext),
+        )
+        pg_conn.commit()
+        try:
+            resolution = resolve_all_pages(pg_conn, snapshot_id)
+            populate_claims(pg_conn, snapshot_id, resolution["resolved_person_pages"])
+            result = classify_title_attempt(cur, tconst)
+            assert result["coverage_state"] == "person_claims_only"
+        finally:
+            _cleanup(cur, snapshot_id)
+            pg_conn.commit()
 
     def test_textually_plausible_candidate_that_never_resolved_is_candidate_unresolved(self, pg_conn):
         cur = pg_conn.cursor()

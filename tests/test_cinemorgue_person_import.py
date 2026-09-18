@@ -1,0 +1,146 @@
+import gzip
+import os
+
+import pytest
+
+from pipeline.postgres.cinemorgue_person_import import import_persons_from_cinemorgue_evidence
+
+pg_available = bool(os.environ.get("FILM_COMPLETION_PG_ADMIN_PASSWORD"))
+requires_pg = pytest.mark.skipif(not pg_available, reason="requires a live film_completion_v2 connection")
+
+
+@pytest.fixture
+def pg_conn():
+    import psycopg2
+
+    conn = psycopg2.connect(
+        f"dbname=film_completion_v2 user=film_completion_admin host=localhost "
+        f"password={os.environ['FILM_COMPLETION_PG_ADMIN_PASSWORD']}"
+    )
+    yield conn
+    conn.rollback()
+    conn.close()
+
+
+def _write_name_basics(tmp_path, rows):
+    path = tmp_path / "name.basics.tsv.gz"
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        f.write("nconst\tprimaryName\tbirthYear\tdeathYear\tprimaryProfession\tknownForTitles\n")
+        for row in rows:
+            f.write("\t".join(row) + "\n")
+    return str(path)
+
+
+@requires_pg
+class TestImportPersonsFromCinemorgueEvidence:
+    def test_unique_known_for_titles_hit_imports_a_new_person(self, pg_conn, tmp_path):
+        cur = pg_conn.cursor()
+        cur.execute("SELECT tconst FROM core.titles LIMIT 1")
+        tconst = cur.fetchone()[0]
+        snapshot_id = "pytest-person-import"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Title', 'title', 0, 'x', 'x') "
+            "RETURNING id", (snapshot_id,),
+        )
+        page_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO cinemorgue.title_matches (source_page_id, tconst, match_status, normalized_title, "
+            "normalized_year, match_method, confidence) VALUES (%s, %s, 'matched', 'Fixture Title', 2000, "
+            "'title_year_exact', 0.9)", (page_id, tconst),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.unresolved_mentions (source_page_id, mentioned_name, character_name) "
+            "VALUES (%s, 'Definitely Fixture Person Xyz', 'Some Role')", (page_id,),
+        )
+        pg_conn.commit()
+
+        name_basics_path = _write_name_basics(tmp_path, [
+            ("nm9999901", "Definitely Fixture Person Xyz", "1950", "\\N", "actor", tconst),
+        ])
+        try:
+            report = import_persons_from_cinemorgue_evidence(pg_conn, name_basics_path, "pytest-name-basics", snapshot_id)
+            assert report.resolved_known_for_titles == 1
+            assert report.new_persons_imported == 1
+
+            cur.execute("SELECT primary_name, birth_year FROM core.persons WHERE nconst='nm9999901'")
+            assert cur.fetchone() == ("Definitely Fixture Person Xyz", 1950)
+
+            cur.execute(
+                "SELECT candidate_nconst, evidence_type, resolved FROM cinemorgue.person_identity_candidates "
+                "WHERE mentioned_name='Definitely Fixture Person Xyz' AND tconst=%s", (tconst,),
+            )
+            assert cur.fetchone() == ("nm9999901", "known_for_titles", True)
+        finally:
+            cur.execute(
+                "DELETE FROM cinemorgue.person_identity_candidates WHERE mentioned_name='Definitely Fixture Person Xyz'",
+            )
+            cur.execute("DELETE FROM core.person_professions WHERE nconst='nm9999901'")
+            cur.execute("DELETE FROM core.persons WHERE nconst='nm9999901'")
+            cur.execute(
+                "DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.title_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = %s", (snapshot_id,))
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = %s", (snapshot_id,))
+            pg_conn.commit()
+
+    def test_no_known_for_titles_hit_stays_unresolved_and_not_found(self, pg_conn, tmp_path):
+        cur = pg_conn.cursor()
+        cur.execute("SELECT tconst FROM core.titles LIMIT 1")
+        tconst = cur.fetchone()[0]
+        snapshot_id = "pytest-person-import-absent"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Title 2', 'title', 0, 'x', 'x') "
+            "RETURNING id", (snapshot_id,),
+        )
+        page_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO cinemorgue.title_matches (source_page_id, tconst, match_status, normalized_title, "
+            "normalized_year, match_method, confidence) VALUES (%s, %s, 'matched', 'Fixture Title 2', 2000, "
+            "'title_year_exact', 0.9)", (page_id, tconst),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.unresolved_mentions (source_page_id, mentioned_name, character_name) "
+            "VALUES (%s, 'Nobody In Imdb At All Xyz', 'Extra')", (page_id,),
+        )
+        pg_conn.commit()
+
+        name_basics_path = _write_name_basics(tmp_path, [])  # empty catalog -- nobody found
+        try:
+            report = import_persons_from_cinemorgue_evidence(pg_conn, name_basics_path, "pytest-name-basics-2", snapshot_id)
+            assert report.new_persons_imported == 0
+
+            cur.execute(
+                "SELECT evidence_type, resolved FROM cinemorgue.person_identity_candidates "
+                "WHERE mentioned_name='Nobody In Imdb At All Xyz' AND tconst=%s", (tconst,),
+            )
+            assert cur.fetchone() == ("not_found_in_imdb", False)
+        finally:
+            cur.execute(
+                "DELETE FROM cinemorgue.person_identity_candidates WHERE mentioned_name='Nobody In Imdb At All Xyz'",
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.title_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = %s", (snapshot_id,))
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = %s", (snapshot_id,))
+            pg_conn.commit()

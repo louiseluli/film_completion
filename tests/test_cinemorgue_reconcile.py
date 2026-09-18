@@ -514,6 +514,84 @@ class TestNotApplicableIsNotAFalseConflict:
 
 
 @requires_pg
+class TestWildcardOrphanInheritsCompositeDispute:
+    def test_bare_bullet_wildcard_clustered_with_unlinked_composite_becomes_disputed_too(self, pg_conn):
+        # The Haunted Palace pattern: a person page has an unsplit
+        # dual-role composite ("Charles Dexter Ward/Joseph Curwen",
+        # flagged disputed), and the SAME actor's title-page bullet has
+        # no character bracket at all (a bare "* [[Vincent Price]]").
+        # The wildcard (empty-character) bullet clusters with the
+        # composite via _character_names_match's "no name is a
+        # wildcard" rule, and since the composite never links to any
+        # event, BOTH claims must end up disputed -- not one 'ambiguous'
+        # and the other a confident, contradictory 'dies'.
+        cur = pg_conn.cursor()
+        cur.execute(
+            "SELECT p.nconst, p.primary_name, t.tconst, t.primary_title, t.start_year "
+            "FROM core.title_principals pr JOIN core.persons p ON p.nconst = pr.nconst "
+            "JOIN core.titles t ON t.tconst = pr.tconst WHERE pr.category IN ('actor','actress') "
+            "AND NOT EXISTS (SELECT 1 FROM cinemorgue.outcome_claims oc "
+            "WHERE oc.nconst = p.nconst AND oc.tconst = t.tconst) LIMIT 1",
+        )
+        nconst, actor_name, tconst, title, year = cur.fetchone()
+        snapshot_id = "pytest-wildcard-orphan"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+        )
+        person_wikitext = (
+            f"[http://www.imdb.com/name/{nconst}/ {actor_name}]\n\n"
+            f"==Film Deaths==\n*'''''{title}'' ({year})''' [''Alpha/Beta'']: Playing a dual role, "
+            "both roles die by the end of the film.\n"   # no quoted names -- splitting must fail
+        )
+        title_wikitext = f"{title} ({year})\n\n== Male Deaths ==\n* [[{actor_name}]]\n"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES (%s, 'p1', %s, 'person', 0, %s, 'x')",
+            (snapshot_id, actor_name, person_wikitext),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', %s, 'title', 0, %s, 'x')",
+            (snapshot_id, f"{title} ({year})", title_wikitext),
+        )
+        pg_conn.commit()
+        try:
+            resolution = resolve_all_pages(pg_conn, snapshot_id)
+            result = populate_claims(pg_conn, snapshot_id, resolution["resolved_person_pages"])
+            assert result["death_events_inserted"] == 0   # composite splits are its own test; this never links
+
+            cur.execute(
+                "SELECT manual_verification_status FROM cinemorgue.outcome_claims WHERE nconst=%s AND tconst=%s",
+                (nconst, tconst),
+            )
+            statuses = {r[0] for r in cur.fetchall()}
+            assert statuses == {"disputed"}   # both claims, not just the composite one
+
+            cur.execute(
+                "SELECT outcome FROM cinemorgue.outcomes WHERE nconst=%s AND tconst=%s", (nconst, tconst),
+            )
+            outcomes = {r[0] for r in cur.fetchall()}
+            assert outcomes == {"ambiguous"}   # never a contradictory 'dies' alongside 'ambiguous'
+        finally:
+            cur.execute(
+                "DELETE FROM cinemorgue.outcome_claims WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-wildcard-orphan')",
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.title_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-wildcard-orphan')",
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.person_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-wildcard-orphan')",
+            )
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-wildcard-orphan'")
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = 'pytest-wildcard-orphan'")
+            pg_conn.commit()
+
+
+@requires_pg
 class TestCompositeClaimsDoNotInflateEventCount:
     def test_composite_matching_already_split_events_links_as_extra_source_not_new_event(self, pg_conn):
         # Pit and the Pendulum pattern: the person page splits cleanly

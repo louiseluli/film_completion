@@ -116,6 +116,26 @@ def strip_wiki_markup(text: str) -> str:
     return text
 
 
+STRAY_QUOTE_RE = re.compile(r"(?<=\s)'(?=[A-Z])")
+
+
+def clean_character_name(name: str | None) -> str | None:
+    """A single-quoted informal nickname inside an already-italicized
+    (''...'') character field (e.g. "Don Gallico 'The Great") collides
+    with strip_wiki_markup's blind "''" -> "" replacement: the
+    nickname's own closing quote gets consumed as if it were part of
+    the italic markup's closing pair, leaving one dangling opening
+    quote behind. An odd total apostrophe count is a reliable signal
+    something was left unbalanced; removes the stray opening quote
+    rather than guess where a closing one belongs -- "Don Gallico
+    'The Great" -> "Don Gallico The Great", not a fabricated "'The
+    Great'". A genuine word-internal apostrophe (O'Brien) always
+    keeps an even count and is never touched."""
+    if not name or name.count("'") % 2 == 0:
+        return name
+    return STRAY_QUOTE_RE.sub("", name, count=1).strip()
+
+
 def extract_imdb_nconst(raw_wikitext: str) -> str | None:
     m = IMDB_NAME_RE.search(raw_wikitext)
     return m.group(1) if m else None
@@ -443,7 +463,7 @@ def parse_person_page(raw_wikitext: str) -> list[RawClaim]:
             title = title_year[: year_match.start()].strip() if year_match else title_year.strip()
             year = int(year_match.group(1)) if year_match else None
             description = m.group("description").strip()
-            character = m.group("character").strip()
+            character = clean_character_name(m.group("character").strip())
             counterpart = f"{title}|{year}" if year else title
             split = _try_split_composite(character, description, line, medium, counterpart)
             if split:
@@ -485,7 +505,7 @@ def parse_title_page(raw_wikitext: str) -> list[RawClaim]:
             # (e.g. an inter-wiki "[[starwars:Page|Display]]" for a
             # tie-in-universe character name) -- resolve that separately
             # from the outer single-bracket marker match above.
-            character = strip_wiki_markup((m.group("character") or "")).strip()
+            character = clean_character_name(strip_wiki_markup((m.group("character") or "")).strip())
             actor = m.group("actor").strip()
             split = _try_split_composite(character, note, line, "film", actor)
             if split:

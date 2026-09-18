@@ -26,14 +26,26 @@ def _title_strings(cur, tconst: str) -> tuple[set[str], int | None]:
 
 
 def classify_title_attempt(cur, tconst: str) -> dict:
-    """Reverse-searches the full ingested snapshot for tconst. Checks
-    the AUTHORITATIVE direct match first (title_matches.tconst = this
-    tconst, however it was resolved -- an embedded IMDb link's page
-    title text may not textually resemble this title's own AKAs at
-    all, so that path must never be skipped in favor of the text
-    search below). Only titles with no direct match fall through to
-    the text-based reverse search, which distinguishes a genuinely
-    absent source from an unsafely-linked candidate."""
+    """Reverse-searches the full ingested snapshot for tconst, checking
+    every place Cinemorgue evidence about a title can live:
+
+    1. A matched TITLE page (title_matches.tconst = this tconst,
+       however it was resolved -- an embedded IMDb link's page title
+       text may not textually resemble this title's own AKAs at all,
+       so this path never depends on the text search below).
+    2. Absent that, a resolved PERSON-page claim already referencing
+       this tconst (outcome_claims.tconst) -- a person-page claim
+       resolves straight to a tconst without ever touching
+       title_matches, so this title can have real, resolved Cinemorgue
+       death data with no dedicated title page at all
+       (person_claims_only) -- e.g. Beyond the Forest, only ever
+       covered via Bette Davis's own person page.
+    3. Absent that, a textually-plausible but unlinked candidate --
+       either an ingested title page (title_matches, any status) or an
+       unresolved person-page mention of this title's own name/AKA
+       (cinemorgue.unresolved_title_mentions) -- candidate_unresolved
+       or ambiguous_match.
+    4. Otherwise, source_absent: nothing anywhere, by any of the above."""
     cur.execute(
         "SELECT source_page_id FROM cinemorgue.title_matches WHERE tconst = %s AND match_status = 'matched'",
         (tconst,),
@@ -52,27 +64,50 @@ def classify_title_attempt(cur, tconst: str) -> dict:
             "candidate_page_ids": direct_matches,
         }
 
+    cur.execute(
+        "SELECT DISTINCT sp.id FROM cinemorgue.outcome_claims oc "
+        "JOIN cinemorgue.source_pages sp ON sp.id = oc.source_page_id "
+        "WHERE oc.tconst = %s AND sp.page_type = 'person'", (tconst,),
+    )
+    person_claim_pages = [r[0] for r in cur.fetchall()]
+    if person_claim_pages:
+        return {"coverage_state": "person_claims_only", "candidate_page_ids": person_claim_pages}
+
     title_strings, start_year = _title_strings(cur, tconst)
     if not title_strings:
         return {"coverage_state": "source_absent", "candidate_page_ids": []}
+    lowered = [t.lower() for t in title_strings]
 
     cur.execute(
         "SELECT id, match_status, tconst, source_page_id FROM cinemorgue.title_matches "
         "WHERE lower(normalized_title) = ANY(%s) AND (normalized_year = %s OR normalized_year IS NULL)",
-        ([t.lower() for t in title_strings], start_year),
+        (lowered, start_year),
     )
-    candidates = cur.fetchall()
-    if not candidates:
+    title_page_candidates = cur.fetchall()
+    cur.execute(
+        "SELECT id, source_page_id FROM cinemorgue.unresolved_title_mentions "
+        "WHERE lower(mentioned_title) = ANY(%s) AND (mentioned_year = %s OR mentioned_year IS NULL)",
+        (lowered, start_year),
+    )
+    person_mention_candidates = cur.fetchall()
+
+    if not title_page_candidates and not person_mention_candidates:
         return {"coverage_state": "source_absent", "candidate_page_ids": []}
 
-    distinct_resolved_tconsts = {c[2] for c in candidates if c[2]}
-    if len(distinct_resolved_tconsts) > 1 or any(c[1] == "ambiguous" for c in candidates):
-        return {"coverage_state": "ambiguous_match", "candidate_page_ids": [c[3] for c in candidates]}
+    distinct_resolved_tconsts = {c[2] for c in title_page_candidates if c[2]}
+    if len(distinct_resolved_tconsts) > 1 or any(c[1] == "ambiguous" for c in title_page_candidates):
+        return {
+            "coverage_state": "ambiguous_match",
+            "candidate_page_ids": [c[3] for c in title_page_candidates] + [c[1] for c in person_mention_candidates],
+        }
 
-    # Exactly one candidate page textually corresponds to this title,
-    # but it never resolved to it (no_match/needs_review) -- a page
-    # that may be about this film, without safe evidence linking it.
-    return {"coverage_state": "candidate_unresolved", "candidate_page_ids": [c[3] for c in candidates]}
+    # Exactly one candidate (a title page that never resolved to it, or
+    # an unresolved person-page mention of it) -- a page that may be
+    # about this film, without safe evidence linking it.
+    return {
+        "coverage_state": "candidate_unresolved",
+        "candidate_page_ids": [c[3] for c in title_page_candidates] + [c[1] for c in person_mention_candidates],
+    }
 
 
 def populate_title_snapshot_attempts(conn, tconsts: list[str]) -> dict:

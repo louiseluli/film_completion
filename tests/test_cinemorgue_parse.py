@@ -1,4 +1,5 @@
 from pipeline.postgres.cinemorgue_parse import (
+    clean_character_name,
     extract_categories,
     extract_imdb_nconst,
     extract_imdb_tconst,
@@ -72,6 +73,25 @@ class TestStripWikiMarkup:
 
     def test_bold_and_italic_removed(self):
         assert strip_wiki_markup("'''''Green Hell''''' (1940)") == "Green Hell (1940)"
+
+
+class TestCleanCharacterName:
+    def test_dangling_single_quote_from_nickname_is_removed(self):
+        # Real The Mad Magician bullet: a single-quoted nickname
+        # ("'The Great") inside an already-italicized (''...'') field
+        # loses its own closing quote to strip_wiki_markup's blind
+        # "''" -> "" replacement, leaving one unpaired quote behind.
+        assert clean_character_name("Don Gallico 'The Great") == "Don Gallico The Great"
+
+    def test_word_internal_apostrophe_is_untouched(self):
+        assert clean_character_name("O'Brien") == "O'Brien"
+
+    def test_none_and_empty_pass_through(self):
+        assert clean_character_name(None) is None
+        assert clean_character_name("") == ""
+
+    def test_balanced_quotes_are_untouched(self):
+        assert clean_character_name("'Lucky' Jim") == "'Lucky' Jim"
 
 
 class TestExtractImdbIds:
