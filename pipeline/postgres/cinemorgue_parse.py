@@ -33,6 +33,23 @@ IMDB_TITLE_RE = re.compile(r"imdb\.com/title/(tt\d+)", re.IGNORECASE)
 
 SURVIVE_RE = re.compile(r"\bsurviv(e[sd]?|ing)\b", re.IGNORECASE)
 NEGATED_SURVIVE_RE = re.compile(r"\b(does not|doesn'?t|never|fails to)\s+surviv", re.IGNORECASE)
+PARENTHETICAL_RE = re.compile(r"\([^)]*\)")
+# Explicit "the real-world story resolves this as survival" language --
+# distinct from SURVIVE_RE (which, unscoped, wrongly fired on asides
+# about a co-victim, e.g. "Jodie Foster (who survives the assault)").
+CANONICAL_SURVIVES_RE = re.compile(
+    r"\bsurvive[sd]?\b.{0,25}\bin reality\b|\breal\b.{0,30}\bsurvives\b", re.IGNORECASE,
+)
+FEIGNED_DEATH_RE = re.compile(
+    r"\(faked\)|\bfeign(s|ed)?\s+(his|her|their)?\s*death\b|\bfake[sd]?\s+(his|her|their)?\s*death\b|"
+    r"\bfaked\s+(his|her|their)\s+own\s+death\b",
+    re.IGNORECASE,
+)
+DELETED_SCENE_RE = re.compile(
+    r"\bdeleted scenes?\b|\bcut from the film\b|\babandoned version\b|\bnever released\b|"
+    r"\bunused footage\b|\berased and buried\b|\balternate cut\b|\bworkprint\b",
+    re.IGNORECASE,
+)
 UNCLEAR_RE = re.compile(
     r"\b(unclear|unknown fate|ambiguous|fate remains unknown|may die|possibly killed|it'?s arguable)\b",
     re.IGNORECASE,
@@ -129,15 +146,75 @@ class RawClaim:
     appearance_status: str | None   # 'credited' | 'voice' | 'character_referenced_only' | None
     event_scope: str          # 'main_story' | 'flashback' | 'vision' | 'alternate_timeline' | 'time_loop'
     method_normalized: str | None
+    death_depiction: str | None    # what kind of death scene this is -- see cinemorgue_parse module docstring
+    canonical_outcome: str         # what happens to the character in the released, primary story
     counterpart_title_or_actor: str | None = None   # the OTHER side of the claim, unresolved here
+    needs_manual_review: bool = False   # a composite/multi-role character that couldn't be confidently split
 
 
 def _classify_outcome(description: str) -> str:
-    if description and SURVIVE_RE.search(description) and not NEGATED_SURVIVE_RE.search(description):
+    """The survival check is scoped away from parenthetical asides --
+    "Jodie Foster (who survives the assault)" describes a co-victim,
+    not the claim's subject, and must not flip the whole claim to
+    'survives'. A GENUINE canonical-survival resolution ("he survives
+    the film in reality") is never parenthetical in the real examples
+    found so far, so this scoping doesn't lose real signal -- see
+    _classify_canonical_outcome for that separate, still-detected case."""
+    if not description:
+        return "dies"
+    scoped = PARENTHETICAL_RE.sub("", description)
+    if SURVIVE_RE.search(scoped) and not NEGATED_SURVIVE_RE.search(scoped):
         return "survives"
-    if description and UNCLEAR_RE.search(description):
+    if UNCLEAR_RE.search(description):
         return "unclear"
     return "dies"
+
+
+def _classify_death_depiction(description: str, outcome: str, event_scope: str, finality: str, certainty: str) -> str | None:
+    """What KIND of death scene this is -- independent of whether the
+    character canonically survives (see _classify_canonical_outcome).
+    A vision death and a permanent death are both "a death was
+    depicted"; only the canonical outcome differs."""
+    if description and FEIGNED_DEATH_RE.search(description):
+        return "feigned_death"
+    if description and DELETED_SCENE_RE.search(description):
+        return "deleted_scene_death"
+    if finality in ("reversed", "retconned") or event_scope == "time_loop":
+        return "temporary_or_reversed_death"
+    # A vision/flashback/alternate-timeline scope is itself evidence a
+    # death was DEPICTED there, regardless of what outcome_claimed ended
+    # up as -- "he survives the film in reality" can be true at the same
+    # time as "he is killed in a hallucination". Checked independently
+    # of outcome, unlike the branches below.
+    if event_scope in ("vision", "flashback", "alternate_timeline"):
+        return "dream_or_vision_death"
+    if outcome == "unclear":
+        return "ambiguous_event"
+    if outcome == "dies":
+        return "apparent_death" if certainty in ("probable", "possible") else "permanent_death"
+    return None   # outcome == 'survives' with no death-scene evidence at all -- nothing depicted
+
+
+def _classify_canonical_outcome(description: str, death_depiction: str | None, outcome: str) -> str:
+    """What happens to the character in the released, primary-reality
+    story -- as distinct from what was merely DEPICTED (a vision, a
+    feigned death, a deleted scene). Explicit "survives ... in reality"
+    / "the real X survives" language always wins, since it's a direct
+    statement about the canonical story regardless of what depiction
+    classification applies."""
+    if description and CANONICAL_SURVIVES_RE.search(description):
+        return "survives"
+    if death_depiction in ("feigned_death", "temporary_or_reversed_death"):
+        return "survives"
+    if death_depiction == "deleted_scene_death":
+        return "not_applicable"
+    if death_depiction == "dream_or_vision_death":
+        return "unresolved"   # depicted outside the main story; real-world fate not stated
+    if outcome == "dies":
+        return "dies"
+    if outcome == "survives":
+        return "survives"
+    return "unresolved"
 
 
 def _classify_presentation(description: str) -> str | None:
@@ -211,19 +288,63 @@ def _normalize_method(description: str) -> str | None:
 
 def _build_claim(character, description, excerpt, medium, counterpart) -> RawClaim:
     outcome = _classify_outcome(description)
+    certainty = _classify_certainty(description)
+    finality = _classify_finality(description, outcome)
+    event_scope = _classify_event_scope(description)
+    depiction = _classify_death_depiction(description, outcome, event_scope, finality, certainty)
     return RawClaim(
         character_name=character or None,
         outcome_claimed=outcome,
         original_text_excerpt=excerpt,
         presentation=_classify_presentation(description),
-        certainty=_classify_certainty(description),
+        certainty=certainty,
         medium=medium,
-        finality=_classify_finality(description, outcome),
+        finality=finality,
         appearance_status=_classify_appearance_status(description),
-        event_scope=_classify_event_scope(description),
+        event_scope=event_scope,
         method_normalized=_normalize_method(description),
+        death_depiction=depiction,
+        canonical_outcome=_classify_canonical_outcome(description, depiction, outcome),
         counterpart_title_or_actor=counterpart,
     )
+
+
+QUOTED_NAME_RE_TEMPLATE = r'"{name}"'
+
+
+def try_split_composite_character(character: str, description: str, excerpt: str, medium: str, counterpart) -> list[RawClaim] | None:
+    """A composite character like "Nicholas/Sebastian Medina" sometimes
+    has each sub-character's own outcome spelled out in the
+    description, quoted by first name: '"Sebastian" presumably dies
+    ... "Nicholas" falls onto a cave stalagmite...'. When at least two
+    sub-names are found quoted in distinguishable sentences, this
+    splits the composite into one RawClaim per sub-character with its
+    own outcome. Returns None (never a guess) when the text doesn't
+    support a confident split -- e.g. Cinemorgue's own bare title-page
+    listings with no description at all, or a non-quoted pattern like
+    Running Man's "the doppelganger"/"the real X" -- so the caller can
+    fall back to a single composite claim marked for manual review."""
+    if not character or "/" not in character or not description:
+        return None
+    sub_names = [s.strip() for s in character.split("/") if s.strip()]
+    if len(sub_names) < 2:
+        return None
+    short_names = [s.split()[0] for s in sub_names]
+    sentences = re.split(r"(?<=[.;])\s+", description)
+    matches: dict[str, str] = {}
+    for short in short_names:
+        pattern = re.compile(QUOTED_NAME_RE_TEMPLATE.format(name=re.escape(short)))
+        for sent in sentences:
+            if pattern.search(sent):
+                matches[short] = sent
+                break
+    if len(matches) < 2:
+        return None
+    return [
+        _build_claim(full_name, matches[short], excerpt, medium, counterpart)
+        for short, full_name in zip(short_names, sub_names, strict=True)
+        if short in matches
+    ]
 
 
 # section header pattern -> medium. Order matters: more specific
@@ -265,10 +386,16 @@ def parse_person_page(raw_wikitext: str) -> list[RawClaim]:
             title = title_year[: year_match.start()].strip() if year_match else title_year.strip()
             year = int(year_match.group(1)) if year_match else None
             description = m.group("description").strip()
-            claims.append(_build_claim(
-                m.group("character").strip(), description, line, medium,
-                f"{title}|{year}" if year else title,
-            ))
+            character = m.group("character").strip()
+            counterpart = f"{title}|{year}" if year else title
+            split = try_split_composite_character(character, description, line, medium, counterpart)
+            if split:
+                claims.extend(split)
+            else:
+                claim = _build_claim(character, description, line, medium, counterpart)
+                if character and "/" in character:
+                    claim.needs_manual_review = True
+                claims.append(claim)
     return claims
 
 
@@ -276,7 +403,8 @@ TITLE_DEATHS_SECTION_RE = re.compile(
     r"==\s*(Male|Female)\s+Deaths\s*==(.*?)(?=\n==[^=]|\Z)", re.IGNORECASE | re.DOTALL,
 )
 TITLE_BULLET_RE = re.compile(
-    r"^\*\s*\[\[(?P<actor>[^\]|]+)(?:\|[^\]]+)?\]\]\s*(?:\[(?P<character>[^\]]*)\])?\s*(?P<note>.*)$",
+    r"^\*\s*\[\[(?P<actor>[^\]|]+)(?:\|[^\]]+)?\]\]\s*"
+    r"(?:\[(?P<character>(?:[^\[\]]|\[\[[^\]]*\]\])*)\])?\s*(?P<note>.*)$",
 )
 
 
@@ -296,7 +424,18 @@ def parse_title_page(raw_wikitext: str) -> list[RawClaim]:
             if not m:
                 continue
             note = (m.group("note") or "").lstrip(": ").strip()
-            claims.append(_build_claim(
-                (m.group("character") or "").strip(), note, line, "film", m.group("actor").strip(),
-            ))
+            # the character marker can itself contain a nested wikilink
+            # (e.g. an inter-wiki "[[starwars:Page|Display]]" for a
+            # tie-in-universe character name) -- resolve that separately
+            # from the outer single-bracket marker match above.
+            character = strip_wiki_markup((m.group("character") or "")).strip()
+            actor = m.group("actor").strip()
+            split = try_split_composite_character(character, note, line, "film", actor)
+            if split:
+                claims.extend(split)
+            else:
+                claim = _build_claim(character, note, line, "film", actor)
+                if character and "/" in character:
+                    claim.needs_manual_review = True
+                claims.append(claim)
     return claims

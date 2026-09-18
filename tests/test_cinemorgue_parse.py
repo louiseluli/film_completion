@@ -167,6 +167,19 @@ class TestParseTitlePage:
     def test_no_male_or_female_deaths_section_returns_empty(self):
         assert parse_title_page("No relevant sections here.") == []
 
+    def test_character_marker_with_nested_interwiki_link_resolves_to_display_text(self):
+        # Real Star Wars: A New Hope bullet: the character marker itself
+        # contains a nested [[starwars:Page|Display]] link (a tie-in-wiki
+        # cross-reference), which used to truncate character_name at the
+        # link's own internal "]]" instead of the marker's own closing "]".
+        page = (
+            "==Male Deaths==\n"
+            "*[[Alec Guinness]] [''[[starwars:Obi-Wan_Kenobi|Obi-Wan (Ben) Kenobi]]'']\n"
+        )
+        claims = parse_title_page(page)
+        guinness = next(c for c in claims if c.counterpart_title_or_actor == "Alec Guinness")
+        assert guinness.character_name == "Obi-Wan (Ben) Kenobi"
+
 
 class TestSurvivalDetection:
     def test_explicit_survives_overrides_default_dies(self):
@@ -279,3 +292,121 @@ class TestMethodNormalization:
         claims = parse_person_page(JAMES_MCAVOY_PAGE)
         narnia1 = next(c for c in claims if "Lion, the Witch" in c.counterpart_title_or_actor)
         assert narnia1.method_normalized == "stone"
+
+
+# --- Regression tests for the semantic corrections identified while
+# reviewing the pilot: subject-scoped survival detection, feigned/
+# deleted-scene depictions, canonical outcome vs. depicted death, and
+# dual-role splitting. All text below is real, sampled from the
+# 2026-05-04 dump's actual pages for these titles.
+
+class TestSubjectScopedSurvival:
+    def test_brave_one_co_victim_survival_does_not_flip_subjects_outcome(self):
+        # Naveen Andrews/David Kirmani is beaten to death; Jodie Foster,
+        # a co-victim mentioned in a parenthetical aside, survives --
+        # that aside must not flip THIS claim to 'survives'.
+        text = (
+            "==Film Deaths==\n"
+            "*'''''The Brave One''''' '''(2007)''' [''David Kirmani'']: Beaten to death by "
+            "Luis Da Silva Jr., Blaze Foster and Rafael Sardina, when they attack Naveen and "
+            "Jodie Foster (who survives the assault) in an alley.\n"
+        )
+        claims = parse_person_page(text)
+        assert claims[0].outcome_claimed == "dies"
+        assert claims[0].canonical_outcome == "dies"
+
+    def test_running_man_real_character_survival_still_detected(self):
+        # Unlike the parenthetical aside above, "The real Ben Richards
+        # survives the film" is its own independent clause about the
+        # claim's own subject (in the dual-role sense) -- must still
+        # register as a survival signal (the composite character is
+        # separately flagged for manual review -- see TestDualRoleSplitting).
+        text = (
+            "==Film Deaths==\n"
+            "*'''''The Running Man'' (1987)''' [''Ben Richards / Ben Richards Doppelganger'']: "
+            "Playing dual roles, the doppelganger is impaled on a spiked wall by Jesse Ventura. "
+            "The real Ben Richards survives the film.\n"
+        )
+        claims = parse_person_page(text)
+        assert claims[0].outcome_claimed == "survives"
+        assert claims[0].needs_manual_review is True
+
+
+class TestFeignedDeath:
+    def test_faked_marker_classified_as_feigned_death_with_canonical_survival(self):
+        text = "* [[Cary Grant]] [''Roger Thornhill''] (faked)"
+        claims = parse_title_page(f"==Male Deaths==\n{text}\n")
+        assert claims[0].death_depiction == "feigned_death"
+        assert claims[0].canonical_outcome == "survives"
+
+
+class TestDeletedSceneDeath:
+    def test_deleted_scene_footage_excluded_from_released_film_canon(self):
+        text = (
+            "*'''''The Big Boss'' (1971)''' [''Cheng Choa-An'']: According to new deleted scenes "
+            "footage he was originally killed first of the film for breaking the ice. There's "
+            "footage that exists of the manager throwing his severed head into an ice box. "
+            "This was later erased and buried."
+        )
+        claims = parse_person_page(f"==Film Deaths==\n{text}\n")
+        assert claims[0].death_depiction == "deleted_scene_death"
+        assert claims[0].canonical_outcome == "not_applicable"
+
+
+class TestVisionDeathWithCanonicalSurvival:
+    def test_avengers_hallucination_death_resolves_to_canonical_survival(self):
+        text = (
+            "*'''''[[Avengers: Age of Ultron (2015)|Avengers: Age of Ultron]]''''' "
+            "'''[[Avengers: Age of Ultron (2015)|(2015)]]''' [''Thor'']: Killed (off-screen) in "
+            "a fight with aliens in a hallucination that Robert Downey Jr. experiences while "
+            "under the influence of Elizabeth Olsen's powers; he survives the film in reality."
+        )
+        claims = parse_person_page(f"==Film Deaths==\n{text}\n")
+        assert claims[0].death_depiction == "dream_or_vision_death"
+        assert claims[0].canonical_outcome == "survives"
+
+    def test_serious_man_dream_sequence_resolves_to_canonical_survival(self):
+        text = (
+            "*'''''[[A Serious Man (2009)|A Serious Man]]''''' '''[[A Serious Man (2009)|(2009)]]''' "
+            "[''Larry Gopnick'']: In a dream sequence, he is shot in the head by Peter Breithmater "
+            "after Peter shoots Richard Kind. (He survives the movie in reality - however, the "
+            "conversation that he has over the phone with his doctor in the final scene strongly "
+            "implies that he has been diagnosed with cancer)."
+        )
+        claims = parse_person_page(f"==Film Deaths==\n{text}\n")
+        assert claims[0].death_depiction == "dream_or_vision_death"
+        assert claims[0].canonical_outcome == "survives"
+
+    def test_bare_title_page_vision_note_has_no_canonical_claim_either_way(self):
+        # The title page's terse "(dream sequence)" note has no
+        # explicit survival language -- canonical_outcome should be
+        # 'unresolved', not silently defaulted to 'dies' or 'survives'.
+        claims = parse_title_page("==Male Deaths==\n*[[Chris Hemsworth]] [Thor Odinson] (dream sequence)\n")
+        assert claims[0].death_depiction == "dream_or_vision_death"
+        assert claims[0].canonical_outcome == "unresolved"
+
+
+class TestDualRoleSplitting:
+    def test_pit_and_pendulum_splits_into_two_independent_claims(self):
+        text = (
+            "*'''''[[The Pit and the Pendulum (1961)|Pit and the Pendulum]]''[[The Pit and the "
+            "Pendulum (1961)| (1961)]]''' [''Nicholas/Sebastian Medina'']: Playing a dual role as "
+            'father and son, "Sebastian" presumably dies (off-screen); he was only seen in '
+            'flashbacks. "Nicholas" falls onto a cave stalagmite in a struggle with Patrick Westwood.'
+        )
+        claims = parse_person_page(f"==Film Deaths==\n{text}\n")
+        assert len(claims) == 2
+        by_char = {c.character_name: c for c in claims}
+        assert set(by_char) == {"Nicholas", "Sebastian Medina"}
+        assert by_char["Sebastian Medina"].outcome_claimed == "dies"
+        assert by_char["Sebastian Medina"].certainty == "probable"
+        assert by_char["Nicholas"].outcome_claimed == "dies"
+        assert not any(c.needs_manual_review for c in claims)
+
+    def test_tales_of_terror_bare_composite_marked_for_review_not_split(self):
+        # No description text at all on the title page -- nothing to
+        # split on, so it stays one composite claim, flagged.
+        claims = parse_title_page("==Male Deaths==\n*[[Vincent Price]] [Locke/Fortunato/Valdemar]\n")
+        assert len(claims) == 1
+        assert claims[0].character_name == "Locke/Fortunato/Valdemar"
+        assert claims[0].needs_manual_review is True

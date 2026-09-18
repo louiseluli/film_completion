@@ -16,6 +16,8 @@ reprocessing (idempotent, see below) picks up newly-resolvable pages.
 """
 from __future__ import annotations
 
+from difflib import SequenceMatcher
+
 from pipeline.postgres.cinemorgue_parse import parse_person_page, parse_title_page
 from pipeline.postgres.cinemorgue_resolve import (
     resolve_actor_name,
@@ -23,6 +25,55 @@ from pipeline.postgres.cinemorgue_resolve import (
     resolve_person_page,
     resolve_title_page,
 )
+
+
+def _character_names_match(a: str | None, b: str | None) -> bool:
+    """Two claims about the same (nconst, tconst) are about the same
+    character if: either name is missing (a title-page bullet with no
+    character bracket at all is a wildcard -- it matches whatever the
+    other source names, e.g. The Brave One's bare "* [[Naveen
+    Andrews]]"), the names match exactly, or one is a case-insensitive
+    substring of the other ("Thor" vs "Thor Odinson" -- Avengers: Age
+    of Ultron names the same character differently on each page), or
+    they're a near-exact spelling variant (A Serious Man: one page has
+    "Larry Gopnick", the other "Larry Gopnik" -- a one-letter crowd-
+    sourced typo). Composite ("A/B") names never fuzzy-match anything,
+    including their own split-out sub-names -- "Nicholas" must not
+    silently reabsorb into "Nicholas Medina/Sebastian Medina"; that
+    composite stays its own claim, flagged for manual review (see
+    cinemorgue_parse.try_split_composite_character)."""
+    if not a or not b:
+        return True
+    if "/" in a or "/" in b:
+        return a.strip().lower() == b.strip().lower()
+    a_l, b_l = a.strip().lower(), b.strip().lower()
+    if a_l == b_l or a_l in b_l or b_l in a_l:
+        return True
+    # Typo tolerance: a high threshold (0.85) keeps genuinely different
+    # names ("Nicholas" vs "Sebastian Medina" scores ~0.17) from ever
+    # matching -- this only catches near-identical spellings.
+    return SequenceMatcher(None, a_l, b_l).ratio() > 0.85
+
+
+def _cluster_claims_by_character(members: list[tuple[int, "RawClaim"]]) -> list[list[tuple[int, "RawClaim"]]]:  # noqa: F821
+    """Greedily groups a (nconst, tconst) pair's claims into per-
+    character clusters using _character_names_match. A cluster's
+    representative name is upgraded from empty to a real name as soon
+    as one is seen, so a wildcard-matched claim doesn't stop later,
+    more specific claims from also joining correctly."""
+    clusters: list[list] = []   # each: [representative_name, [(claim_id, RawClaim), ...]]
+    for cid, claim in members:
+        placed = False
+        for cluster in clusters:
+            if _character_names_match(cluster[0], claim.character_name):
+                cluster[1].append((cid, claim))
+                if not cluster[0] and claim.character_name:
+                    cluster[0] = claim.character_name
+                placed = True
+                break
+        if not placed:
+            clusters.append([claim.character_name, [(cid, claim)]])
+    return [cluster[1] for cluster in clusters]
 
 
 def _fetch_pages(cur, snapshot_id: str, page_type: str):
@@ -144,15 +195,18 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
     reconcile claims into death_events.
 
     Reconciliation merges an actor-page claim and a title-page claim
-    about the SAME (nconst, tconst) into ONE death_event backed by
-    BOTH claims as sources (cinemorgue.death_event_sources) -- not two
-    separate events. If the group's claims disagree (one says dies,
-    another survives), the event is still created from the strongest
-    'dies' evidence but its certainty is downgraded to 'disputed' and
-    ALL claims (agreeing or not) are linked as sources, so the
-    disagreement is visible via the claims themselves rather than
-    silently picked one way. Requires resolve_all_pages to have run
-    first for this snapshot."""
+    about the SAME (nconst, tconst, character) into ONE death_event
+    backed by BOTH claims as sources (cinemorgue.death_event_sources)
+    -- not two separate events. Disagreement is judged on
+    canonical_outcome, not the raw outcome_claimed: a vision-death
+    claim that explicitly resolves as "survives in reality" does NOT
+    conflict with a terse title-page listing of the same death (that
+    listing's canonical_outcome is 'unresolved', which never counts
+    toward disagreement). A genuine disagreement, or a claim the parser
+    flagged needs_manual_review (an unsplit composite character),
+    downgrades the event's certainty to 'disputed' rather than picking
+    a side. Requires resolve_all_pages to have run first for this
+    snapshot."""
     cur = conn.cursor()
     cur.execute(
         "DELETE FROM cinemorgue.death_event_sources WHERE claim_id IN "
@@ -175,6 +229,10 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
     )
     cur.execute(
         "DELETE FROM cinemorgue.page_categories WHERE source_page_id IN "
+        "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+    )
+    cur.execute(
+        "DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id IN "
         "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
     )
     conn.commit()
@@ -217,6 +275,7 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
     title_rows = cur.fetchall()
 
     unresolved_actor_count = 0
+    unresolved_mentions = []   # (source_page_id, mentioned_name, character_name) -- stay visible, never disappear
     for page_id, tconst, wikitext in title_rows:
         _store_categories(cur, page_id, wikitext)
         for claim in parse_title_page(wikitext or ""):
@@ -224,49 +283,71 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
             nconst = resolve_actor_name(cur, actor_name, resolved_person_pages) if actor_name else None
             if nconst is None:
                 unresolved_actor_count += 1
+                if actor_name:
+                    unresolved_mentions.append((page_id, actor_name, claim.character_name))
                 continue
             resolved_claims.append((page_id, nconst, tconst, claim))
+    if unresolved_mentions:
+        cur.executemany(
+            "INSERT INTO cinemorgue.unresolved_mentions (source_page_id, mentioned_name, character_name) "
+            "VALUES (%s, %s, %s)", unresolved_mentions,
+        )
     conn.commit()
 
-    # insert every claim, tracking claim_id per (nconst, tconst) group
-    groups = {}   # {(nconst, tconst): [(claim_id, RawClaim), ...]}
+    # insert every claim, tracking claim_id per (nconst, tconst) pair for
+    # subsequent character clustering (see _cluster_claims_by_character).
+    pair_claims = {}   # {(nconst, tconst): [(claim_id, RawClaim), ...]}
     for page_id, nconst, tconst, claim in resolved_claims:
+        status = "disputed" if claim.needs_manual_review else "unverified"
         cur.execute(
             "INSERT INTO cinemorgue.outcome_claims (source_page_id, nconst, tconst, character_name, "
-            "outcome_claimed, original_text_excerpt) VALUES (%s, %s, %s, %s, %s, %s) RETURNING claim_id",
-            (page_id, nconst, tconst, claim.character_name, claim.outcome_claimed, claim.original_text_excerpt),
+            "outcome_claimed, original_text_excerpt, manual_verification_status) VALUES "
+            "(%s, %s, %s, %s, %s, %s, %s) RETURNING claim_id",
+            (page_id, nconst, tconst, claim.character_name, claim.outcome_claimed,
+             claim.original_text_excerpt, status),
         )
         claim_id = cur.fetchone()[0]
-        groups.setdefault((nconst, tconst), []).append((claim_id, claim))
+        pair_claims.setdefault((nconst, tconst), []).append((claim_id, claim))
     conn.commit()
 
     event_count = 0
-    for (nconst, tconst), members in groups.items():
-        dying = [(cid, c) for cid, c in members if c.outcome_claimed == "dies"]
-        surviving = [(cid, c) for cid, c in members if c.outcome_claimed == "survives"]
-        if not dying:
-            continue
-        primary_id, primary = max(dying, key=lambda pair: len(pair[1].original_text_excerpt))
-        certainty = "disputed" if surviving else primary.certainty
-        cur.execute(
-            "INSERT INTO cinemorgue.death_events (claim_id, nconst, tconst, character_name, "
-            "death_description, presentation, certainty, finality, appearance_status, medium, "
-            "event_scope, method_raw, method_normalized) VALUES "
-            "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING event_id",
-            (primary_id, nconst, tconst, primary.character_name, primary.original_text_excerpt,
-             primary.presentation, certainty, primary.finality, primary.appearance_status, primary.medium,
-             primary.event_scope, primary.original_text_excerpt, primary.method_normalized),
-        )
-        event_id = cur.fetchone()[0]
-        cur.executemany(
-            "INSERT INTO cinemorgue.death_event_sources (event_id, claim_id) VALUES (%s, %s) "
-            "ON CONFLICT DO NOTHING", [(event_id, cid) for cid, _c in members],
-        )
-        event_count += 1
+    for (nconst, tconst), pair_members in pair_claims.items():
+        for members in _cluster_claims_by_character(pair_members):
+            depicting = [(cid, c) for cid, c in members if c.death_depiction is not None]
+            if not depicting:
+                continue
+            primary_id, primary = max(depicting, key=lambda pair: len(pair[1].original_text_excerpt))
+            # A real disagreement is about the CANONICAL outcome, not the
+            # raw outcome_claimed -- a vision-death claim (outcome_claimed=
+            # 'dies') and its own "survives in reality" resolution, or a
+            # terse title-page listing with canonical_outcome='unresolved',
+            # are NOT conflicts with each other. 'unresolved' never counts
+            # toward the disagreement set -- it's a non-committal
+            # placeholder, not a stance.
+            canonical_outcomes = {c.canonical_outcome for _cid, c in members} - {"unresolved"}
+            disputed = len(canonical_outcomes) > 1 or any(c.needs_manual_review for _cid, c in members)
+            certainty = "disputed" if disputed else primary.certainty
+            cur.execute(
+                "INSERT INTO cinemorgue.death_events (claim_id, nconst, tconst, character_name, "
+                "death_description, presentation, certainty, finality, appearance_status, medium, "
+                "event_scope, method_raw, method_normalized, death_depiction, canonical_outcome) VALUES "
+                "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING event_id",
+                (primary_id, nconst, tconst, primary.character_name, primary.original_text_excerpt,
+                 primary.presentation, certainty, primary.finality, primary.appearance_status, primary.medium,
+                 primary.event_scope, primary.original_text_excerpt, primary.method_normalized,
+                 primary.death_depiction, primary.canonical_outcome),
+            )
+            event_id = cur.fetchone()[0]
+            cur.executemany(
+                "INSERT INTO cinemorgue.death_event_sources (event_id, claim_id) VALUES (%s, %s) "
+                "ON CONFLICT DO NOTHING", [(event_id, cid) for cid, _c in members],
+            )
+            event_count += 1
     conn.commit()
 
     return {
         "claims_inserted": len(resolved_claims), "death_events_inserted": event_count,
         "person_claims_unresolved_title": unresolved_title_count,
         "title_claims_unresolved_actor": unresolved_actor_count,
+        "unresolved_mentions_recorded": len(unresolved_mentions),
     }

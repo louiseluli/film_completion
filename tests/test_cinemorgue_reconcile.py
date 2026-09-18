@@ -2,7 +2,72 @@ import os
 
 import pytest
 
-from pipeline.postgres.cinemorgue_reconcile import populate_claims, resolve_all_pages
+from pipeline.postgres.cinemorgue_parse import RawClaim
+from pipeline.postgres.cinemorgue_reconcile import (
+    _character_names_match,
+    _cluster_claims_by_character,
+    populate_claims,
+    resolve_all_pages,
+)
+
+
+def _claim(character_name):
+    return RawClaim(
+        character_name=character_name, outcome_claimed="dies", original_text_excerpt="x",
+        presentation=None, certainty="confirmed", medium="film", finality="permanent",
+        appearance_status=None, event_scope="main_story", method_normalized=None,
+        death_depiction="permanent_death", canonical_outcome="dies",
+    )
+
+
+class TestCharacterNamesMatch:
+    def test_missing_name_is_a_wildcard(self):
+        assert _character_names_match("David Kirmani", None) is True
+        assert _character_names_match(None, None) is True
+
+    def test_exact_match(self):
+        assert _character_names_match("Thor", "thor") is True
+
+    def test_substring_match(self):
+        assert _character_names_match("Thor", "Thor Odinson") is True
+        assert _character_names_match("Thor Odinson", "Thor") is True
+
+    def test_unrelated_names_do_not_match(self):
+        assert _character_names_match("Nicholas", "Sebastian Medina") is False
+
+    def test_composite_names_never_fuzzy_match_a_split_sub_name(self):
+        assert _character_names_match("Nicholas", "Nicholas Medina/Sebastian Medina") is False
+
+    def test_identical_composite_names_do_match(self):
+        assert _character_names_match("A/B", "A/B") is True
+
+    def test_near_typo_spelling_variant_matches(self):
+        assert _character_names_match("Larry Gopnick", "Larry Gopnik") is True
+
+    def test_composite_names_do_not_typo_match_either(self):
+        assert _character_names_match("Nicholas Medina/Sebastian Medinaa", "Nicholas Medina/Sebastian Medina") is False
+
+
+class TestClusterClaimsByCharacter:
+    def test_wildcard_empty_name_merges_with_named_claim(self):
+        clusters = _cluster_claims_by_character([(1, _claim("David Kirmani")), (2, _claim(None))])
+        assert len(clusters) == 1
+        assert {cid for cid, _c in clusters[0]} == {1, 2}
+
+    def test_substring_names_merge(self):
+        clusters = _cluster_claims_by_character([(1, _claim("Thor")), (2, _claim("Thor Odinson"))])
+        assert len(clusters) == 1
+
+    def test_distinct_characters_stay_separate(self):
+        clusters = _cluster_claims_by_character([(1, _claim("Nicholas")), (2, _claim("Sebastian Medina"))])
+        assert len(clusters) == 2
+
+    def test_composite_stays_separate_from_its_own_split_sub_names(self):
+        clusters = _cluster_claims_by_character([
+            (1, _claim("Nicholas")), (2, _claim("Sebastian Medina")),
+            (3, _claim("Nicholas Medina/Sebastian Medina")),
+        ])
+        assert len(clusters) == 3
 
 pg_available = bool(os.environ.get("FILM_COMPLETION_PG_ADMIN_PASSWORD"))
 requires_pg = pytest.mark.skipif(not pg_available, reason="requires a live film_completion_v2 connection")
@@ -140,17 +205,22 @@ class TestPopulateClaims:
         )
         assert cur.fetchone()[0] == 2  # both claims linked as sources to the one event
 
-    def test_resolved_outcome_view_shows_confirmed_death(self, pg_conn, synthetic_snapshot):
+    def test_coverage_state_is_checked_once_a_claim_exists(self, pg_conn, synthetic_snapshot):
         nconst, tconst = synthetic_snapshot
         resolution = resolve_all_pages(pg_conn, "pytest-reconcile")
         populate_claims(pg_conn, "pytest-reconcile", resolution["resolved_person_pages"])
 
         cur = pg_conn.cursor()
         cur.execute(
-            "SELECT resolved_state FROM cinemorgue.person_title_outcomes WHERE nconst=%s AND tconst=%s",
+            "SELECT coverage_state FROM cinemorgue.person_title_outcomes WHERE nconst=%s AND tconst=%s",
             (nconst, tconst),
         )
-        assert cur.fetchone()[0] == "confirmed_death"
+        assert cur.fetchone()[0] == "checked"
+        cur.execute(
+            "SELECT canonical_outcome, death_depiction FROM cinemorgue.death_events WHERE nconst=%s AND tconst=%s",
+            (nconst, tconst),
+        )
+        assert cur.fetchone() == ("dies", "permanent_death")
 
     def test_rerun_is_idempotent_no_duplicate_claims(self, pg_conn, synthetic_snapshot):
         resolution = resolve_all_pages(pg_conn, "pytest-reconcile")
@@ -227,11 +297,14 @@ class TestConflictingClaimsReconciliation:
             )
             assert cur.fetchone()[0] == "disputed"
 
+            # coverage_state only answers "did we find anything" -- a
+            # genuine disagreement is visible via the event's certainty
+            # (asserted above as 'disputed'), not overloaded into this field.
             cur.execute(
-                "SELECT resolved_state FROM cinemorgue.person_title_outcomes WHERE nconst=%s AND tconst=%s",
+                "SELECT coverage_state FROM cinemorgue.person_title_outcomes WHERE nconst=%s AND tconst=%s",
                 (nconst, tconst),
             )
-            assert cur.fetchone()[0] == "source_conflict"
+            assert cur.fetchone()[0] == "checked"
         finally:
             cur.execute(
                 "DELETE FROM cinemorgue.death_event_sources WHERE claim_id IN (SELECT claim_id FROM "
@@ -281,3 +354,122 @@ class TestManuallyConfirmedMappingPreserved:
             "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id='pytest-reconcile' AND page_type='person')",
         )
         assert cur.fetchone() == (nconst, "confirmed")
+
+
+@requires_pg
+class TestVisionDeathIsNotAFalseConflict:
+    def test_vision_death_with_canonical_survival_does_not_dispute_against_terse_listing(self, pg_conn):
+        # The Avengers/A Serious Man pattern: a detailed actor-page claim
+        # depicting a vision/dream death that explicitly resolves as
+        # survival "in reality", paired with a bare title-page listing
+        # noting only "(dream sequence)" -- these agree, not conflict.
+        cur = pg_conn.cursor()
+        cur.execute(
+            "SELECT p.nconst, p.primary_name, t.tconst, t.primary_title, t.start_year "
+            "FROM core.title_principals pr JOIN core.persons p ON p.nconst = pr.nconst "
+            "JOIN core.titles t ON t.tconst = pr.tconst WHERE pr.category IN ('actor','actress') "
+            "AND NOT EXISTS (SELECT 1 FROM cinemorgue.outcome_claims oc "
+            "WHERE oc.nconst = p.nconst AND oc.tconst = t.tconst) LIMIT 1",
+        )
+        nconst, actor_name, tconst, title, year = cur.fetchone()
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES ('pytest-vision', 'x.xml', 'deadbeef', 'https://example.com', now())",
+        )
+        person_wikitext = (
+            f"[http://www.imdb.com/name/{nconst}/ {actor_name}]\n\n"
+            f"==Film Deaths==\n*'''''{title}'' ({year})''' [''Hero'']: In a dream sequence, he is "
+            f"shot in the head. He survives the film in reality.\n"
+        )
+        title_wikitext = f"{title} ({year})\n\n== Male Deaths ==\n* [[{actor_name}]] [''Hero''] (dream sequence)\n"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES ('pytest-vision', 'p1', %s, 'person', 0, %s, 'x')",
+            (actor_name, person_wikitext),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES ('pytest-vision', 't1', %s, 'title', 0, %s, 'x')",
+            (f"{title} ({year})", title_wikitext),
+        )
+        pg_conn.commit()
+        try:
+            resolution = resolve_all_pages(pg_conn, "pytest-vision")
+            result = populate_claims(pg_conn, "pytest-vision", resolution["resolved_person_pages"])
+            assert result["death_events_inserted"] == 1
+
+            cur.execute(
+                "SELECT certainty, canonical_outcome, death_depiction FROM cinemorgue.death_events "
+                "WHERE nconst=%s AND tconst=%s", (nconst, tconst),
+            )
+            certainty, canonical_outcome, death_depiction = cur.fetchone()
+            assert certainty != "disputed"
+            assert canonical_outcome == "survives"
+            assert death_depiction == "dream_or_vision_death"
+        finally:
+            cur.execute(
+                "DELETE FROM cinemorgue.death_event_sources WHERE claim_id IN (SELECT claim_id FROM "
+                "cinemorgue.outcome_claims oc JOIN cinemorgue.source_pages sp ON sp.id = oc.source_page_id "
+                "WHERE sp.snapshot_id = 'pytest-vision')",
+            )
+            cur.execute("DELETE FROM cinemorgue.death_events WHERE nconst=%s AND tconst=%s", (nconst, tconst))
+            cur.execute(
+                "DELETE FROM cinemorgue.outcome_claims WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-vision')",
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.title_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-vision')",
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.person_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-vision')",
+            )
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-vision'")
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = 'pytest-vision'")
+            pg_conn.commit()
+
+
+@requires_pg
+class TestUnresolvedMentionsStayVisible:
+    def test_unmatched_actor_name_recorded_not_silently_dropped(self, pg_conn):
+        cur = pg_conn.cursor()
+        cur.execute("SELECT tconst, primary_title, start_year FROM core.titles LIMIT 1")
+        tconst, title, year = cur.fetchone()
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES ('pytest-unresolved', 'x.xml', 'deadbeef', 'https://example.com', now())",
+        )
+        title_wikitext = (
+            f"{title} ({year})\n\n== Male Deaths ==\n"
+            f"* [[Definitely Not A Real Person Xyz123]] [''Nobody'']\n"
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES ('pytest-unresolved', 't1', %s, 'title', 0, %s, 'x')",
+            (f"{title} ({year})", title_wikitext),
+        )
+        pg_conn.commit()
+        try:
+            resolution = resolve_all_pages(pg_conn, "pytest-unresolved")
+            result = populate_claims(pg_conn, "pytest-unresolved", resolution["resolved_person_pages"])
+            assert result["unresolved_mentions_recorded"] == 1
+
+            cur.execute(
+                "SELECT mentioned_name, character_name FROM cinemorgue.unresolved_mentions um "
+                "JOIN cinemorgue.source_pages sp ON sp.id = um.source_page_id "
+                "WHERE sp.snapshot_id = 'pytest-unresolved'",
+            )
+            assert cur.fetchone() == ("Definitely Not A Real Person Xyz123", "Nobody")
+        finally:
+            cur.execute(
+                "DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-unresolved')",
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.title_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-unresolved')",
+            )
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-unresolved'")
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = 'pytest-unresolved'")
+            pg_conn.commit()
