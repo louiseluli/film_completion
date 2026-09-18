@@ -7,9 +7,9 @@ it -- reverted before any real reaction was ever saved).
 The whole reaction is: one overall_feeling, up to three tags from a
 small fixed vocabulary (personal.reaction_tag_definitions -- stable
 ids only, no ad hoc spellings), an optional free-text note, and an
-optional more_like_this. engagement/rewatch_intent/recommendation_intent
-exist as dormant columns for possible future use but are never asked
-for here.
+optional more_like_this. That's the complete schema -- no dormant
+columns for a hypothetical future; add them back via a real migration
+if that future need actually arrives.
 
 Corrections version through supersedes_reaction_id, exactly as before
 -- a correction never overwrites history. A rewatch gets its own

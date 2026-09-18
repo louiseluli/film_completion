@@ -175,7 +175,18 @@ def cmd_react(args):
         print(f"saved reaction {reaction_id}")
         return
 
+    from pipeline.postgres.watch_reactions import MAX_TAGS, VALID_TAG_IDS
+
     tags = args.tag or []
+    if len(tags) > MAX_TAGS:
+        print(f"Choose no more than {MAX_TAGS} tags", file=sys.stderr)
+        sys.exit(1)
+    unknown = sorted(set(tags) - VALID_TAG_IDS)
+    if unknown:
+        print(f"Not a recognized tag: {', '.join(unknown)}. "
+              f"See `watch tags` for the list.", file=sys.stderr)
+        sys.exit(1)
+
     reaction_id = record_reaction(
         conn, args.session_id, user_id, tconst,
         overall_feeling=args.overall, more_like_this=args.more_like_this, tags=tags,
@@ -219,6 +230,20 @@ def _print_reaction(r):
         print(f"  more_like_this: {r['more_like_this']}")
     if r.get("free_text"):
         print(f"  note: {r['free_text']!r}")
+
+
+def cmd_tags(args):
+    conn = _connect()
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT dimension, tag_id, label FROM personal.reaction_tag_definitions ORDER BY dimension, tag_id",
+    )
+    current_dim = None
+    for dimension, tag_id, label in cur.fetchall():
+        if dimension != current_dim:
+            print(f"\n{dimension}:")
+            current_dim = dimension
+        print(f"  {tag_id}  ({label})")
 
 
 def main():
@@ -280,8 +305,15 @@ def main():
     p.add_argument("tconst")
     p.set_defaults(func=cmd_reaction_history)
 
+    p = sub.add_parser("tags", help="list the controlled reaction-tag vocabulary")
+    p.set_defaults(func=cmd_tags)
+
     args = parser.parse_args()
-    args.func(args)
+    try:
+        args.func(args)
+    except (ValueError, LookupError) as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -8,9 +8,11 @@
 -- seven-dimension free-form tag system -- too elaborate for everyday
 -- use. This keeps a reaction to one required choice, up to three
 -- optional tags, an optional note, and an optional "more like this?".
--- engagement/rewatch_intent/recommendation_intent are kept as dormant
--- optional columns for possible future use, but nothing prompts for
--- them by default.
+-- A second revision dropped the dormant engagement/rewatch_intent/
+-- recommendation_intent columns entirely (tables still had zero real
+-- rows) -- genuinely minimal now rather than carrying unused fields
+-- for a hypothetical future; add them back via a real migration if
+-- that future need actually arrives.
 
 -- Fixed, small controlled vocabulary. Tags are referenced by stable
 -- id everywhere else -- this is the one place spellings/labels live,
@@ -52,13 +54,6 @@ CREATE TABLE personal.watch_reactions (
 
     overall_feeling TEXT CHECK (overall_feeling IN ('loved', 'liked', 'mixed', 'not_for_me', 'disliked', 'unsure')),
     more_like_this  TEXT CHECK (more_like_this IN ('yes', 'some_aspects', 'no')),
-
-    -- Dormant -- not asked by the CLI or the parser by default; kept
-    -- only so a future feature doesn't need another migration to add
-    -- them back.
-    engagement            TEXT,
-    rewatch_intent        TEXT,
-    recommendation_intent TEXT,
 
     free_text       TEXT,
     source          TEXT NOT NULL DEFAULT 'manual_conversation',
