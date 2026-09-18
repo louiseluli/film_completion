@@ -73,26 +73,33 @@ def l2_normalize(vec: list[float]) -> list[float]:
 
 
 def build_weighted_vector(
-    components: dict[str, list[float]], weights: dict[str, float] = FAMILY_WEIGHTS,
+    components: dict[str, list[float]], dims: dict[str, int], weights: dict[str, float] = FAMILY_WEIGHTS,
 ) -> np.ndarray:
     """Concatenates per-family L2-normalized, weighted sub-vectors for
-    ONE title, using only the components the title actually has
-    (`components` should already be filtered to available=true).
+    ONE title into a FIXED-length vector -- every title gets the same
+    dimensionality (zero-filled for components it lacks), which
+    clustering requires (rows in one matrix must all be the same
+    shape). `dims` gives each component's full width (from the build
+    overall, not just this title) so the zero-fill is the right size.
+
     Weights are renormalized to sum to the same total as the full
     `weights` dict would over ALL families, so a title missing an
     optional family isn't penalized relative to one that has it --
-    its remaining families simply carry proportionally more weight."""
+    its remaining, PRESENT families carry proportionally more weight,
+    while the missing family's block is zeros (contributing nothing to
+    distance) rather than a spuriously "confirmed zero" signal at full
+    weight."""
     available = [f for f in weights if f in components]
-    if not available:
-        return np.array([])
     full_weight_sum = sum(weights.values())
     available_weight_sum = sum(weights[f] for f in available)
     scale = full_weight_sum / available_weight_sum if available_weight_sum else 0.0
     parts = []
-    for f in available:
-        normalized = l2_normalize(components[f])
-        effective_weight = weights[f] * scale
-        parts.append(np.asarray(normalized) * effective_weight)
+    for f in weights:
+        if f in components:
+            normalized = l2_normalize(components[f])
+            parts.append(np.asarray(normalized) * (weights[f] * scale))
+        else:
+            parts.append(np.zeros(dims[f]))
     return np.concatenate(parts)
 
 

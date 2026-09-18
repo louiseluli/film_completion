@@ -44,7 +44,8 @@ class TestBuildWeightedVector:
         small = [1.0, 0.0, 0.0]
         large = [1.0] + [0.0] * 299
         weights = {"small": 1.0, "large": 1.0}
-        vec = build_weighted_vector({"small": small, "large": large}, weights)
+        dims = {"small": 3, "large": 300}
+        vec = build_weighted_vector({"small": small, "large": large}, dims, weights)
         small_block = vec[:3]
         large_block = vec[3:]
         assert np.isclose(np.linalg.norm(small_block), 1.0)
@@ -53,22 +54,39 @@ class TestBuildWeightedVector:
     def test_missing_component_renormalizes_remaining_weight(self):
         # Title only has "a" (weight 1.0) out of {"a": 1.0, "b": 1.0} --
         # its weight budget (originally split 1.0/1.0) should be fully
-        # carried by "a" alone, not left at half-strength.
+        # carried by "a" alone (with "b"'s slot zero-filled), not left
+        # at half-strength.
         weights = {"a": 1.0, "b": 1.0}
-        vec_full = build_weighted_vector({"a": [1.0, 0.0], "b": [1.0, 0.0]}, weights)
-        vec_missing_b = build_weighted_vector({"a": [1.0, 0.0]}, weights)
-        # "a"'s block in vec_missing_b should have norm equal to the
-        # FULL weight sum (2.0), not just its own original weight (1.0).
-        assert np.isclose(np.linalg.norm(vec_missing_b), 2.0)
+        dims = {"a": 2, "b": 2}
+        vec_full = build_weighted_vector({"a": [1.0, 0.0], "b": [1.0, 0.0]}, dims, weights)
+        vec_missing_b = build_weighted_vector({"a": [1.0, 0.0]}, dims, weights)
+        # both vectors are the SAME fixed length (dims sum) ...
+        assert vec_full.shape == vec_missing_b.shape == (4,)
+        # ... but "a"'s block in vec_missing_b carries the FULL weight
+        # sum (2.0), not just its own original weight (1.0), while "b"'s
+        # slot is zero rather than a spurious "confirmed zero" signal.
+        assert np.isclose(np.linalg.norm(vec_missing_b[:2]), 2.0)
+        assert np.allclose(vec_missing_b[2:], 0.0)
         assert np.isclose(np.linalg.norm(vec_full[:2]) + np.linalg.norm(vec_full[2:]), 2.0)
 
-    def test_empty_components_returns_empty_array(self):
-        vec = build_weighted_vector({}, {"a": 1.0})
-        assert vec.size == 0
+    def test_no_components_returns_all_zero_fixed_length_vector(self):
+        dims = {"a": 3}
+        vec = build_weighted_vector({}, dims, {"a": 1.0})
+        assert vec.shape == (3,)
+        assert np.allclose(vec, 0.0)
 
     def test_ignores_components_not_in_weights(self):
-        vec = build_weighted_vector({"a": [1.0], "unknown_family": [5.0, 5.0]}, {"a": 1.0})
+        dims = {"a": 1}
+        vec = build_weighted_vector({"a": [1.0], "unknown_family": [5.0, 5.0]}, dims, {"a": 1.0})
         assert vec.tolist() == [1.0]
+
+    def test_every_title_produces_the_same_shape(self):
+        weights = {"a": 1.0, "b": 1.0, "c": 0.5}
+        dims = {"a": 2, "b": 3, "c": 1}
+        vec_all = build_weighted_vector({"a": [1, 0], "b": [1, 0, 0], "c": [1]}, dims, weights)
+        vec_some = build_weighted_vector({"a": [1, 0]}, dims, weights)
+        vec_none = build_weighted_vector({}, dims, weights)
+        assert vec_all.shape == vec_some.shape == vec_none.shape == (6,)
 
 
 class TestSweepKWithStability:
