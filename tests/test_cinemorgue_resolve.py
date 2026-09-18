@@ -95,6 +95,7 @@ class TestResolveTitlePage:
         match = resolve_title_page(cur, page_id, page_title, wikitext)
         assert match["match_status"] == "matched"
         assert match["tconst"] == real_tconst
+        assert match["match_method"] == "imdb_link_direct"  # not the weaker title_year_exact
         assert match["confidence"] == 1.0
 
     def test_matches_via_normalized_title_and_year_fallback(self, pg_conn, sample_snapshot):

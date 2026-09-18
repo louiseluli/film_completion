@@ -89,7 +89,7 @@ def resolve_title_page(cur, source_page_id: int, page_title: str, raw_wikitext: 
         match = {
             "tconst": embedded_tconst if exists else None,
             "match_status": "matched" if exists else "needs_review",
-            "match_method": "title_year_exact", "confidence": 1.0 if exists else None,
+            "match_method": "imdb_link_direct", "confidence": 1.0 if exists else None,
             "normalized_title": norm_title, "normalized_year": norm_year,
             "alternative_title_evidence": None, "cast_overlap_evidence": None,
         }

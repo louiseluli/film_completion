@@ -59,6 +59,7 @@ def synthetic_snapshot(pg_conn):
     title_wikitext = (
         f"{title} ({year})\n\nDirector: Someone\n\n"
         f"== Male Deaths ==\n* [[{actor_name}]] [''Some Character'']\n"
+        f"[[Category:Pytest Fixture Category]]\n"
     )
     cur.execute(
         "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
@@ -74,11 +75,20 @@ def synthetic_snapshot(pg_conn):
     yield nconst, tconst
 
     cur.execute(
+        "DELETE FROM cinemorgue.death_event_sources WHERE claim_id IN (SELECT claim_id FROM "
+        "cinemorgue.outcome_claims oc JOIN cinemorgue.source_pages sp ON sp.id = oc.source_page_id "
+        "WHERE sp.snapshot_id = 'pytest-reconcile')",
+    )
+    cur.execute(
         "DELETE FROM cinemorgue.death_events WHERE claim_id IN (SELECT claim_id FROM cinemorgue.outcome_claims oc "
         "JOIN cinemorgue.source_pages sp ON sp.id = oc.source_page_id WHERE sp.snapshot_id = 'pytest-reconcile')",
     )
     cur.execute(
         "DELETE FROM cinemorgue.outcome_claims WHERE source_page_id IN "
+        "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-reconcile')",
+    )
+    cur.execute(
+        "DELETE FROM cinemorgue.page_categories WHERE source_page_id IN "
         "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-reconcile')",
     )
     cur.execute(
@@ -106,20 +116,16 @@ class TestResolveAllPages:
 
 @requires_pg
 class TestPopulateClaims:
-    def test_creates_claims_and_death_events_from_both_pages(self, pg_conn, synthetic_snapshot):
+    def test_actor_and_title_claims_merge_into_one_event_with_two_sources(self, pg_conn, synthetic_snapshot):
         nconst, tconst = synthetic_snapshot
         resolution = resolve_all_pages(pg_conn, "pytest-reconcile")
         result = populate_claims(pg_conn, "pytest-reconcile", resolution["resolved_person_pages"])
-        # one claim from the actor page, one from the title page -- both
-        # about the same (nconst, tconst) pair
+        # two claims (actor page + title page, both about the same
+        # death), reconciled into ONE event backed by both as sources --
+        # not two separate events.
         assert result["claims_inserted"] == 2
-        assert result["death_events_inserted"] == 2
+        assert result["death_events_inserted"] == 1
 
-        # scoped to this synthetic snapshot's own pages -- the same
-        # (nconst, tconst) pair, picked arbitrarily via LIMIT 1, may
-        # coincidentally already have real claims from the actual
-        # 2026-05-04 Cinemorgue reconciliation, so an unscoped count
-        # would be a false failure, not a real one.
         cur = pg_conn.cursor()
         cur.execute(
             "SELECT count(*) FROM cinemorgue.outcome_claims oc JOIN cinemorgue.source_pages sp "
@@ -127,6 +133,12 @@ class TestPopulateClaims:
             (nconst, tconst),
         )
         assert cur.fetchone()[0] == 2
+
+        cur.execute(
+            "SELECT count(*) FROM cinemorgue.death_event_sources des JOIN cinemorgue.death_events de "
+            "ON de.event_id = des.event_id WHERE de.nconst=%s AND de.tconst=%s", (nconst, tconst),
+        )
+        assert cur.fetchone()[0] == 2  # both claims linked as sources to the one event
 
     def test_resolved_outcome_view_shows_confirmed_death(self, pg_conn, synthetic_snapshot):
         nconst, tconst = synthetic_snapshot
@@ -146,3 +158,126 @@ class TestPopulateClaims:
         resolution2 = resolve_all_pages(pg_conn, "pytest-reconcile")
         result2 = populate_claims(pg_conn, "pytest-reconcile", resolution2["resolved_person_pages"])
         assert result2["claims_inserted"] == 2  # not 4
+
+    def test_categories_stored_separately_from_imdb_genres(self, pg_conn, synthetic_snapshot):
+        nconst, tconst = synthetic_snapshot
+        cur = pg_conn.cursor()
+        cur.execute("SELECT genre FROM core.title_genres_imdb WHERE tconst = %s", (tconst,))
+        genres_before = {r[0] for r in cur.fetchall()}
+
+        resolution = resolve_all_pages(pg_conn, "pytest-reconcile")
+        populate_claims(pg_conn, "pytest-reconcile", resolution["resolved_person_pages"])
+
+        cur.execute(
+            "SELECT pc.category FROM cinemorgue.page_categories pc "
+            "JOIN cinemorgue.source_pages sp ON sp.id = pc.source_page_id "
+            "WHERE sp.snapshot_id = 'pytest-reconcile' AND sp.page_type = 'title'",
+        )
+        assert cur.fetchall() == [("Pytest Fixture Category",)]
+
+        # the Cinemorgue category must never leak into IMDb's own genres
+        cur.execute("SELECT genre FROM core.title_genres_imdb WHERE tconst = %s", (tconst,))
+        genres_after = {r[0] for r in cur.fetchall()}
+        assert genres_after == genres_before
+        assert "Pytest Fixture Category" not in genres_after
+
+
+@requires_pg
+class TestConflictingClaimsReconciliation:
+    def test_dies_and_survives_claims_merge_with_disputed_certainty(self, pg_conn):
+        cur = pg_conn.cursor()
+        cur.execute(
+            "SELECT p.nconst, p.primary_name, t.tconst, t.primary_title, t.start_year "
+            "FROM core.title_principals pr JOIN core.persons p ON p.nconst = pr.nconst "
+            "JOIN core.titles t ON t.tconst = pr.tconst WHERE pr.category IN ('actor','actress') "
+            "AND NOT EXISTS (SELECT 1 FROM cinemorgue.outcome_claims oc "
+            "WHERE oc.nconst = p.nconst AND oc.tconst = t.tconst) LIMIT 1",
+        )
+        nconst, actor_name, tconst, title, year = cur.fetchone()
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES ('pytest-conflict', 'x.xml', 'deadbeef', 'https://example.com', now())",
+        )
+        person_wikitext = (
+            f"[http://www.imdb.com/name/{nconst}/ {actor_name}]\n\n"
+            f"==Film Deaths==\n*'''''{title}'' ({year})''' [''Some Character'']: Shot to death.\n"
+        )
+        title_wikitext = (
+            f"{title} ({year})\n\n== Male Deaths ==\n"
+            f"* [[{actor_name}]] [''Some Character'']: Actually survives the film in a director's cut.\n"
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES ('pytest-conflict', 'p1', %s, 'person', 0, %s, 'x')",
+            (actor_name, person_wikitext),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES ('pytest-conflict', 't1', %s, 'title', 0, %s, 'x')",
+            (f"{title} ({year})", title_wikitext),
+        )
+        pg_conn.commit()
+        try:
+            resolution = resolve_all_pages(pg_conn, "pytest-conflict")
+            result = populate_claims(pg_conn, "pytest-conflict", resolution["resolved_person_pages"])
+            assert result["death_events_inserted"] == 1
+
+            cur.execute(
+                "SELECT certainty FROM cinemorgue.death_events WHERE nconst=%s AND tconst=%s", (nconst, tconst),
+            )
+            assert cur.fetchone()[0] == "disputed"
+
+            cur.execute(
+                "SELECT resolved_state FROM cinemorgue.person_title_outcomes WHERE nconst=%s AND tconst=%s",
+                (nconst, tconst),
+            )
+            assert cur.fetchone()[0] == "source_conflict"
+        finally:
+            cur.execute(
+                "DELETE FROM cinemorgue.death_event_sources WHERE claim_id IN (SELECT claim_id FROM "
+                "cinemorgue.outcome_claims oc JOIN cinemorgue.source_pages sp ON sp.id = oc.source_page_id "
+                "WHERE sp.snapshot_id = 'pytest-conflict')",
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.death_events WHERE nconst=%s AND tconst=%s", (nconst, tconst),
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.outcome_claims WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-conflict')",
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.title_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-conflict')",
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.person_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-conflict')",
+            )
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-conflict'")
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = 'pytest-conflict'")
+            pg_conn.commit()
+
+
+@requires_pg
+class TestManuallyConfirmedMappingPreserved:
+    def test_confirmed_match_is_not_recomputed_on_rerun(self, pg_conn, synthetic_snapshot):
+        nconst, tconst = synthetic_snapshot
+        resolve_all_pages(pg_conn, "pytest-reconcile")
+
+        cur = pg_conn.cursor()
+        # simulate a human manually correcting/confirming the person match
+        cur.execute(
+            "UPDATE cinemorgue.person_matches SET review_status='confirmed', nconst=%s "
+            "WHERE source_page_id IN (SELECT id FROM cinemorgue.source_pages "
+            "WHERE snapshot_id='pytest-reconcile' AND page_type='person')", (nconst,),
+        )
+        pg_conn.commit()
+
+        result = resolve_all_pages(pg_conn, "pytest-reconcile")
+        assert result["person_manually_confirmed"] == 1
+        # the confirmed row must still be exactly what was set, not recomputed away
+        cur.execute(
+            "SELECT nconst, review_status FROM cinemorgue.person_matches WHERE source_page_id IN "
+            "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id='pytest-reconcile' AND page_type='person')",
+        )
+        assert cur.fetchone() == (nconst, "confirmed")

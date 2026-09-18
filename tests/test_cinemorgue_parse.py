@@ -121,8 +121,8 @@ class TestParsePersonPage:
     def test_off_screen_and_implied_certainty_detected(self):
         claims = parse_person_page(VINCENT_PRICE_PAGE)
         pit = next(c for c in claims if "Pit and the Pendulum" in c.counterpart_title_or_actor)
-        assert pit.visibility == "off_screen"
-        assert pit.certainty == "implied"  # "presumably"
+        assert pit.presentation == "off_screen"
+        assert pit.certainty == "probable"  # "presumably"
         assert pit.outcome_claimed == "dies"
 
     def test_piped_wikilink_title_resolved_correctly(self):
@@ -158,10 +158,10 @@ class TestParseTitlePage:
         price = next(c for c in claims if c.counterpart_title_or_actor == "Vincent Price")
         assert price.character_name == "Locke/Fortunato/Valdemar"
 
-    def test_presumably_note_marks_implied_certainty_not_unclear_outcome(self):
+    def test_presumably_note_marks_probable_certainty_not_unclear_outcome(self):
         claims = parse_title_page(TEN_COMMANDMENTS_SURVIVAL_PAGE)
         abaza = next(c for c in claims if c.counterpart_title_or_actor == "Rushdy Abaza")
-        assert abaza.certainty == "implied"
+        assert abaza.certainty == "probable"
         assert abaza.outcome_claimed == "dies"
 
     def test_no_male_or_female_deaths_section_returns_empty(self):
@@ -180,3 +180,102 @@ class TestSurvivalDetection:
             "==Film Deaths==\n*'''''Some Film'' (1999)''' [''Hero'']: He does not survive the crash.\n"
         )
         assert claims[0].outcome_claimed == "dies"
+
+
+# Real content sampled from James McAvoy's Cinemorgue page (as supplied
+# directly by the user from the live site, and confirmed identical to
+# what the 2026-05-04 dump already had stored). Exercises the medium/
+# finality/appearance_status/event_scope qualifiers added after this
+# richer example was reviewed.
+JAMES_MCAVOY_PAGE = """[http://www.imdb.com/name/nm0564215/ James McAvoy] (1979 - )
+
+==Film Deaths==
+*'''''Speak No Evil''' (2024)''' [''Paddy'']: Bludgeoned to death with a brick by [[Dan Hough]] for avenging himself.
+*'''''[[The Chronicles of Narnia: Prince Caspian (2008)|The Chronicles of Narnia: Prince Caspian]]''''' '''[[The Chronicles of Narnia: Prince Caspian (2008)|(2008)]]''' [''Mr. Tumnus'']: Whilst James doesn't appear in this movie, it is revealed that his character had died of old age during the passage of time since the previous movie.
+*'''''[[The Chronicles of Narnia: The Lion, the Witch, and the Wardrobe (2005)|The Chronicles of Narnia: The Lion, the Witch, and the Wardrobe]]''''' '''[[The Chronicles of Narnia: The Lion, the Witch, and the Wardrobe (2005)|(2005)]]''' [''Mr. Tumnus, the Faun'']: Turned into stone by [[Tilda Swinton]]; he is later restored by Aslan's powers.
+*'''''Submergence''' (2017)''' [''James More'']: Possibly killed in an airstrike; his fate remains unknown, but given the injuries he could have sustained in the explosion, he may die.
+
+==Television Deaths==
+*'''''Band of Brothers: Replacements''' (2001)''' [''Private James W. Miller'']: Killed in an explosion when a shell hits his trench during a battle.
+
+==Video Game Deaths==
+*'''''Twelve Minutes'' (2021)''' [''Husband'']: Strangled to death, as Daisy Ridley looks on in horror. He survives in the rest of the time loops (his death is undone when everything resets twelve minutes earlier).
+"""
+
+
+class TestMediumClassification:
+    def test_film_deaths_section_tagged_film(self):
+        claims = parse_person_page(JAMES_MCAVOY_PAGE)
+        speak_no_evil = next(c for c in claims if "Speak No Evil" in c.counterpart_title_or_actor)
+        assert speak_no_evil.medium == "film"
+
+    def test_television_deaths_section_tagged_television_episode(self):
+        claims = parse_person_page(JAMES_MCAVOY_PAGE)
+        band_of_brothers = next(c for c in claims if "Band of Brothers" in c.counterpart_title_or_actor)
+        assert band_of_brothers.medium == "television_episode"
+
+    def test_video_game_deaths_section_tagged_video_game(self):
+        claims = parse_person_page(JAMES_MCAVOY_PAGE)
+        twelve_minutes = next(c for c in claims if "Twelve Minutes" in c.counterpart_title_or_actor)
+        assert twelve_minutes.medium == "video_game"
+
+
+class TestAppearanceStatus:
+    def test_character_referenced_only_detected(self):
+        claims = parse_person_page(JAMES_MCAVOY_PAGE)
+        caspian = next(c for c in claims if "Prince Caspian" in c.counterpart_title_or_actor)
+        assert caspian.appearance_status == "character_referenced_only"
+
+    def test_normal_appearance_has_no_special_status(self):
+        claims = parse_person_page(JAMES_MCAVOY_PAGE)
+        speak_no_evil = next(c for c in claims if "Speak No Evil" in c.counterpart_title_or_actor)
+        assert speak_no_evil.appearance_status is None
+
+
+class TestFinality:
+    def test_reversed_death_detected(self):
+        claims = parse_person_page(JAMES_MCAVOY_PAGE)
+        narnia1 = next(c for c in claims if "Lion, the Witch" in c.counterpart_title_or_actor)
+        assert narnia1.finality == "reversed"
+
+    def test_plain_death_defaults_permanent(self):
+        claims = parse_person_page(JAMES_MCAVOY_PAGE)
+        speak_no_evil = next(c for c in claims if "Speak No Evil" in c.counterpart_title_or_actor)
+        assert speak_no_evil.finality == "permanent"
+
+
+class TestEventScope:
+    def test_time_loop_detected(self):
+        claims = parse_person_page(JAMES_MCAVOY_PAGE)
+        twelve_minutes = next(c for c in claims if "Twelve Minutes" in c.counterpart_title_or_actor)
+        assert twelve_minutes.event_scope == "time_loop"
+
+    def test_main_story_default(self):
+        claims = parse_person_page(JAMES_MCAVOY_PAGE)
+        speak_no_evil = next(c for c in claims if "Speak No Evil" in c.counterpart_title_or_actor)
+        assert speak_no_evil.event_scope == "main_story"
+
+
+class TestUncertainOutcome:
+    def test_fate_remains_unknown_is_unclear_and_possible(self):
+        claims = parse_person_page(JAMES_MCAVOY_PAGE)
+        submergence = next(c for c in claims if "Submergence" in c.counterpart_title_or_actor)
+        assert submergence.outcome_claimed == "unclear"
+        assert submergence.certainty == "possible"
+
+
+class TestMethodNormalization:
+    def test_bludgeoning_detected(self):
+        claims = parse_person_page(JAMES_MCAVOY_PAGE)
+        speak_no_evil = next(c for c in claims if "Speak No Evil" in c.counterpart_title_or_actor)
+        assert speak_no_evil.method_normalized == "bludgeoning"
+
+    def test_explosion_detected(self):
+        claims = parse_person_page(JAMES_MCAVOY_PAGE)
+        band_of_brothers = next(c for c in claims if "Band of Brothers" in c.counterpart_title_or_actor)
+        assert band_of_brothers.method_normalized == "explosion"
+
+    def test_stone_detected(self):
+        claims = parse_person_page(JAMES_MCAVOY_PAGE)
+        narnia1 = next(c for c in claims if "Lion, the Witch" in c.counterpart_title_or_actor)
+        assert narnia1.method_normalized == "stone"
