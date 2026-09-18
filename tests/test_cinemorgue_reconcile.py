@@ -47,6 +47,14 @@ class TestCharacterNamesMatch:
     def test_composite_names_do_not_typo_match_either(self):
         assert _character_names_match("Nicholas Medina/Sebastian Medinaa", "Nicholas Medina/Sebastian Medina") is False
 
+    def test_doppelganger_suffixed_name_does_not_match_its_base_name(self):
+        # "Ben Richards" is a literal substring of "Ben Richards
+        # Doppelganger", but they're DIFFERENT split characters -- the
+        # substring rule that correctly merges "Thor"/"Thor Odinson"
+        # must not also reunite a real/double pair.
+        assert _character_names_match("Ben Richards", "Ben Richards Doppelganger") is False
+        assert _character_names_match("Ben Richards Doppelganger", "Ben Richards") is False
+
 
 class TestClusterClaimsByCharacter:
     def test_wildcard_empty_name_merges_with_named_claim(self):
@@ -428,6 +436,166 @@ class TestVisionDeathIsNotAFalseConflict:
             cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-vision'")
             cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = 'pytest-vision'")
             pg_conn.commit()
+
+
+@requires_pg
+class TestCompositeClaimsDoNotInflateEventCount:
+    def test_composite_matching_already_split_events_links_as_extra_source_not_new_event(self, pg_conn):
+        # Pit and the Pendulum pattern: the person page splits cleanly
+        # into two quoted sub-character claims; the title page has only
+        # a terse, unsplit "A/B" bullet for the same pair. The composite
+        # must attach to BOTH existing events as an extra source, not
+        # create a third event.
+        cur = pg_conn.cursor()
+        cur.execute(
+            "SELECT p.nconst, p.primary_name, t.tconst, t.primary_title, t.start_year "
+            "FROM core.title_principals pr JOIN core.persons p ON p.nconst = pr.nconst "
+            "JOIN core.titles t ON t.tconst = pr.tconst WHERE pr.category IN ('actor','actress') "
+            "AND NOT EXISTS (SELECT 1 FROM cinemorgue.outcome_claims oc "
+            "WHERE oc.nconst = p.nconst AND oc.tconst = t.tconst) LIMIT 1",
+        )
+        nconst, actor_name, tconst, title, year = cur.fetchone()
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES ('pytest-composite-link', 'x.xml', 'deadbeef', 'https://example.com', now())",
+        )
+        person_wikitext = (
+            f"[http://www.imdb.com/name/{nconst}/ {actor_name}]\n\n"
+            f"==Film Deaths==\n*'''''{title}'' ({year})''' [''Alpha/Beta'']: Playing a dual role, "
+            '"Beta" presumably dies (off-screen). "Alpha" falls to his death.\n'
+        )
+        title_wikitext = f"{title} ({year})\n\n== Male Deaths ==\n* [[{actor_name}]] [''Alpha/Beta'']\n"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES ('pytest-composite-link', 'p1', %s, 'person', 0, %s, 'x')",
+            (actor_name, person_wikitext),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES ('pytest-composite-link', 't1', %s, 'title', 0, %s, 'x')",
+            (f"{title} ({year})", title_wikitext),
+        )
+        pg_conn.commit()
+        try:
+            resolution = resolve_all_pages(pg_conn, "pytest-composite-link")
+            result = populate_claims(pg_conn, "pytest-composite-link", resolution["resolved_person_pages"])
+            assert result["claims_inserted"] == 3   # 2 split person-page claims + 1 composite title-page claim
+            assert result["death_events_inserted"] == 2   # NOT 3 -- the composite must not add a third
+
+            cur.execute(
+                "SELECT count(*) FROM cinemorgue.death_events WHERE nconst=%s AND tconst=%s", (nconst, tconst),
+            )
+            assert cur.fetchone()[0] == 2
+
+            # the composite claim is linked to BOTH events as an extra source
+            cur.execute(
+                "SELECT claim_id FROM cinemorgue.outcome_claims WHERE nconst=%s AND tconst=%s "
+                "AND character_name = 'Alpha/Beta'", (nconst, tconst),
+            )
+            composite_claim_id = cur.fetchone()[0]
+            cur.execute(
+                "SELECT count(DISTINCT event_id) FROM cinemorgue.death_event_sources WHERE claim_id = %s",
+                (composite_claim_id,),
+            )
+            assert cur.fetchone()[0] == 2
+        finally:
+            cur.execute(
+                "DELETE FROM cinemorgue.death_event_sources WHERE claim_id IN (SELECT claim_id FROM "
+                "cinemorgue.outcome_claims oc JOIN cinemorgue.source_pages sp ON sp.id = oc.source_page_id "
+                "WHERE sp.snapshot_id = 'pytest-composite-link')",
+            )
+            cur.execute("DELETE FROM cinemorgue.death_events WHERE nconst=%s AND tconst=%s", (nconst, tconst))
+            cur.execute(
+                "DELETE FROM cinemorgue.outcome_claims WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-composite-link')",
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.title_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-composite-link')",
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.person_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-composite-link')",
+            )
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-composite-link'")
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = 'pytest-composite-link'")
+            pg_conn.commit()
+
+    def test_unmatched_composite_is_quarantined_not_counted_as_an_event(self, pg_conn):
+        # Tales of Terror pattern: a bare, unsplit triple-role bullet
+        # with no other source to split against. It must stay visible
+        # as a disputed claim but create zero death_events.
+        cur = pg_conn.cursor()
+        cur.execute(
+            "SELECT p.nconst, p.primary_name, t.tconst, t.primary_title, t.start_year "
+            "FROM core.title_principals pr JOIN core.persons p ON p.nconst = pr.nconst "
+            "JOIN core.titles t ON t.tconst = pr.tconst WHERE pr.category IN ('actor','actress') "
+            "AND NOT EXISTS (SELECT 1 FROM cinemorgue.outcome_claims oc "
+            "WHERE oc.nconst = p.nconst AND oc.tconst = t.tconst) LIMIT 1",
+        )
+        nconst, actor_name, tconst, title, year = cur.fetchone()
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES ('pytest-composite-quarantine', 'x.xml', 'deadbeef', 'https://example.com', now())",
+        )
+        title_wikitext = f"{title} ({year})\n\n== Male Deaths ==\n* [[{actor_name}]] [X/Y/Z]\n"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES "
+            "('pytest-composite-quarantine', 't1', %s, 'title', 0, %s, 'x')",
+            (f"{title} ({year})", title_wikitext),
+        )
+        pg_conn.commit()
+        try:
+            resolution = resolve_all_pages(pg_conn, "pytest-composite-quarantine")
+            result = populate_claims(pg_conn, "pytest-composite-quarantine", resolution["resolved_person_pages"])
+            assert result["claims_inserted"] == 1
+            assert result["death_events_inserted"] == 0
+
+            cur.execute(
+                "SELECT count(*) FROM cinemorgue.death_events WHERE nconst=%s AND tconst=%s", (nconst, tconst),
+            )
+            assert cur.fetchone()[0] == 0
+
+            cur.execute(
+                "SELECT manual_verification_status FROM cinemorgue.outcome_claims "
+                "WHERE nconst=%s AND tconst=%s AND character_name = 'X/Y/Z'", (nconst, tconst),
+            )
+            assert cur.fetchone()[0] == "disputed"
+        finally:
+            cur.execute(
+                "DELETE FROM cinemorgue.outcome_claims WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-composite-quarantine')",
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.title_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-composite-quarantine')",
+            )
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = 'pytest-composite-quarantine'")
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = 'pytest-composite-quarantine'")
+            pg_conn.commit()
+
+
+@requires_pg
+class TestTitleCoverage:
+    def test_title_with_a_claim_is_checked(self, pg_conn, synthetic_snapshot):
+        _nconst, tconst = synthetic_snapshot
+        resolution = resolve_all_pages(pg_conn, "pytest-reconcile")
+        populate_claims(pg_conn, "pytest-reconcile", resolution["resolved_person_pages"])
+
+        cur = pg_conn.cursor()
+        cur.execute("SELECT coverage_state FROM cinemorgue.title_coverage WHERE tconst=%s", (tconst,))
+        assert cur.fetchone()[0] == "checked"
+
+    def test_title_never_touched_by_cinemorgue_is_not_checked(self, pg_conn):
+        cur = pg_conn.cursor()
+        cur.execute(
+            "SELECT t.tconst FROM core.titles t WHERE NOT EXISTS "
+            "(SELECT 1 FROM cinemorgue.title_matches tm WHERE tm.tconst = t.tconst) LIMIT 1",
+        )
+        tconst = cur.fetchone()[0]
+        cur.execute("SELECT coverage_state FROM cinemorgue.title_coverage WHERE tconst=%s", (tconst,))
+        assert cur.fetchone()[0] == "not_checked"
 
 
 @requires_pg

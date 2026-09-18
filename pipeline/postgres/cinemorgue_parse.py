@@ -254,6 +254,8 @@ def _classify_appearance_status(description: str) -> str | None:
 def _classify_event_scope(description: str) -> str:
     if not description:
         return "main_story"
+    if DELETED_SCENE_RE.search(description):
+        return "deleted_scene"
     if TIME_LOOP_RE.search(description):
         return "time_loop"
     if FLASHBACK_RE.search(description):
@@ -347,6 +349,57 @@ def try_split_composite_character(character: str, description: str, excerpt: str
     ]
 
 
+DOPPELGANGER_SUFFIX_RE = re.compile(
+    r"\b(doppelganger|duplicate|clone|double|impostor|copy)\b", re.IGNORECASE,
+)
+
+
+def try_split_doppelganger_character(character: str, description: str, excerpt: str, medium: str, counterpart) -> list[RawClaim] | None:
+    """A second, narrower splitting strategy for composites
+    try_split_composite_character can't handle: one sub-name is the
+    other plus a look-alike suffix ("Ben Richards" / "Ben Richards
+    Doppelganger"), so both share the same first word and the
+    quoted-short-name anchor collides. Never quoted in the real
+    examples found so far, so this anchors differently: the suffix
+    word itself (doppelganger/duplicate/clone/double/impostor/copy)
+    marks the sentence(s) about the look-alike, and "real {name}"
+    marks the sentence(s) about the original. Returns None (never a
+    guess) unless BOTH anchors are found in the text, so an unrelated
+    composite never gets force-split."""
+    if not character or "/" not in character or not description:
+        return None
+    sub_names = [s.strip() for s in character.split("/") if s.strip()]
+    if len(sub_names) != 2:
+        return None
+    a, b = sub_names
+    if b.lower().startswith(a.lower() + " ") and DOPPELGANGER_SUFFIX_RE.search(b[len(a):]):
+        original, variant = a, b
+    elif a.lower().startswith(b.lower() + " ") and DOPPELGANGER_SUFFIX_RE.search(a[len(b):]):
+        original, variant = b, a
+    else:
+        return None
+    sentences = re.split(r"(?<=[.;])\s+", description)
+    variant_sentences = [s for s in sentences if DOPPELGANGER_SUFFIX_RE.search(s)]
+    real_re = re.compile(r"\breal\b.{0,30}" + re.escape(original.split()[0]), re.IGNORECASE)
+    original_sentences = [s for s in sentences if real_re.search(s)]
+    if not variant_sentences or not original_sentences:
+        return None
+    return [
+        _build_claim(original, " ".join(original_sentences), excerpt, medium, counterpart),
+        _build_claim(variant, " ".join(variant_sentences), excerpt, medium, counterpart),
+    ]
+
+
+def _try_split_composite(character: str, description: str, excerpt: str, medium: str, counterpart) -> list[RawClaim] | None:
+    """Tries every known composite-splitting strategy in order, falling
+    through to the next when one can't confidently split the text.
+    Never guesses -- see the two strategies' own docstrings."""
+    return (
+        try_split_composite_character(character, description, excerpt, medium, counterpart)
+        or try_split_doppelganger_character(character, description, excerpt, medium, counterpart)
+    )
+
+
 # section header pattern -> medium. Order matters: more specific
 # headers (Television/Video Game) are matched before the generic
 # "Film Deaths" section they're distinguished from.
@@ -388,7 +441,7 @@ def parse_person_page(raw_wikitext: str) -> list[RawClaim]:
             description = m.group("description").strip()
             character = m.group("character").strip()
             counterpart = f"{title}|{year}" if year else title
-            split = try_split_composite_character(character, description, line, medium, counterpart)
+            split = _try_split_composite(character, description, line, medium, counterpart)
             if split:
                 claims.extend(split)
             else:
@@ -430,7 +483,7 @@ def parse_title_page(raw_wikitext: str) -> list[RawClaim]:
             # from the outer single-bracket marker match above.
             character = strip_wiki_markup((m.group("character") or "")).strip()
             actor = m.group("actor").strip()
-            split = try_split_composite_character(character, note, line, "film", actor)
+            split = _try_split_composite(character, note, line, "film", actor)
             if split:
                 claims.extend(split)
             else:

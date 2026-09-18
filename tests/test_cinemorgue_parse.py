@@ -319,8 +319,9 @@ class TestSubjectScopedSurvival:
         # Unlike the parenthetical aside above, "The real Ben Richards
         # survives the film" is its own independent clause about the
         # claim's own subject (in the dual-role sense) -- must still
-        # register as a survival signal (the composite character is
-        # separately flagged for manual review -- see TestDualRoleSplitting).
+        # register as a survival signal. This composite now splits
+        # cleanly into two claims via try_split_doppelganger_character
+        # (see TestDualRoleSplitting), so neither needs manual review.
         text = (
             "==Film Deaths==\n"
             "*'''''The Running Man'' (1987)''' [''Ben Richards / Ben Richards Doppelganger'']: "
@@ -328,8 +329,9 @@ class TestSubjectScopedSurvival:
             "The real Ben Richards survives the film.\n"
         )
         claims = parse_person_page(text)
-        assert claims[0].outcome_claimed == "survives"
-        assert claims[0].needs_manual_review is True
+        real = next(c for c in claims if c.character_name == "Ben Richards")
+        assert real.outcome_claimed == "survives"
+        assert real.needs_manual_review is False
 
 
 class TestFeignedDeath:
@@ -410,3 +412,50 @@ class TestDualRoleSplitting:
         assert len(claims) == 1
         assert claims[0].character_name == "Locke/Fortunato/Valdemar"
         assert claims[0].needs_manual_review is True
+
+    def test_running_man_doppelganger_splits_into_real_and_double(self):
+        # Neither sub-name is quoted, and both share the same first
+        # word ("Ben"), so the quoted-short-name splitter can't
+        # distinguish them -- try_split_doppelganger_character anchors
+        # on the "doppelganger" keyword and the "real {name}" phrase
+        # instead.
+        text = (
+            "* [[Arnold Schwarzenegger]] [Ben Richards / Ben Richards Doppelganger]: Playing dual "
+            "roles, the doppelganger is impaled on a spiked wall by [[Jesse Ventura]]. The real "
+            "Ben Richards survives the film."
+        )
+        claims = parse_title_page(f"==Male Deaths==\n{text}\n")
+        assert len(claims) == 2
+        by_char = {c.character_name: c for c in claims}
+        assert set(by_char) == {"Ben Richards", "Ben Richards Doppelganger"}
+        assert by_char["Ben Richards"].outcome_claimed == "survives"
+        assert by_char["Ben Richards"].death_depiction is None
+        assert by_char["Ben Richards"].canonical_outcome == "survives"
+        assert by_char["Ben Richards Doppelganger"].outcome_claimed == "dies"
+        assert by_char["Ben Richards Doppelganger"].death_depiction == "permanent_death"
+        assert by_char["Ben Richards Doppelganger"].canonical_outcome == "dies"
+        assert not any(c.needs_manual_review for c in claims)
+
+    def test_doppelganger_split_declines_without_both_anchors(self):
+        # A composite that happens to share a first word but has
+        # neither a "doppelganger"-style suffix keyword nor a "real
+        # {name}" clause must not be force-split.
+        claims = parse_title_page(
+            "==Male Deaths==\n*[[Some Actor]] [Ben Richards / Ben Richards Jones]: Both die.\n",
+        )
+        assert len(claims) == 1
+        assert claims[0].character_name == "Ben Richards / Ben Richards Jones"
+        assert claims[0].needs_manual_review is True
+
+
+class TestDeletedSceneEventScope:
+    def test_big_boss_deleted_scene_gets_deleted_scene_scope_not_main_story(self):
+        claims = parse_person_page(
+            "==Film Deaths==\n"
+            "*'''''The Big Boss'' (1971)''' [''Cheng Choa-An'']: According to new deleted scenes "
+            "footage he was originally killed first of the film for breaking the ice. There's "
+            "footage that exists of the manager throwing his severed head into an ice box. This "
+            "was later erased and buried.\n",
+        )
+        assert claims[0].death_depiction == "deleted_scene_death"
+        assert claims[0].event_scope == "deleted_scene"

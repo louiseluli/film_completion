@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from difflib import SequenceMatcher
 
-from pipeline.postgres.cinemorgue_parse import parse_person_page, parse_title_page
+from pipeline.postgres.cinemorgue_parse import DOPPELGANGER_SUFFIX_RE, parse_person_page, parse_title_page
 from pipeline.postgres.cinemorgue_resolve import (
     resolve_actor_name,
     resolve_claim_title,
@@ -47,7 +47,18 @@ def _character_names_match(a: str | None, b: str | None) -> bool:
     if "/" in a or "/" in b:
         return a.strip().lower() == b.strip().lower()
     a_l, b_l = a.strip().lower(), b.strip().lower()
-    if a_l == b_l or a_l in b_l or b_l in a_l:
+    if a_l == b_l:
+        return True
+    # A doppelganger/duplicate/clone-style suffix marks a DIFFERENT
+    # character from its base name, not a more-specific mention of the
+    # SAME one (unlike "Thor" vs "Thor Odinson") -- otherwise the
+    # substring check below would silently reunite a real/double pair
+    # that try_split_doppelganger_character deliberately split apart.
+    if a_l.startswith(b_l + " ") and DOPPELGANGER_SUFFIX_RE.search(a_l[len(b_l):]):
+        return False
+    if b_l.startswith(a_l + " ") and DOPPELGANGER_SUFFIX_RE.search(b_l[len(a_l):]):
+        return False
+    if a_l in b_l or b_l in a_l:
         return True
     # Typo tolerance: a high threshold (0.85) keeps genuinely different
     # names ("Nicholas" vs "Sebastian Medina" scores ~0.17) from ever
@@ -312,7 +323,27 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
 
     event_count = 0
     for (nconst, tconst), pair_members in pair_claims.items():
-        for members in _cluster_claims_by_character(pair_members):
+        clusters = _cluster_claims_by_character(pair_members)
+        # A composite (unsplit dual/triple-role) cluster never becomes
+        # its own event -- see cinemorgue_parse.try_split_composite_character
+        # / try_split_doppelganger_character for why splitting can fail.
+        # It's either linked as an extra SOURCE onto an already-split
+        # event for one of its sub-characters (the title page's terse
+        # "Nicholas Medina/Sebastian Medina" bullet next to the person
+        # page's already-split Nicholas + Sebastian claims), or, if no
+        # sub-name matches anything (Tales of Terror's Locke/Fortunato/
+        # Valdemar, never split by any source), it stays quarantined:
+        # visible in outcome_claims (already flagged disputed above) but
+        # contributing no event -- it must never count as one death for
+        # roles that were never actually distinguished.
+        composite_clusters = [
+            m for m in clusters
+            if any(c.character_name and "/" in c.character_name for _cid, c in m)
+        ]
+        resolved_clusters = [m for m in clusters if m not in composite_clusters]
+
+        pair_events = []   # [(character_name, event_id), ...] for this pair's resolved clusters
+        for members in resolved_clusters:
             depicting = [(cid, c) for cid, c in members if c.death_depiction is not None]
             if not depicting:
                 continue
@@ -342,7 +373,24 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
                 "INSERT INTO cinemorgue.death_event_sources (event_id, claim_id) VALUES (%s, %s) "
                 "ON CONFLICT DO NOTHING", [(event_id, cid) for cid, _c in members],
             )
+            pair_events.append((primary.character_name, event_id))
             event_count += 1
+
+        for members in composite_clusters:
+            composite_name = next((c.character_name for _cid, c in members if c.character_name), None)
+            sub_names = [s.strip() for s in (composite_name or "").split("/") if s.strip()]
+            linked_event_ids = {
+                event_id for sub in sub_names for char_name, event_id in pair_events
+                if _character_names_match(sub, char_name)
+            }
+            if linked_event_ids:
+                cur.executemany(
+                    "INSERT INTO cinemorgue.death_event_sources (event_id, claim_id) VALUES (%s, %s) "
+                    "ON CONFLICT DO NOTHING",
+                    [(eid, cid) for eid in linked_event_ids for cid, _c in members],
+                )
+            # else: quarantined -- the claim stays in outcome_claims
+            # (already disputed) but contributes no death_event.
     conn.commit()
 
     return {
