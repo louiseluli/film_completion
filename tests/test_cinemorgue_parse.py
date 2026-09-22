@@ -427,6 +427,36 @@ class TestDeletedSceneDeath:
         assert claims[0].death_depiction == "deleted_scene_death"
         assert claims[0].canonical_outcome == "not_applicable"
 
+    def test_slash_joined_deleted_extended_scene_is_recognized(self):
+        # Real There's Something About Mary/Sully text: "deleted/
+        # extended scene" wasn't recognized by the original
+        # \bdeleted scenes?\b pattern (the slash-joined second word
+        # breaks the literal phrase), leaving this claim's depiction
+        # as None and canonical_outcome falling to the raw 'survives'
+        # -- which then falsely disputed against a bare title-page
+        # bullet defaulting to 'dies'.
+        text = (
+            "*'''''There's Something About Mary'' (1998)''' [''Sully'']: Although he survives in "
+            "the theatrical version, the US DVD includes a deleted/extended scene in which he is "
+            "devoured by a pet snake."
+        )
+        claims = parse_person_page(f"==Film Deaths==\n{text}\n")
+        assert claims[0].death_depiction == "deleted_scene_death"
+
+    def test_resuscitated_in_theatrical_release_counts_as_canonical_survival(self):
+        # Real 28 Days Later/Jim text: "resuscitated" wasn't
+        # recognized as survival language (only "survive[sd]?" was),
+        # so this claim's canonical_outcome fell to the depiction-
+        # based 'not_applicable' default instead of the more precise,
+        # explicitly-stated 'survives'.
+        text = (
+            "*'''''28 Days Later'' (2002)''' [''Jim'']: Goes into cardiac arrest after being shot "
+            "in the chest. He is resuscitated in the theatrical release, but dies in the alternate "
+            "ending included in the US DVD."
+        )
+        claims = parse_person_page(f"==Film Deaths==\n{text}\n")
+        assert claims[0].canonical_outcome == "survives"
+
 
 class TestVisionDeathWithCanonicalSurvival:
     def test_avengers_hallucination_death_resolves_to_canonical_survival(self):

@@ -42,7 +42,8 @@ PARENTHETICAL_RE = re.compile(r"\([^)]*\)")
 # about a co-victim, e.g. "Jodie Foster (who survives the assault)").
 CANONICAL_SURVIVES_RE = re.compile(
     r"\bsurvive[sd]?\b.{0,25}\bin reality\b|\breal\b.{0,30}\bsurvives\b|"
-    r"\bsurvives?\b.{0,25}\b(actual|real)\s+(movie|film)\b",
+    r"\bsurvives?\b.{0,25}\b(actual|real)\s+(movie|film)\b|"
+    r"\b(survives?|resuscitated|revived)\b.{0,25}\btheatrical\b",
     re.IGNORECASE,
 )
 FEIGNED_DEATH_RE = re.compile(
@@ -50,7 +51,7 @@ FEIGNED_DEATH_RE = re.compile(
     re.IGNORECASE,
 )
 DELETED_SCENE_RE = re.compile(
-    r"\bdeleted scenes?\b|\bcut from the film\b|\babandoned version\b|\bnever released\b|"
+    r"\bdeleted(\s*/\s*\w+)?\s+scenes?\b|\bcut from the film\b|\babandoned version\b|\bnever released\b|"
     r"\bunused footage\b|\berased and buried\b|\balternate cut\b|\bworkprint\b|\balternate ending\b",
     re.IGNORECASE,
 )
