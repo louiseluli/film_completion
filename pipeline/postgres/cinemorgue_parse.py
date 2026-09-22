@@ -175,6 +175,10 @@ class RawClaim:
     canonical_outcome: str         # what happens to the character in the released, primary story
     counterpart_title_or_actor: str | None = None   # the OTHER side of the claim, unresolved here
     needs_manual_review: bool = False   # a composite/multi-role character that couldn't be confidently split
+    has_details: bool = True   # False for a bare bullet with no descriptive text at all -- its
+    # outcome_claimed/canonical_outcome are a DEFAULT ("dies", for lack of anything else to say),
+    # not an actual independent assertion, and must not out-vote a detailed claim's explicit outcome
+    # when reconciling multiple sources for the same character (see cinemorgue_reconcile.populate_claims).
 
 
 def _classify_outcome(description: str) -> str:
@@ -333,6 +337,7 @@ def _build_claim(character, description, excerpt, medium, counterpart) -> RawCla
         death_depiction=depiction,
         canonical_outcome=_classify_canonical_outcome(description, depiction, outcome),
         counterpart_title_or_actor=counterpart,
+        has_details=bool(description and description.strip()),
     )
 
 

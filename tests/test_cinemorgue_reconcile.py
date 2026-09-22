@@ -514,6 +514,84 @@ class TestNotApplicableIsNotAFalseConflict:
 
 
 @requires_pg
+class TestBareDefaultDoesNotOutvoteDetailedClaim:
+    def test_bare_title_page_bullet_does_not_dispute_against_a_detailed_survives_claim(self, pg_conn):
+        # The real There's Something About Mary/Sully pattern found by
+        # hand review (72% of ALL disputed events matched this shape):
+        # a bare title-page "* [[Actor]] [Character]" bullet has no
+        # text at all, so outcome_claimed defaults to 'dies' for lack
+        # of anything else to say -- not because Cinemorgue actually
+        # asserted a death. That default must not out-vote a detailed
+        # person-page claim's explicit "survives in the theatrical
+        # version" (deleted/extended-scene material).
+        cur = pg_conn.cursor()
+        cur.execute(
+            "SELECT p.nconst, p.primary_name, t.tconst, t.primary_title, t.start_year "
+            "FROM core.title_principals pr JOIN core.persons p ON p.nconst = pr.nconst "
+            "JOIN core.titles t ON t.tconst = pr.tconst WHERE pr.category IN ('actor','actress') "
+            "AND NOT EXISTS (SELECT 1 FROM cinemorgue.outcome_claims oc "
+            "WHERE oc.nconst = p.nconst AND oc.tconst = t.tconst) LIMIT 1",
+        )
+        nconst, actor_name, tconst, title, year = cur.fetchone()
+        snapshot_id = "pytest-bare-default"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+        )
+        person_wikitext = (
+            f"[http://www.imdb.com/name/{nconst}/ {actor_name}]\n\n"
+            f"==Film Deaths==\n*'''''{title}'' ({year})''' [''Hero'']: Although he survives in the "
+            f"theatrical version, the US DVD includes a deleted/extended scene in which he is killed.\n"
+        )
+        title_wikitext = f"{title} ({year})\n\n== Male Deaths ==\n* [[{actor_name}]] [Hero]\n"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES (%s, 'p1', %s, 'person', 0, %s, 'x')",
+            (snapshot_id, actor_name, person_wikitext),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', %s, 'title', 0, %s, 'x')",
+            (snapshot_id, f"{title} ({year})", title_wikitext),
+        )
+        pg_conn.commit()
+        try:
+            resolution = resolve_all_pages(pg_conn, snapshot_id)
+            result = populate_claims(pg_conn, snapshot_id, resolution["resolved_person_pages"])
+            assert result["death_events_inserted"] == 1
+
+            cur.execute(
+                "SELECT certainty, canonical_outcome FROM cinemorgue.death_events WHERE nconst=%s AND tconst=%s",
+                (nconst, tconst),
+            )
+            certainty, canonical_outcome = cur.fetchone()
+            assert certainty != "disputed"
+            assert canonical_outcome == "survives"
+        finally:
+            cur.execute(
+                "DELETE FROM cinemorgue.death_event_sources WHERE claim_id IN (SELECT claim_id FROM "
+                "cinemorgue.outcome_claims oc JOIN cinemorgue.source_pages sp ON sp.id = oc.source_page_id "
+                "WHERE sp.snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute("DELETE FROM cinemorgue.death_events WHERE nconst=%s AND tconst=%s", (nconst, tconst))
+            cur.execute(
+                "DELETE FROM cinemorgue.outcome_claims WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.title_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.person_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = %s", (snapshot_id,))
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = %s", (snapshot_id,))
+            pg_conn.commit()
+
+
+@requires_pg
 class TestWildcardOrphanInheritsCompositeDispute:
     def test_bare_bullet_wildcard_clustered_with_unlinked_composite_becomes_disputed_too(self, pg_conn):
         # The Haunted Palace pattern: a person page has an unsplit
