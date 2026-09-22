@@ -64,7 +64,7 @@ class TestImportPersonsFromCinemorgueEvidence:
         ])
         try:
             report = import_persons_from_cinemorgue_evidence(pg_conn, name_basics_path, "pytest-name-basics", snapshot_id)
-            assert report.resolved_known_for_titles == 1
+            assert report.unique_knownfor_matches == 1
             assert report.new_persons_imported == 1
 
             cur.execute("SELECT primary_name, birth_year FROM core.persons WHERE nconst='nm9999901'")
@@ -74,7 +74,7 @@ class TestImportPersonsFromCinemorgueEvidence:
                 "SELECT candidate_nconst, evidence_type, resolved FROM cinemorgue.person_identity_candidates "
                 "WHERE mentioned_name='Definitely Fixture Person Xyz' AND tconst=%s", (tconst,),
             )
-            assert cur.fetchone() == ("nm9999901", "known_for_titles", True)
+            assert cur.fetchone() == ("nm9999901", "unique_knownfor_match", True)
         finally:
             cur.execute(
                 "DELETE FROM cinemorgue.person_identity_candidates WHERE mentioned_name='Definitely Fixture Person Xyz'",
@@ -93,7 +93,7 @@ class TestImportPersonsFromCinemorgueEvidence:
             cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = %s", (snapshot_id,))
             pg_conn.commit()
 
-    def test_no_known_for_titles_hit_stays_unresolved_and_not_found(self, pg_conn, tmp_path):
+    def test_no_name_candidate_at_all_is_distinguished_from_no_knownfor_match(self, pg_conn, tmp_path):
         cur = pg_conn.cursor()
         cur.execute("SELECT tconst FROM core.titles LIMIT 1")
         tconst = cur.fetchone()[0]
@@ -128,10 +128,71 @@ class TestImportPersonsFromCinemorgueEvidence:
                 "SELECT evidence_type, resolved FROM cinemorgue.person_identity_candidates "
                 "WHERE mentioned_name='Nobody In Imdb At All Xyz' AND tconst=%s", (tconst,),
             )
-            assert cur.fetchone() == ("not_found_in_imdb", False)
+            assert cur.fetchone() == ("no_name_candidate_in_name_basics", False)
         finally:
             cur.execute(
                 "DELETE FROM cinemorgue.person_identity_candidates WHERE mentioned_name='Nobody In Imdb At All Xyz'",
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.title_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = %s", (snapshot_id,))
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = %s", (snapshot_id,))
+            pg_conn.commit()
+
+    def test_name_candidates_exist_but_none_known_for_this_title(self, pg_conn, tmp_path):
+        # The distinction this migration exists for: a name.basics
+        # candidate exists (so this person is NOT absent from IMDb),
+        # but their own knownForTitles doesn't happen to include this
+        # specific tconst -- knownForTitles is only a few most-notable
+        # credits, not a full filmography, so this must never be
+        # reported as "not found in IMDb".
+        cur = pg_conn.cursor()
+        cur.execute("SELECT tconst FROM core.titles LIMIT 1")
+        tconst = cur.fetchone()[0]
+        other_tconst = "tt0000001"   # any tconst NOT equal to the fixture's own
+        snapshot_id = "pytest-person-import-withoutmatch"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Title 3', 'title', 0, 'x', 'x') "
+            "RETURNING id", (snapshot_id,),
+        )
+        page_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO cinemorgue.title_matches (source_page_id, tconst, match_status, normalized_title, "
+            "normalized_year, match_method, confidence) VALUES (%s, %s, 'matched', 'Fixture Title 3', 2000, "
+            "'title_year_exact', 0.9)", (page_id, tconst),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.unresolved_mentions (source_page_id, mentioned_name, character_name) "
+            "VALUES (%s, 'Known For Something Else Xyz', 'Extra')", (page_id,),
+        )
+        pg_conn.commit()
+
+        name_basics_path = _write_name_basics(tmp_path, [
+            ("nm9999903", "Known For Something Else Xyz", "1960", "\\N", "actor", other_tconst),
+        ])
+        try:
+            report = import_persons_from_cinemorgue_evidence(pg_conn, name_basics_path, "pytest-name-basics-3", snapshot_id)
+            assert report.new_persons_imported == 0
+
+            cur.execute(
+                "SELECT evidence_type, resolved FROM cinemorgue.person_identity_candidates "
+                "WHERE mentioned_name='Known For Something Else Xyz' AND tconst=%s", (tconst,),
+            )
+            assert cur.fetchone() == ("name_candidates_without_knownfor_match", False)
+        finally:
+            cur.execute(
+                "DELETE FROM cinemorgue.person_identity_candidates WHERE mentioned_name='Known For Something Else Xyz'",
             )
             cur.execute(
                 "DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id IN "

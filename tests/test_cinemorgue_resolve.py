@@ -118,6 +118,70 @@ class TestResolveTitlePage:
         assert match["match_status"] == "no_match"
         assert match["tconst"] is None
 
+    def test_embedded_link_conflicting_with_page_title_year_is_flagged_not_trusted(self, pg_conn, sample_snapshot):
+        # The real Hellraiser defect: Cinemorgue's own page titled
+        # "Hellraiser: Bloodline (1996)" embeds a link to a
+        # DIFFERENT real film (tt0104409 = Hellraiser III, 1992). A
+        # source-supplied id is strong evidence, but not infallible on
+        # a community-edited wiki -- it must be cross-checked against
+        # what that id actually is before being trusted at confidence 1.0.
+        cur = pg_conn.cursor()
+        cur.execute(
+            "SELECT tconst, primary_title, start_year FROM core.titles "
+            "WHERE start_year IS NOT NULL ORDER BY tconst LIMIT 2",
+        )
+        rows = cur.fetchall()
+        if len(rows) < 2:
+            pytest.skip("need at least two real titles in this database")
+        (wrong_tconst, wrong_title, wrong_year), (_other_tconst, _other_title, _other_year) = rows
+        # Construct a page that claims to be about a DIFFERENT title/year
+        # than wrong_tconst actually is, while embedding wrong_tconst's link.
+        fake_page_title = f"Definitely A Different Movie Xyz ({wrong_year + 30})"
+        wikitext = f"[http://www.imdb.com/title/{wrong_tconst}/ Definitely A Different Movie Xyz] ({wrong_year + 30})"
+        page_id = _insert_page(cur, sample_snapshot, fake_page_title, "title", wikitext)
+        match = resolve_title_page(cur, page_id, fake_page_title, wikitext)
+        assert match["match_status"] == "source_identity_conflict"
+        assert match["tconst"] is None
+        assert wrong_tconst in match["alternative_title_evidence"]
+
+    def test_punctuation_only_difference_is_not_a_conflict(self, pg_conn, sample_snapshot):
+        # Real false-positive found by the audit: Cinemorgue's page
+        # "Dr. Strangelove: Or, How I Learned..." vs IMDb's own
+        # "Dr. Strangelove or: How I Learned..." -- same film, only
+        # colon/comma placement differs. Punctuation must not trip
+        # the conflict guard.
+        cur = pg_conn.cursor()
+        cur.execute("SELECT tconst FROM core.titles WHERE start_year IS NOT NULL LIMIT 1")
+        real_tconst = cur.fetchone()[0]
+        cur.execute(
+            "UPDATE core.titles SET primary_title = %s WHERE tconst = %s RETURNING start_year",
+            ("Dr. Strangelove or: How I Learned to Love the Bomb", real_tconst),
+        )
+        year = cur.fetchone()[0]
+        pg_conn.commit()
+        try:
+            page_title = f"Dr. Strangelove: Or, How I Learned to Love the Bomb ({year})"
+            wikitext = f"[http://www.imdb.com/title/{real_tconst}/ Dr. Strangelove] ({year})"
+            page_id = _insert_page(cur, sample_snapshot, page_title, "title", wikitext)
+            match = resolve_title_page(cur, page_id, page_title, wikitext)
+            assert match["match_status"] == "matched"
+            assert match["tconst"] == real_tconst
+        finally:
+            pg_conn.rollback()
+
+    def test_embedded_link_with_compatible_title_year_still_matches(self, pg_conn, sample_snapshot):
+        # A one-year release-date discrepancy (regional/wiki sourcing)
+        # must not trip the conflict guard -- only a real mismatch should.
+        cur = pg_conn.cursor()
+        cur.execute("SELECT tconst, primary_title, start_year FROM core.titles WHERE start_year IS NOT NULL LIMIT 1")
+        real_tconst, title, year = cur.fetchone()
+        page_title = f"{title} ({year + 1})"   # one year off -- still compatible
+        wikitext = f"[http://www.imdb.com/title/{real_tconst}/ {title}] ({year + 1})"
+        page_id = _insert_page(cur, sample_snapshot, page_title, "title", wikitext)
+        match = resolve_title_page(cur, page_id, page_title, wikitext)
+        assert match["match_status"] == "matched"
+        assert match["tconst"] == real_tconst
+
 
 @requires_pg
 class TestResolveActorName:
@@ -192,6 +256,37 @@ class TestResolveActorName:
         )
         tconst = cur.fetchone()[0]
         assert resolve_actor_name(cur, name, {}, tconst=tconst) is None
+
+    def test_persisted_known_for_titles_evidence_resolves_even_if_name_now_ambiguous(self, pg_conn):
+        # The Robert Russell/Doom pattern: a person resolved via
+        # title-specific name.basics evidence isn't necessarily a
+        # title_principals cast member, so cast overlap can't find
+        # them -- and importing them can itself make primary_name
+        # newly ambiguous for this same lookup. Their own persisted
+        # resolution evidence must still resolve them.
+        cur = pg_conn.cursor()
+        cur.execute("SELECT tconst FROM core.titles LIMIT 1")
+        tconst = cur.fetchone()[0]
+        name = "Definitely Fixture Person For Known For Titles Xyz"
+        cur.execute(
+            "INSERT INTO core.persons (nconst, primary_name, snapshot_id) VALUES "
+            "('nm9999902', %s, (SELECT snapshot_id FROM core.persons LIMIT 1)) ON CONFLICT DO NOTHING", (name,),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.person_identity_candidates (mentioned_name, tconst, candidate_nconst, "
+            "candidate_count, evidence_type, resolved) VALUES (%s, %s, 'nm9999902', 1, 'unique_knownfor_match', true)",
+            (name, tconst),
+        )
+        pg_conn.commit()
+        try:
+            assert resolve_actor_name(cur, name, {}, tconst=tconst) == "nm9999902"
+        finally:
+            cur.execute(
+                "DELETE FROM cinemorgue.person_identity_candidates WHERE mentioned_name=%s AND tconst=%s",
+                (name, tconst),
+            )
+            cur.execute("DELETE FROM core.persons WHERE nconst='nm9999902'")
+            pg_conn.commit()
 
 
 @requires_pg

@@ -940,12 +940,28 @@ class TestOutcomesView:
         survives_titles = {r[0] for r in cur.fetchall()}
         assert "The Abominable Dr. Phibes" in survives_titles
 
+        # House on Haunted Hill's title page was checked and doesn't
+        # list Price -- but the title DOES have claims about other
+        # actors, so this is 'no_actor_specific_evidence', not a bare
+        # "nothing found" -- that distinction is the whole point of
+        # splitting this state out from no_death_information.
         cur.execute(
             "SELECT t.primary_title FROM cinemorgue.outcomes o JOIN core.titles t ON t.tconst = o.tconst "
-            "WHERE o.nconst = %s AND o.outcome = 'no_death_information'", (nconst,),
+            "WHERE o.nconst = %s AND o.outcome = 'no_actor_specific_evidence'", (nconst,),
         )
-        no_info_titles = {r[0] for r in cur.fetchall()}
-        assert "House on Haunted Hill" in no_info_titles
+        no_actor_evidence_titles = {r[0] for r in cur.fetchall()}
+        assert "House on Haunted Hill" in no_actor_evidence_titles
+
+        # no_death_information (checked, genuinely zero claims for
+        # anyone) is a real, populated state -- verified generically
+        # rather than assuming Vincent Price himself has one.
+        cur.execute("SELECT count(*) FROM cinemorgue.outcomes WHERE outcome = 'no_death_information'")
+        assert cur.fetchone()[0] > 0
+
+        # not_checked must never appear -- every title has a
+        # title_snapshot_attempts row (see TestTitleSnapshotAttemptsInvariants)
+        cur.execute("SELECT count(*) FROM cinemorgue.outcomes WHERE outcome = 'not_checked'")
+        assert cur.fetchone()[0] == 0
 
         # dies and survives must never overlap for the same title
         assert dies_titles.isdisjoint(survives_titles)

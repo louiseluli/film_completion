@@ -147,7 +147,7 @@ def resolve_all_pages(conn, snapshot_id: str) -> dict:
     counts = {"person_matched": 0, "person_needs_review": 0, "person_no_match": 0,
               "person_manually_confirmed": 0,
               "title_matched": 0, "title_ambiguous": 0, "title_no_match": 0, "title_needs_review": 0,
-              "title_manually_confirmed": 0}
+              "title_manually_confirmed": 0, "title_source_identity_conflict": 0}
     resolved_person_pages: dict[str, str] = {}
 
     # honor tier-2 priority: an existing confirmed mapping is reused

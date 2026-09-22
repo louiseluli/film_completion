@@ -13,9 +13,27 @@ The safe expansion: name.basics.tsv (the full IMDb name catalog, not
 title-scoped) carries each person's own knownForTitles -- their few
 most notable credits. When a Cinemorgue-mentioned name has EXACTLY ONE
 name.basics candidate whose knownForTitles includes the specific
-tconst in question, that's real, title-specific IMDb evidence. Zero or
-multiple hits stays unresolved -- conservative, same as every other
-tier in this pipeline.
+tconst in question, that's real, title-specific IMDb evidence.
+
+Four distinct outcomes, not one bare "not found" -- knownForTitles is
+only a person's own few most-notable credits, not their full
+filmography, so absence from it is NOT absence from IMDb:
+  no_name_candidate_in_name_basics        nobody in the ~13M-person
+                                           catalog has this exact name
+                                           at all
+  name_candidates_without_knownfor_match  candidates exist, but none's
+                                           knownForTitles includes this
+                                           tconst -- other evidence
+                                           (a Cinemorgue person-page
+                                           link, TMDB/Wikidata credits,
+                                           aliases, character names,
+                                           human review) could still
+                                           resolve this
+  unique_knownfor_match                   exactly one candidate's
+                                           knownForTitles includes this
+                                           tconst -- imported
+  multiple_knownfor_matches               more than one does -- stays
+                                           unresolved, conservative
 """
 from __future__ import annotations
 
@@ -49,9 +67,10 @@ def _nn(value: str) -> int | None:
 @dataclass
 class PersonImportReport:
     pairs_checked: int = 0
-    resolved_known_for_titles: int = 0
-    ambiguous: int = 0
-    not_found_in_imdb: int = 0
+    unique_knownfor_matches: int = 0
+    multiple_knownfor_matches: int = 0
+    name_candidates_without_knownfor_match: int = 0
+    no_name_candidate_in_name_basics: int = 0
     new_persons_imported: int = 0
     already_in_cohort: int = 0
     candidate_examples: list = field(default_factory=list)
@@ -93,23 +112,37 @@ def import_persons_from_cinemorgue_evidence(
     candidate_rows = []  # (mentioned_name, tconst, candidate_nconst, candidate_count, evidence_type, resolved)
     for name, tconst in pairs:
         candidates = matches.get(name, [])
+        if not candidates:
+            # No one in the full ~13M-person name.basics catalog has
+            # this exact name at all -- genuinely absent from IMDb's
+            # own person catalog, not merely absent from this title's
+            # knownForTitles.
+            candidate_rows.append((name, tconst, None, 0, "no_name_candidate_in_name_basics", False))
+            report.no_name_candidate_in_name_basics += 1
+            continue
         hits = [c for c in candidates if tconst in c[4]]
         if len(hits) == 1:
             nconst, birth, death, prof, _kft = hits[0]
-            candidate_rows.append((name, tconst, nconst, 1, "known_for_titles", True))
+            candidate_rows.append((name, tconst, nconst, 1, "unique_knownfor_match", True))
             if nconst in already_in_cohort:
                 report.already_in_cohort += 1
             else:
                 to_import[nconst] = (nconst, name, _nn(birth), _nn(death), prof)
-            report.resolved_known_for_titles += 1
+            report.unique_knownfor_matches += 1
             if len(report.candidate_examples) < 15:
                 report.candidate_examples.append({"name": name, "tconst": tconst, "nconst": nconst})
         elif len(hits) == 0:
-            candidate_rows.append((name, tconst, None, 0, "not_found_in_imdb", False))
-            report.not_found_in_imdb += 1
+            # candidates with this name exist in IMDb, but NONE has
+            # this specific tconst among their own (few, most-notable)
+            # knownForTitles -- absence from knownForTitles is NOT
+            # absence from IMDb; other evidence (a Cinemorgue person-
+            # page link, TMDB/Wikidata credits, aliases, character
+            # names, human review) could still resolve this.
+            candidate_rows.append((name, tconst, None, 0, "name_candidates_without_knownfor_match", False))
+            report.name_candidates_without_knownfor_match += 1
         else:
-            candidate_rows.append((name, tconst, None, len(hits), "ambiguous", False))
-            report.ambiguous += 1
+            candidate_rows.append((name, tconst, None, len(hits), "multiple_knownfor_matches", False))
+            report.multiple_knownfor_matches += 1
 
     cur.execute(
         "INSERT INTO provenance.imdb_snapshots (snapshot_id, downloaded_at, import_status) "

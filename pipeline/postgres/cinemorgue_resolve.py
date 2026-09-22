@@ -6,7 +6,14 @@ confidence, and an ambiguous or unverifiable case is left unresolved
 Resolution order, most to least reliable:
   1. An IMDb id embedded directly in the page's own wikitext
      (imdb.com/name/nmXXXXXXX or imdb.com/title/ttXXXXXXX) -- exact,
-     not a string match at all.
+     not a string match at all. For a TITLE page, this is still
+     cross-checked against the linked tconst's own real title/year
+     (see _title_year_compatible): a crowd-sourced wiki page can
+     embed a wrong link (a real, confirmed case -- Cinemorgue's own
+     "Hellraiser: Bloodline (1996)" page links tt0104409, which is
+     actually Hellraiser III). A mismatch becomes
+     match_status='source_identity_conflict', not a silent
+     confidence-1.0 match, however strong the link normally is.
   2. For titles without an embedded id: normalized title+year against
      core.titles (primary_title OR original_title OR an AKA), exact
      match only -- multiple hits is 'ambiguous', zero hits is 'no_match'.
@@ -24,6 +31,8 @@ Resolution order, most to least reliable:
      overlap hits stays unresolved.
 """
 from __future__ import annotations
+
+import re
 
 from pipeline.postgres.cinemorgue_parse import (
     extract_imdb_nconst,
@@ -82,6 +91,42 @@ def _find_title_by_normalized_title_year(cur, title: str, year: int | None) -> l
     return [r[0] for r in cur.fetchall()]
 
 
+def _loose_title_key(title: str) -> str:
+    """Punctuation-insensitive comparison key -- "Dr. Strangelove: Or,
+    How..." and "Dr. Strangelove or: How..." (a real Cinemorgue vs.
+    IMDb formatting difference, not a different film) must compare
+    equal; only an actually different title should not."""
+    return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+
+
+def _title_year_compatible(cur, tconst: str, norm_title: str | None, norm_year: int | None) -> tuple[bool, str]:
+    """Cross-checks a directly-linked tconst's OWN real title/year
+    (core.titles, AKAs included) against the Cinemorgue page's own
+    title/year -- a source-supplied id is strong evidence, but not
+    infallible on a community-edited wiki. Returns (compatible,
+    description-of-what-was-found) so a conflict can be recorded with
+    real evidence, not just a bare flag."""
+    cur.execute("SELECT primary_title, original_title, start_year FROM core.titles WHERE tconst = %s", (tconst,))
+    primary_title, original_title, start_year = cur.fetchone()
+    description = f"{tconst} = \"{primary_title}\" ({start_year})"
+    if norm_title is None:
+        return True, description   # nothing to compare against -- can't conflict
+    norm_key = _loose_title_key(norm_title)
+    title_ok = False
+    for t in (primary_title, original_title):
+        if not t:
+            continue
+        key = _loose_title_key(t)
+        if key == norm_key or norm_key in key or key in norm_key:
+            title_ok = True
+            break
+    if not title_ok:
+        cur.execute("SELECT title FROM core.title_akas WHERE tconst = %s", (tconst,))
+        title_ok = any(_loose_title_key(r[0]) == norm_key for r in cur.fetchall())
+    year_ok = norm_year is None or start_year is None or abs(start_year - norm_year) <= 1
+    return (title_ok and year_ok), description
+
+
 def resolve_title_page(cur, source_page_id: int, page_title: str, raw_wikitext: str) -> dict:
     """Resolves a Cinemorgue TITLE page against core.titles: embedded
     IMDb link first, else exact normalized title+year (AKA-inclusive)."""
@@ -91,13 +136,29 @@ def resolve_title_page(cur, source_page_id: int, page_title: str, raw_wikitext: 
     if embedded_tconst:
         cur.execute("SELECT 1 FROM core.titles WHERE tconst = %s", (embedded_tconst,))
         exists = cur.fetchone() is not None
-        match = {
-            "tconst": embedded_tconst if exists else None,
-            "match_status": "matched" if exists else "needs_review",
-            "match_method": "imdb_link_direct", "confidence": 1.0 if exists else None,
-            "normalized_title": norm_title, "normalized_year": norm_year,
-            "alternative_title_evidence": None, "cast_overlap_evidence": None,
-        }
+        if exists:
+            compatible, found_desc = _title_year_compatible(cur, embedded_tconst, norm_title, norm_year)
+        else:
+            compatible, found_desc = True, None
+        if exists and not compatible:
+            match = {
+                "tconst": None, "match_status": "source_identity_conflict",
+                "match_method": "imdb_link_direct", "confidence": None,
+                "normalized_title": norm_title, "normalized_year": norm_year,
+                "alternative_title_evidence": (
+                    f"embedded link points to {found_desc}, but Cinemorgue's own page is titled "
+                    f"\"{page_title}\" -- title/year mismatch, needs human review"
+                ),
+                "cast_overlap_evidence": None,
+            }
+        else:
+            match = {
+                "tconst": embedded_tconst if exists else None,
+                "match_status": "matched" if exists else "needs_review",
+                "match_method": "imdb_link_direct", "confidence": 1.0 if exists else None,
+                "normalized_title": norm_title, "normalized_year": norm_year,
+                "alternative_title_evidence": None, "cast_overlap_evidence": None,
+            }
     else:
         candidates = _find_title_by_normalized_title_year(cur, norm_title, norm_year)
         if len(candidates) == 1:
@@ -147,7 +208,14 @@ def resolve_actor_name(
     overlap: exactly one of the colliding candidates is credited as
     actor/actress on tconst itself. This is structural evidence (this
     specific film's own known cast), never a guess from the name
-    alone -- two or zero cast-overlap hits stays unresolved."""
+    alone -- two or zero cast-overlap hits falls through to a check of
+    this pair's own persisted resolution evidence (see
+    cinemorgue_person_import), which is authoritative regardless of
+    what core.persons.primary_name collisions exist -- a person
+    resolved via title-specific name.basics knownForTitles evidence
+    may not be a title_principals cast member at all, and importing
+    them can itself make their name newly ambiguous for this same
+    lookup going forward."""
     if actor_name in resolved_person_pages:
         return resolved_person_pages[actor_name]
     cur.execute("SELECT nconst FROM core.persons WHERE primary_name = %s", (actor_name,))
@@ -164,6 +232,22 @@ def resolve_actor_name(
         cast_matches = cur.fetchall()
         if len(cast_matches) == 1:
             return cast_matches[0][0]
+    if tconst:
+        # A person already resolved via title-specific name.basics
+        # knownForTitles evidence (cinemorgue_person_import) may not be
+        # a title_principals cast member at all -- that's exactly why
+        # cast overlap above can't find them. Worse, IMPORTING them can
+        # itself make primary_name collide with an unrelated person who
+        # shares it, breaking the plain len(rows)==1 tier for this same
+        # name going forward. Their own persisted resolution evidence
+        # is authoritative for this specific pair regardless.
+        cur.execute(
+            "SELECT candidate_nconst FROM cinemorgue.person_identity_candidates "
+            "WHERE mentioned_name = %s AND tconst = %s AND resolved = true", (actor_name, tconst),
+        )
+        row = cur.fetchone()
+        if row:
+            return row[0]
     return None
 
 
