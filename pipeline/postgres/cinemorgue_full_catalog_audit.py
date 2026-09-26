@@ -49,7 +49,7 @@ def _read_title_basics(path: str, tconsts_needed: set[str]) -> dict[str, tuple]:
     return found
 
 
-def audit_out_of_cohort_links(conn, title_basics_path: str) -> dict:
+def audit_out_of_cohort_links(conn, title_basics_path: str, snapshot_id: str) -> dict:
     """For every title page whose embedded IMDb link points OUTSIDE
     core.titles (match_status='needs_review', match_method=
     'imdb_link_direct'), classifies the link against the full IMDb
@@ -57,6 +57,15 @@ def audit_out_of_cohort_links(conn, title_basics_path: str) -> dict:
     from_imdb_snapshot (the id doesn't exist in title.basics AT ALL --
     a genuinely broken or very-recently-delisted id, not just "not in
     our cohort"). Idempotent: clears and recomputes every run.
+
+    Scoped to one Cinemorgue snapshot, like every other step in this
+    pipeline -- an unscoped clear-and-recompute over the whole table
+    made this unsafe to run against a database that also holds other
+    snapshots' data, tests included: a unit test calling this against
+    a real connection with a tiny fixture title_basics_path once wiped
+    and overwrote the entire real production audit (6,850 rows) with
+    "missing_from_imdb_snapshot" for everything, since none of the real
+    embedded tconsts were in the test's own tiny catalog file.
 
     title_matches.tconst has an FK to core.titles, so for an out-of-
     cohort link resolve_title_page stores NULL there by construction
@@ -68,7 +77,8 @@ def audit_out_of_cohort_links(conn, title_basics_path: str) -> dict:
         SELECT sp.id, sp.page_title, sp.raw_wikitext
         FROM cinemorgue.title_matches tm JOIN cinemorgue.source_pages sp ON sp.id = tm.source_page_id
         WHERE tm.match_status = 'needs_review' AND tm.match_method = 'imdb_link_direct'
-    """)
+        AND sp.snapshot_id = %s
+    """, (snapshot_id,))
     raw_pages = cur.fetchall()
     pages = []
     for page_id, page_title, wikitext in raw_pages:
@@ -107,7 +117,10 @@ def audit_out_of_cohort_links(conn, title_basics_path: str) -> dict:
         counts[status] += 1
         rows.append((page_id, embedded_tconst, status, primary_title, imdb_year, page_title))
 
-    cur.execute("DELETE FROM cinemorgue.full_catalog_link_audit")
+    cur.execute(
+        "DELETE FROM cinemorgue.full_catalog_link_audit WHERE source_page_id IN "
+        "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+    )
     cur.executemany(
         "INSERT INTO cinemorgue.full_catalog_link_audit "
         "(source_page_id, embedded_tconst, audit_status, imdb_title, imdb_year, cinemorgue_page_title) "

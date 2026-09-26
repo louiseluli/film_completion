@@ -68,7 +68,7 @@ class TestAuditOutOfCohortLinks:
             ("tt8888802", "movie", "Some Unrelated Film", "Some Unrelated Film", "0", "1980", "\\N", "90", "Drama"),
         ])
         try:
-            counts = audit_out_of_cohort_links(pg_conn, title_basics_path)
+            counts = audit_out_of_cohort_links(pg_conn, title_basics_path, snapshot_id)
             assert counts["compatible"] >= 1
             assert counts["title_conflict"] >= 1
             assert counts["missing_from_imdb_snapshot"] >= 1
