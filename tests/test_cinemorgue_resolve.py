@@ -151,13 +151,19 @@ class TestResolveTitlePage:
         # colon/comma placement differs. Punctuation must not trip
         # the conflict guard.
         cur = pg_conn.cursor()
-        cur.execute("SELECT tconst FROM core.titles WHERE start_year IS NOT NULL LIMIT 1")
-        real_tconst = cur.fetchone()[0]
+        cur.execute("SELECT tconst, primary_title, start_year FROM core.titles WHERE start_year IS NOT NULL LIMIT 1")
+        real_tconst, original_primary_title, year = cur.fetchone()
+        # A commit is required here (resolve_title_page reads through a
+        # fresh query, not the same in-progress transaction), which
+        # means the later rollback() in the pg_conn fixture teardown
+        # CANNOT undo this UPDATE -- it must be restored explicitly, in
+        # a finally, or this permanently corrupts a real title row (as
+        # happened before this fix: 9 real silent-era titles' primary_
+        # title were left overwritten with this fixture string).
         cur.execute(
-            "UPDATE core.titles SET primary_title = %s WHERE tconst = %s RETURNING start_year",
+            "UPDATE core.titles SET primary_title = %s WHERE tconst = %s",
             ("Dr. Strangelove or: How I Learned to Love the Bomb", real_tconst),
         )
-        year = cur.fetchone()[0]
         pg_conn.commit()
         try:
             page_title = f"Dr. Strangelove: Or, How I Learned to Love the Bomb ({year})"
@@ -168,6 +174,8 @@ class TestResolveTitlePage:
             assert match["tconst"] == real_tconst
         finally:
             pg_conn.rollback()
+            cur.execute("UPDATE core.titles SET primary_title = %s WHERE tconst = %s", (original_primary_title, real_tconst))
+            pg_conn.commit()
 
     def test_accent_and_ampersand_differences_are_not_conflicts(self, pg_conn, sample_snapshot):
         # Real false positives found by the full-catalog audit:
@@ -175,13 +183,17 @@ class TestResolveTitlePage:
         # "Harry & Son" vs "Harry and Son" (ampersand vs word) --
         # neither is a different film.
         cur = pg_conn.cursor()
-        cur.execute("SELECT tconst FROM core.titles WHERE start_year IS NOT NULL LIMIT 1")
-        real_tconst = cur.fetchone()[0]
+        cur.execute("SELECT tconst, primary_title, start_year FROM core.titles WHERE start_year IS NOT NULL LIMIT 1")
+        real_tconst, original_primary_title, year = cur.fetchone()
+        # See the identical note in test_punctuation_only_difference_is_
+        # not_a_conflict above: this UPDATE must be committed for
+        # resolve_title_page to see it, so it must also be explicitly
+        # restored -- a later rollback() cannot undo an already-
+        # committed write.
         cur.execute(
-            "UPDATE core.titles SET primary_title = %s WHERE tconst = %s RETURNING start_year",
+            "UPDATE core.titles SET primary_title = %s WHERE tconst = %s",
             ("Harry & Son", real_tconst),
         )
-        year = cur.fetchone()[0]
         pg_conn.commit()
         try:
             page_title = f"Harry and Son ({year})"
@@ -192,6 +204,8 @@ class TestResolveTitlePage:
             assert match["tconst"] == real_tconst
         finally:
             pg_conn.rollback()
+            cur.execute("UPDATE core.titles SET primary_title = %s WHERE tconst = %s", (original_primary_title, real_tconst))
+            pg_conn.commit()
 
     def test_embedded_link_with_compatible_title_year_still_matches(self, pg_conn, sample_snapshot):
         # A one-year release-date discrepancy (regional/wiki sourcing)
