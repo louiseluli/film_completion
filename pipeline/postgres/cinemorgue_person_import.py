@@ -76,6 +76,9 @@ class PersonImportReport:
     candidate_examples: list = field(default_factory=list)
 
 
+IMPORTER_VERSION = "cinemorgue_person_import.v1"
+
+
 def import_persons_from_cinemorgue_evidence(
     conn, name_basics_path: str, snapshot_id: str, cinemorgue_snapshot_id: str,
 ) -> PersonImportReport:
@@ -110,6 +113,7 @@ def import_persons_from_cinemorgue_evidence(
 
     to_import: dict[str, tuple] = {}
     candidate_rows = []  # (mentioned_name, tconst, candidate_nconst, candidate_count, evidence_type, resolved)
+    provenance_rows = []  # (nconst, source_snapshot, evidence_tconst, evidence_mentioned_name)
     for name, tconst in pairs:
         candidates = matches.get(name, [])
         if not candidates:
@@ -124,6 +128,7 @@ def import_persons_from_cinemorgue_evidence(
         if len(hits) == 1:
             nconst, birth, death, prof, _kft = hits[0]
             candidate_rows.append((name, tconst, nconst, 1, "unique_knownfor_match", True))
+            provenance_rows.append((nconst, snapshot_id, tconst, name))
             if nconst in already_in_cohort:
                 report.already_in_cohort += 1
             else:
@@ -173,5 +178,18 @@ def import_persons_from_cinemorgue_evidence(
         "evidence_type=EXCLUDED.evidence_type, resolved=EXCLUDED.resolved, checked_at=now()",
         candidate_rows,
     )
+    if provenance_rows:
+        # Insert-once: first_imported_at is set only on the FIRST row
+        # for a given nconst and never touched again. A rerun that
+        # re-confirms the same evidence only advances last_confirmed_at
+        # -- it must never look like a fresh import.
+        cur.executemany(
+            "INSERT INTO cinemorgue.person_import_provenance "
+            "(nconst, import_source, source_snapshot, evidence_type, evidence_tconst, "
+            "evidence_mentioned_name, importer_version) "
+            "VALUES (%s, 'name_basics_known_for_titles', %s, 'unique_knownfor_match', %s, %s, %s) "
+            "ON CONFLICT (nconst) DO UPDATE SET last_confirmed_at = now()",
+            [(nconst, snap, tconst, name, IMPORTER_VERSION) for nconst, snap, tconst, name in provenance_rows],
+        )
     conn.commit()
     return report

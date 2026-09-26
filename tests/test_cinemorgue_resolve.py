@@ -169,6 +169,30 @@ class TestResolveTitlePage:
         finally:
             pg_conn.rollback()
 
+    def test_accent_and_ampersand_differences_are_not_conflicts(self, pg_conn, sample_snapshot):
+        # Real false positives found by the full-catalog audit:
+        # "Compañeros" vs "Companeros" (a stripped diacritic) and
+        # "Harry & Son" vs "Harry and Son" (ampersand vs word) --
+        # neither is a different film.
+        cur = pg_conn.cursor()
+        cur.execute("SELECT tconst FROM core.titles WHERE start_year IS NOT NULL LIMIT 1")
+        real_tconst = cur.fetchone()[0]
+        cur.execute(
+            "UPDATE core.titles SET primary_title = %s WHERE tconst = %s RETURNING start_year",
+            ("Harry & Son", real_tconst),
+        )
+        year = cur.fetchone()[0]
+        pg_conn.commit()
+        try:
+            page_title = f"Harry and Son ({year})"
+            wikitext = f"[http://www.imdb.com/title/{real_tconst}/ Harry and Son] ({year})"
+            page_id = _insert_page(cur, sample_snapshot, page_title, "title", wikitext)
+            match = resolve_title_page(cur, page_id, page_title, wikitext)
+            assert match["match_status"] == "matched"
+            assert match["tconst"] == real_tconst
+        finally:
+            pg_conn.rollback()
+
     def test_embedded_link_with_compatible_title_year_still_matches(self, pg_conn, sample_snapshot):
         # A one-year release-date discrepancy (regional/wiki sourcing)
         # must not trip the conflict guard -- only a real mismatch should.

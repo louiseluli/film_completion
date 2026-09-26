@@ -33,6 +33,7 @@ Resolution order, most to least reliable:
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from pipeline.postgres.cinemorgue_parse import (
     extract_imdb_nconst,
@@ -92,11 +93,16 @@ def _find_title_by_normalized_title_year(cur, title: str, year: int | None) -> l
 
 
 def _loose_title_key(title: str) -> str:
-    """Punctuation-insensitive comparison key -- "Dr. Strangelove: Or,
-    How..." and "Dr. Strangelove or: How..." (a real Cinemorgue vs.
-    IMDb formatting difference, not a different film) must compare
-    equal; only an actually different title should not."""
-    return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+    """Punctuation-, accent-, and ampersand-insensitive comparison key
+    -- "Dr. Strangelove: Or, How..." and "Dr. Strangelove or: How..."
+    must compare equal (real Cinemorgue vs. IMDb formatting
+    differences), and so must "Compañeros"/"Companeros" and "Harry &
+    Son"/"Harry and Son" (found as systematic false positives in the
+    full-catalog audit -- see cinemorgue_full_catalog_audit). Only an
+    actually different title should not compare equal."""
+    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
+    ascii_title = ascii_title.replace("&", " and ")
+    return re.sub(r"[^a-z0-9]+", " ", ascii_title.lower()).strip()
 
 
 def _title_year_compatible(cur, tconst: str, norm_title: str | None, norm_year: int | None) -> tuple[bool, str]:

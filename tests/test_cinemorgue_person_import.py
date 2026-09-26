@@ -79,6 +79,7 @@ class TestImportPersonsFromCinemorgueEvidence:
             cur.execute(
                 "DELETE FROM cinemorgue.person_identity_candidates WHERE mentioned_name='Definitely Fixture Person Xyz'",
             )
+            cur.execute("DELETE FROM cinemorgue.person_import_provenance WHERE nconst='nm9999901'")
             cur.execute("DELETE FROM core.person_professions WHERE nconst='nm9999901'")
             cur.execute("DELETE FROM core.persons WHERE nconst='nm9999901'")
             cur.execute(
@@ -194,6 +195,72 @@ class TestImportPersonsFromCinemorgueEvidence:
             cur.execute(
                 "DELETE FROM cinemorgue.person_identity_candidates WHERE mentioned_name='Known For Something Else Xyz'",
             )
+            cur.execute(
+                "DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.title_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = %s", (snapshot_id,))
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = %s", (snapshot_id,))
+            pg_conn.commit()
+
+    def test_provenance_is_recorded_once_and_only_confirmed_thereafter(self, pg_conn, tmp_path):
+        cur = pg_conn.cursor()
+        cur.execute("SELECT tconst FROM core.titles LIMIT 1")
+        tconst = cur.fetchone()[0]
+        snapshot_id = "pytest-person-import-provenance"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Title 4', 'title', 0, 'x', 'x') "
+            "RETURNING id", (snapshot_id,),
+        )
+        page_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO cinemorgue.title_matches (source_page_id, tconst, match_status, normalized_title, "
+            "normalized_year, match_method, confidence) VALUES (%s, %s, 'matched', 'Fixture Title 4', 2000, "
+            "'title_year_exact', 0.9)", (page_id, tconst),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.unresolved_mentions (source_page_id, mentioned_name, character_name) "
+            "VALUES (%s, 'Definitely Fixture Provenance Xyz', 'Some Role')", (page_id,),
+        )
+        pg_conn.commit()
+
+        name_basics_path = _write_name_basics(tmp_path, [
+            ("nm9999904", "Definitely Fixture Provenance Xyz", "1950", "\\N", "actor", tconst),
+        ])
+        try:
+            import_persons_from_cinemorgue_evidence(pg_conn, name_basics_path, "pytest-name-basics-4", snapshot_id)
+            cur.execute(
+                "SELECT evidence_tconst, evidence_mentioned_name, first_imported_at "
+                "FROM cinemorgue.person_import_provenance WHERE nconst='nm9999904'",
+            )
+            first_row = cur.fetchone()
+            assert first_row == (tconst, "Definitely Fixture Provenance Xyz", first_row[2])
+            first_imported_at = first_row[2]
+
+            # rerunning must confirm, not re-import -- first_imported_at never changes
+            import_persons_from_cinemorgue_evidence(pg_conn, name_basics_path, "pytest-name-basics-4", snapshot_id)
+            cur.execute(
+                "SELECT first_imported_at, last_confirmed_at FROM cinemorgue.person_import_provenance "
+                "WHERE nconst='nm9999904'",
+            )
+            second_row = cur.fetchone()
+            assert second_row[0] == first_imported_at
+        finally:
+            cur.execute("DELETE FROM cinemorgue.person_import_provenance WHERE nconst='nm9999904'")
+            cur.execute(
+                "DELETE FROM cinemorgue.person_identity_candidates WHERE mentioned_name='Definitely Fixture Provenance Xyz'",
+            )
+            cur.execute("DELETE FROM core.person_professions WHERE nconst='nm9999904'")
+            cur.execute("DELETE FROM core.persons WHERE nconst='nm9999904'")
             cur.execute(
                 "DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id IN "
                 "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
