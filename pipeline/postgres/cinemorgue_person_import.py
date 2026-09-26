@@ -18,9 +18,17 @@ tconst in question, that's real, title-specific IMDb evidence.
 Four distinct outcomes, not one bare "not found" -- knownForTitles is
 only a person's own few most-notable credits, not their full
 filmography, so absence from it is NOT absence from IMDb:
-  no_name_candidate_in_name_basics        nobody in the ~13M-person
-                                           catalog has this exact name
-                                           at all
+  no_name_candidate_in_name_basics        no primary name in the
+                                           ~13M-person catalog matches
+                                           this name, case/accent/
+                                           whitespace-insensitively --
+                                           NOT proof the person is
+                                           absent from IMDb: an alias,
+                                           married name, or a spelling
+                                           that differs by more than
+                                           accents/case/whitespace
+                                           could still be present under
+                                           a name we did not try
   name_candidates_without_knownfor_match  candidates exist, but none's
                                            knownForTitles includes this
                                            tconst -- other evidence
@@ -38,13 +46,30 @@ filmography, so absence from it is NOT absence from IMDb:
 from __future__ import annotations
 
 import gzip
+import re
+import unicodedata
 from dataclasses import dataclass, field
+
+
+def _normalize_person_name(name: str) -> str:
+    """Case/accent/whitespace-insensitive comparison key for a
+    person's name -- Cinemorgue and name.basics disagree on
+    capitalization and diacritics often enough (e.g. an accented
+    Cinemorgue name vs. name.basics' ASCII spelling) that exact string
+    equality alone under-matches. Deliberately narrower than a fuzzy
+    match: only accents, case, and whitespace are folded away, so an
+    actually different name (a different person, a nickname) still
+    does not compare equal."""
+    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    return re.sub(r"\s+", " ", ascii_name).strip().lower()
 
 
 def _read_name_basics(path: str, names_needed: set[str]) -> dict[str, list[tuple]]:
     """Streams name.basics.tsv.gz once, keeping only rows whose
-    primaryName is one we're looking for. Returns {name: [(nconst,
-    birth_year, death_year, professions, known_for_titles_set), ...]}."""
+    primaryName normalizes to one we're looking for. Returns
+    {normalized_name: [(nconst, birth_year, death_year, professions,
+    known_for_titles_set), ...]}."""
+    normalized_needed = {_normalize_person_name(n) for n in names_needed}
     matches: dict[str, list[tuple]] = {}
     with gzip.open(path, "rt", encoding="utf-8", errors="replace") as f:
         f.readline()  # header
@@ -53,8 +78,9 @@ def _read_name_basics(path: str, names_needed: set[str]) -> dict[str, list[tuple
             if len(parts) < 6:
                 continue
             nconst, primary_name, birth, death, prof, known_for = parts
-            if primary_name in names_needed:
-                matches.setdefault(primary_name, []).append(
+            norm = _normalize_person_name(primary_name)
+            if norm in normalized_needed:
+                matches.setdefault(norm, []).append(
                     (nconst, birth, death, prof, set(known_for.split(",")))
                 )
     return matches
@@ -115,12 +141,13 @@ def import_persons_from_cinemorgue_evidence(
     candidate_rows = []  # (mentioned_name, tconst, candidate_nconst, candidate_count, evidence_type, resolved)
     provenance_rows = []  # (nconst, source_snapshot, evidence_tconst, evidence_mentioned_name)
     for name, tconst in pairs:
-        candidates = matches.get(name, [])
+        candidates = matches.get(_normalize_person_name(name), [])
         if not candidates:
-            # No one in the full ~13M-person name.basics catalog has
-            # this exact name at all -- genuinely absent from IMDb's
-            # own person catalog, not merely absent from this title's
-            # knownForTitles.
+            # No primary name in the full ~13M-person name.basics
+            # catalog matches this one, even case/accent/whitespace-
+            # insensitively -- not proof of absence from IMDb; an
+            # alias, married name, or a more substantial spelling
+            # difference could still resolve this some other way.
             candidate_rows.append((name, tconst, None, 0, "no_name_candidate_in_name_basics", False))
             report.no_name_candidate_in_name_basics += 1
             continue

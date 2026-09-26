@@ -272,3 +272,68 @@ class TestImportPersonsFromCinemorgueEvidence:
             cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = %s", (snapshot_id,))
             cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = %s", (snapshot_id,))
             pg_conn.commit()
+
+    def test_accent_case_and_whitespace_differences_still_match(self, pg_conn, tmp_path):
+        # Cinemorgue's mentioned_name and name.basics' primaryName can
+        # differ only in accents, case, or whitespace (e.g. a wiki
+        # editor typing an unaccented ASCII approximation of a name
+        # that name.basics stores accented). An exact-string match
+        # would wrongly report this as no_name_candidate_in_name_basics
+        # -- softened per W2's correction #2 -- even though the person
+        # is right there under a cosmetically different spelling.
+        cur = pg_conn.cursor()
+        cur.execute("SELECT tconst FROM core.titles LIMIT 1")
+        tconst = cur.fetchone()[0]
+        snapshot_id = "pytest-person-import-normalized"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Title 5', 'title', 0, 'x', 'x') "
+            "RETURNING id", (snapshot_id,),
+        )
+        page_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO cinemorgue.title_matches (source_page_id, tconst, match_status, normalized_title, "
+            "normalized_year, match_method, confidence) VALUES (%s, %s, 'matched', 'Fixture Title 5', 2000, "
+            "'title_year_exact', 0.9)", (page_id, tconst),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.unresolved_mentions (source_page_id, mentioned_name, character_name) "
+            "VALUES (%s, 'renee fixture xyz', 'Some Role')", (page_id,),
+        )
+        pg_conn.commit()
+
+        name_basics_path = _write_name_basics(tmp_path, [
+            ("nm9999905", "Renée  Fixture Xyz", "1950", "\\N", "actor", tconst),
+        ])
+        try:
+            report = import_persons_from_cinemorgue_evidence(pg_conn, name_basics_path, "pytest-name-basics-5", snapshot_id)
+            assert report.unique_knownfor_matches == 1
+            assert report.new_persons_imported == 1
+
+            cur.execute(
+                "SELECT evidence_type, resolved FROM cinemorgue.person_identity_candidates "
+                "WHERE mentioned_name='renee fixture xyz' AND tconst=%s", (tconst,),
+            )
+            assert cur.fetchone() == ("unique_knownfor_match", True)
+        finally:
+            cur.execute("DELETE FROM cinemorgue.person_import_provenance WHERE nconst='nm9999905'")
+            cur.execute(
+                "DELETE FROM cinemorgue.person_identity_candidates WHERE mentioned_name='renee fixture xyz'",
+            )
+            cur.execute("DELETE FROM core.person_professions WHERE nconst='nm9999905'")
+            cur.execute("DELETE FROM core.persons WHERE nconst='nm9999905'")
+            cur.execute(
+                "DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.title_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = %s", (snapshot_id,))
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = %s", (snapshot_id,))
+            pg_conn.commit()
