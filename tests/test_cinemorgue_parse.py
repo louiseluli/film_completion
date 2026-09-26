@@ -301,6 +301,57 @@ class TestEventScope:
         assert speak_no_evil.event_scope == "main_story"
 
 
+class TestSentenceLocalScope:
+    def test_later_unrelated_sentence_does_not_change_scope(self):
+        # Real Titanic/Jack Dawson text: "dream" appears in a later
+        # sentence about a posthumous afterlife apparition -- an
+        # unrelated, later event, not a depiction of the death itself.
+        text = (
+            "==Film Deaths==\n*'''''Titanic'' (1997)''' [''Jack Dawson'']: Freezes to death while "
+            "hanging on to the side of a makeshift raft in the water, after ensuring Kate Winslet is "
+            "safely aboard the raft. He later appears in the afterlife/dream to Kate at the end of "
+            "the movie.\n"
+        )
+        claims = parse_person_page(text)
+        assert claims[0].event_scope == "main_story"
+        assert claims[0].scope_evidence is None
+
+    def test_backward_referencing_flashback_sentence_still_counts(self):
+        # Real Marnie/Sailor text: the death sentence itself has no
+        # scope keyword, but the NEXT sentence explicitly refers back
+        # to it ("This is shown in a flashback...").
+        text = (
+            "==Film Deaths==\n*'''''Marnie'' (1964)''' [''Sailor'']: Beaten to death with a fireplace "
+            "poker by Melody Thomas Scott, while Bruce is attacking Louise Latham. This is shown in a "
+            "flashback when Tippi Hedren finally remembers her long-repressed childhood trauma.\n"
+        )
+        claims = parse_person_page(text)
+        assert claims[0].event_scope == "flashback"
+        assert "This is shown in a flashback" in claims[0].scope_evidence
+
+    def test_explicit_death_backreference_also_counts(self):
+        # Real Twelve Minutes text: the later sentence isn't passive
+        # ("is shown"), but explicitly re-mentions "his death" -- a
+        # different, equally valid way of referring back.
+        text = (
+            "==Film Deaths==\n*'''''Twelve Minutes'' (2021)''' [''Husband'']: Strangled to death, as "
+            "Daisy Ridley looks on in horror. He survives in the rest of the time loops (his death is "
+            "undone when everything resets twelve minutes earlier).\n"
+        )
+        claims = parse_person_page(text)
+        assert claims[0].event_scope == "time_loop"
+        assert "his death is undone" in claims[0].scope_evidence
+
+    def test_scope_keyword_in_the_death_sentence_itself_is_always_used(self):
+        text = (
+            "==Film Deaths==\n*'''''Yes Man'' (2008)''' [''Carl Allen'']: In a dream sequence, Jim is "
+            "found dead on his couch. (Jim survives the film in reality.)\n"
+        )
+        claims = parse_person_page(text)
+        assert claims[0].event_scope == "vision"
+        assert claims[0].scope_evidence.startswith("In a dream sequence")
+
+
 class TestUncertainOutcome:
     def test_fate_remains_unknown_is_unclear_and_possible(self):
         claims = parse_person_page(JAMES_MCAVOY_PAGE)

@@ -392,12 +392,13 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
             cur.execute(
                 "INSERT INTO cinemorgue.death_events (claim_id, nconst, tconst, character_name, "
                 "death_description, presentation, certainty, finality, appearance_status, medium, "
-                "event_scope, method_raw, method_normalized, death_depiction, canonical_outcome) VALUES "
-                "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING event_id",
+                "event_scope, method_raw, method_normalized, death_depiction, canonical_outcome, "
+                "scope_evidence) VALUES "
+                "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING event_id",
                 (primary_id, nconst, tconst, primary.character_name, primary.original_text_excerpt,
                  primary.presentation, certainty, primary.finality, primary.appearance_status, primary.medium,
                  primary.event_scope, primary.original_text_excerpt, primary.method_normalized,
-                 primary.death_depiction, primary.canonical_outcome),
+                 primary.death_depiction, primary.canonical_outcome, primary.scope_evidence),
             )
             event_id = cur.fetchone()[0]
             cur.executemany(

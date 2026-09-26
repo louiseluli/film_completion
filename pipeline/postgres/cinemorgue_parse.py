@@ -179,6 +179,9 @@ class RawClaim:
     # outcome_claimed/canonical_outcome are a DEFAULT ("dies", for lack of anything else to say),
     # not an actual independent assertion, and must not out-vote a detailed claim's explicit outcome
     # when reconciling multiple sources for the same character (see cinemorgue_reconcile.populate_claims).
+    scope_evidence: str | None = None   # the exact sentence that produced a non-main_story event_scope
+    # (None for main_story) -- see _classify_event_scope. Makes the classification auditable: a UI can
+    # show precisely which text justified "vision"/"flashback"/etc. instead of a black-box label.
 
 
 def _classify_outcome(description: str) -> str:
@@ -280,20 +283,60 @@ def _classify_appearance_status(description: str) -> str | None:
     return None
 
 
-def _classify_event_scope(description: str) -> str:
+BACKWARD_REFERENCE_RE = re.compile(
+    r"\b(is|was)\s+(shown|depicted|revealed|seen)\b.{0,40}\b(flashback|dream|vision|hallucination)\b|"
+    r"\b(his|her|their|the)\s+death\b",
+    re.IGNORECASE,
+)
+_SCOPE_PATTERNS = [
+    ("time_loop", TIME_LOOP_RE), ("flashback", FLASHBACK_RE),
+    ("alternate_timeline", ALTERNATE_TIMELINE_RE), ("vision", VISION_RE),
+]
+
+
+def _classify_event_scope(description: str) -> tuple[str, str | None]:
+    """Scope is classified from the sentence that actually describes
+    the death, not the whole (possibly multi-sentence) claim -- a
+    LATER, unrelated sentence can mention a scope word without it
+    applying to the death itself. Real example: Titanic's Jack Dawson
+    ("Freezes to death... He later appears in the afterlife/dream to
+    Kate at the end of the movie.") was getting vision-scoped purely
+    because "dream" appeared in a trailing sentence about a posthumous
+    epilogue apparition -- an unrelated, LATER event, not the death's
+    own depiction.
+
+    The death sentence is assumed to be the first one (true in every
+    real example sampled so far). A LATER sentence's scope word only
+    counts if it explicitly refers BACK to the death itself -- either
+    a passive "is/was shown/depicted/revealed/seen ... in a flashback/
+    dream/vision" construction (Marnie: "This is shown in a
+    flashback..."; Wristcutters' Desiree: "she is shown falling... in
+    a flashback...") or an explicit "his/her/their/the death" phrase
+    (a real Twelve Minutes claim: "He survives in the rest of the time
+    loops (his death is undone...)") -- as opposed to an ACTIVE,
+    forward-moving new event that never re-mentions the death at all
+    ("he later appears...", not a depiction of the death itself).
+
+    Returns (scope, evidence_sentence) -- evidence_sentence is the
+    exact sentence that produced a non-default scope, None for
+    main_story, so the classification is auditable rather than a
+    black box."""
     if not description:
-        return "main_story"
+        return "main_story", None
     if DELETED_SCENE_RE.search(description):
-        return "deleted_scene"
-    if TIME_LOOP_RE.search(description):
-        return "time_loop"
-    if FLASHBACK_RE.search(description):
-        return "flashback"
-    if ALTERNATE_TIMELINE_RE.search(description):
-        return "alternate_timeline"
-    if VISION_RE.search(description):
-        return "vision"
-    return "main_story"
+        return "deleted_scene", description
+    sentences = re.split(r"(?<=[.;])\s+", description)
+    death_sentence = sentences[0]
+    for scope, pattern in _SCOPE_PATTERNS:
+        if pattern.search(death_sentence):
+            return scope, death_sentence
+    for sentence in sentences[1:]:
+        if not BACKWARD_REFERENCE_RE.search(sentence):
+            continue
+        for scope, pattern in _SCOPE_PATTERNS:
+            if pattern.search(sentence):
+                return scope, sentence
+    return "main_story", None
 
 
 def _classify_finality(description: str, outcome: str) -> str:
@@ -321,7 +364,7 @@ def _build_claim(character, description, excerpt, medium, counterpart) -> RawCla
     outcome = _classify_outcome(description)
     certainty = _classify_certainty(description)
     finality = _classify_finality(description, outcome)
-    event_scope = _classify_event_scope(description)
+    event_scope, scope_evidence = _classify_event_scope(description)
     depiction = _classify_death_depiction(description, outcome, event_scope, finality, certainty)
     return RawClaim(
         character_name=character or None,
@@ -338,6 +381,7 @@ def _build_claim(character, description, excerpt, medium, counterpart) -> RawCla
         canonical_outcome=_classify_canonical_outcome(description, depiction, outcome),
         counterpart_title_or_actor=counterpart,
         has_details=bool(description and description.strip()),
+        scope_evidence=scope_evidence,
     )
 
 
