@@ -19,12 +19,20 @@ class TestCanonicalCinemorgueStatus:
         return cur.fetchone()[0]
 
     def test_not_attempted_is_not_checked(self, pg_conn):
+        # Owns its own title rather than scanning the shared seed for
+        # one still at 'not_attempted' -- other tests in this run may
+        # already have moved every seed title on to a different state,
+        # and this behavior is important enough to not skip over.
         cur = pg_conn.cursor()
-        cur.execute("SELECT tconst FROM cinemorgue.title_snapshot_attempts WHERE coverage_state='not_attempted' LIMIT 1")
-        row = cur.fetchone()
-        if row is None:
-            pytest.skip("no not_attempted fixture title available")
-        assert self._status(cur, row[0]) == "not_checked"
+        cur.execute(
+            "INSERT INTO core.titles (tconst, title_type, primary_title, original_title, start_year, snapshot_id) "
+            "VALUES ('tt9000099', 'movie', 'Fixture Feature Ninety-Nine', 'Fixture Feature Ninety-Nine', 2010, "
+            "'fixture-snapshot')",
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.title_snapshot_attempts (tconst, coverage_state) VALUES ('tt9000099', 'not_attempted')",
+        )
+        assert self._status(cur, "tt9000099") == "not_checked"
 
     def test_source_absent_passes_through(self, pg_conn):
         cur = pg_conn.cursor()

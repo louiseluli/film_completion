@@ -8,18 +8,22 @@ and manual-override durability.
 
 These run against whatever FILM_COMPLETION_TEST_DATABASE_URL points
 to, like every other Postgres test -- never against the real
-film_completion_v2. Against the small deterministic seed
-(tests/fixtures/seed_test_db.sql), most assertions here hold trivially
-(0 == 0, or the test skips because a real-data fixture like the
-Hellraiser page isn't present) since there's no real Cinemorgue
-reconciliation output to check yet. They become meaningfully
-non-trivial when FILM_COMPLETION_TEST_DATABASE_URL is pointed at a
-*_test-suffixed database seeded from a real, fully-reconciled snapshot
-for exactly this purpose.
+film_completion_v2. The coverage-completeness/grain-consistency/
+outcome-alignment/conflict-guard checks below hold trivially (0 == 0)
+against the small deterministic seed (tests/fixtures/seed_test_db.sql)
+since there's no real Cinemorgue reconciliation output to check yet --
+they become meaningfully non-trivial when FILM_COMPLETION_TEST_
+DATABASE_URL is pointed at a *_test-suffixed database seeded from a
+real, fully-reconciled snapshot. TestManualOverrideDurability is
+different: it reproduces the real incident that motivated it (a
+Cinemorgue page's embedded link pointing at the wrong film) with its
+own self-contained fixture data, so that real behavior is always
+covered rather than skipped when a specific real-data page isn't
+present.
 """
 import pytest
 
-from pipeline.postgres.cinemorgue_reconcile import resolve_all_pages
+from pipeline.postgres.cinemorgue_reconcile import populate_claims, resolve_all_pages
 from tests.conftest import requires_pg
 
 
@@ -152,36 +156,115 @@ class TestDirectLinkConflictGuard:
 
 @requires_pg
 class TestManualOverrideDurability:
-    def test_hellraiser_override_survives_a_full_resolve_all_pages_rerun(self, pg_conn):
-        cur = pg_conn.cursor()
-        cur.execute(
-            "SELECT tconst, review_status, match_method FROM cinemorgue.title_matches "
-            "WHERE source_page_id = 43104",
-        )
-        row = cur.fetchone()
-        if row is None:
-            pytest.skip("Hellraiser fixture page not present in this database")
-        before = row
-        resolve_all_pages(pg_conn, "2026-05-04")
-        cur.execute(
-            "SELECT tconst, review_status, match_method FROM cinemorgue.title_matches "
-            "WHERE source_page_id = 43104",
-        )
-        after = cur.fetchone()
-        assert before == after == ("tt0116514", "confirmed", "manual")
+    # Reproduces the real Hellraiser incident self-contained: Cinemorgue's
+    # "Hellraiser: Bloodline (1996)" page embeds a link to tt0104409,
+    # which is actually the DIFFERENT film Hellraiser III -- a human
+    # corrected and confirmed the real mapping (tt0116514), and that
+    # correction must survive every future resolve_all_pages rerun
+    # without the page's own (wrong) embedded link ever reasserting
+    # itself, and without leaving any death_events on the wrong title.
+    WRONG_TCONST = "tt9000003"    # stands in for the real Hellraiser III
+    RIGHT_TCONST = "tt9000004"    # stands in for the real Bloodline
 
-    def test_no_death_events_remain_on_the_wrong_hellraiser_title(self, pg_conn):
+    def _cleanup(self, cur, snapshot_id):
+        # resolve_all_pages/populate_claims commit internally, so the
+        # pg_conn fixture's own rollback() cannot undo this test's
+        # writes -- explicit cleanup is required, the same lesson
+        # learned earlier this session from the primary_title and
+        # full-catalog-audit corruption incidents.
+        cur.execute(
+            "DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id IN "
+            "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+        )
+        cur.execute(
+            "DELETE FROM cinemorgue.death_event_sources WHERE claim_id IN (SELECT claim_id FROM "
+            "cinemorgue.outcome_claims WHERE source_page_id IN "
+            "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s))", (snapshot_id,),
+        )
+        cur.execute(
+            "DELETE FROM cinemorgue.death_events WHERE claim_id IN (SELECT claim_id FROM "
+            "cinemorgue.outcome_claims WHERE source_page_id IN "
+            "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s))", (snapshot_id,),
+        )
+        cur.execute(
+            "DELETE FROM cinemorgue.outcome_claims WHERE source_page_id IN "
+            "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+        )
+        cur.execute(
+            "DELETE FROM cinemorgue.title_matches WHERE source_page_id IN "
+            "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+        )
+        cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = %s", (snapshot_id,))
+        cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = %s", (snapshot_id,))
+        cur.connection.commit()
+
+    def test_confirmed_override_survives_a_full_resolve_all_pages_rerun(self, pg_conn):
         cur = pg_conn.cursor()
-        cur.execute("SELECT count(*) FROM cinemorgue.death_events WHERE tconst = 'tt0104409'")
-        count = cur.fetchone()[0]
-        if count == 0:
-            pytest.skip("no events at all currently exist for tt0104409 in this database state")
-        # Any remaining events for tt0104409 (the real Hellraiser III)
-        # must be sourced from ITS OWN pages, never from the corrected
-        # Hellraiser: Bloodline page.
-        cur.execute("""
-            SELECT count(*) FROM cinemorgue.death_events de
-            JOIN cinemorgue.outcome_claims oc ON oc.claim_id = de.claim_id
-            WHERE de.tconst = 'tt0104409' AND oc.source_page_id = 43104
-        """)
-        assert cur.fetchone()[0] == 0
+        snapshot_id = "hellraiser-fixture"
+        try:
+            cur.execute(
+                "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+                "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+            )
+            wikitext = f"[http://www.imdb.com/title/{self.WRONG_TCONST}/ Fixture Bloodline] (1996)"
+            cur.execute(
+                "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+                "namespace, raw_wikitext, content_sha256) VALUES (%s, 'p1', 'Fixture Bloodline', "
+                "'title', 0, %s, 'x') RETURNING id", (snapshot_id, wikitext),
+            )
+            page_id = cur.fetchone()[0]
+            # A human already corrected and confirmed the real mapping
+            # -- the page's own embedded link (WRONG_TCONST) must never
+            # override this again.
+            cur.execute(
+                "INSERT INTO cinemorgue.title_matches (source_page_id, tconst, match_status, normalized_title, "
+                "normalized_year, match_method, confidence, review_status) VALUES (%s, %s, 'matched', "
+                "'Fixture Bloodline', 1996, 'manual', 1.0, 'confirmed')", (page_id, self.RIGHT_TCONST),
+            )
+            pg_conn.commit()
+            before = (self.RIGHT_TCONST, "confirmed", "manual")
+            resolve_all_pages(pg_conn, snapshot_id)
+            cur.execute(
+                "SELECT tconst, review_status, match_method FROM cinemorgue.title_matches WHERE source_page_id = %s",
+                (page_id,),
+            )
+            after = cur.fetchone()
+            assert before == after
+        finally:
+            self._cleanup(cur, snapshot_id)
+
+    def test_no_death_events_land_on_the_wrong_title_via_the_confirmed_page(self, pg_conn):
+        cur = pg_conn.cursor()
+        snapshot_id = "hellraiser-fixture-2"
+        try:
+            cur.execute(
+                "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+                "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+            )
+            wikitext = (
+                f"[http://www.imdb.com/title/{self.WRONG_TCONST}/ Fixture Bloodline] (1996)\n\n"
+                "==Male Deaths==\n*[[Some Actor]] [''Some Character'']: Dies.\n"
+            )
+            cur.execute(
+                "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+                "namespace, raw_wikitext, content_sha256) VALUES (%s, 'p1', 'Fixture Bloodline', "
+                "'title', 0, %s, 'x') RETURNING id", (snapshot_id, wikitext),
+            )
+            page_id = cur.fetchone()[0]
+            cur.execute(
+                "INSERT INTO cinemorgue.title_matches (source_page_id, tconst, match_status, normalized_title, "
+                "normalized_year, match_method, confidence, review_status) VALUES (%s, %s, 'matched', "
+                "'Fixture Bloodline', 1996, 'manual', 1.0, 'confirmed')", (page_id, self.RIGHT_TCONST),
+            )
+            pg_conn.commit()
+            resolve_all_pages(pg_conn, snapshot_id)
+            populate_claims(pg_conn, snapshot_id, {})
+
+            cur.execute("""
+                SELECT count(*) FROM cinemorgue.death_events de
+                JOIN cinemorgue.outcome_claims oc ON oc.claim_id = de.claim_id
+                WHERE de.tconst = %s AND oc.source_page_id = %s
+            """, (self.WRONG_TCONST, page_id))
+            assert cur.fetchone()[0] == 0
+        finally:
+            self._cleanup(cur, snapshot_id)

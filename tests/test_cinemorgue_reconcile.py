@@ -977,47 +977,89 @@ class TestOutcomesView:
             cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = 'pytest-outcomes-unresolved'")
             pg_conn.commit()
 
-    def test_vincent_price_dies_survives_and_no_information_queries(self, pg_conn):
+    def test_one_actors_filmography_splits_cleanly_across_outcome_states(self, pg_conn):
         # The concrete query shape the view exists for: one actor's
-        # filmography split cleanly into dies / survives / no-information
-        # / not-checked, from the real 2026-05-04 reconciled dataset.
+        # filmography split cleanly into dies / survives / no_actor_
+        # specific_evidence / no_death_information -- self-contained
+        # (this used to depend on Vincent Price's real data being
+        # present, which meant the whole check was skipped whenever it
+        # wasn't -- these are real behaviors worth covering every run).
         cur = pg_conn.cursor()
-        cur.execute("SELECT nconst FROM core.persons WHERE primary_name = 'Vincent Price'")
-        row = cur.fetchone()
-        if row is None:
-            pytest.skip("Vincent Price not present in this database")
-        nconst = row[0]
+        nconst = "nm9099020"
+        other_nconst = "nm9099021"
+        cur.execute(
+            "INSERT INTO core.persons (nconst, primary_name, snapshot_id) VALUES (%s, 'Fixture Fate Actor', "
+            "'fixture-snapshot'), (%s, 'Fixture Other Actor', 'fixture-snapshot')", (nconst, other_nconst),
+        )
+        # Credit the actor on the 'dies', 'survives', and 'no_actor_
+        # specific_evidence' titles; the other actor on the last one
+        # too (whose claim belongs to them, not the fixture actor) and
+        # alone on tt9000009 (credited, but with no claims at all --
+        # what makes it a real 'no_death_information' row).
+        cur.execute(
+            "INSERT INTO core.title_principals (tconst, ordering, nconst, category) VALUES "
+            "('tt9000006', 91, %s, 'actor'), ('tt9000007', 91, %s, 'actor'), "
+            "('tt9000008', 91, %s, 'actor'), ('tt9000008', 92, %s, 'actor'), "
+            "('tt9000009', 91, %s, 'actor')",
+            (nconst, nconst, nconst, other_nconst, other_nconst),
+        )
+        cur.execute(
+            "UPDATE cinemorgue.title_snapshot_attempts SET coverage_state='matched_checked' "
+            "WHERE tconst IN ('tt9000006', 'tt9000007', 'tt9000008', 'tt9000009')",
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, downloaded_at) "
+            "VALUES ('outcomes-fixture', 'x.xml', 'deadbeef', 'https://example.com', now())",
+        )
+
+        def _insert_death_event(tconst, claim_nconst, character, outcome):
+            cur.execute(
+                "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+                "namespace, raw_wikitext, content_sha256) VALUES ('outcomes-fixture', %s, %s, 'title', 0, 'x', 'x') "
+                "RETURNING id", (tconst, tconst),
+            )
+            page_id = cur.fetchone()[0]
+            cur.execute(
+                "INSERT INTO cinemorgue.outcome_claims (source_page_id, tconst, nconst, character_name, "
+                "outcome_claimed, original_text_excerpt) VALUES (%s, %s, %s, %s, %s, 'x') RETURNING claim_id",
+                (page_id, tconst, claim_nconst, character, outcome),
+            )
+            claim_id = cur.fetchone()[0]
+            cur.execute(
+                "INSERT INTO cinemorgue.death_events (claim_id, nconst, tconst, character_name, canonical_outcome) "
+                "VALUES (%s, %s, %s, %s, %s)", (claim_id, claim_nconst, tconst, character, outcome),
+            )
+
+        _insert_death_event("tt9000006", nconst, "Someone", "dies")
+        _insert_death_event("tt9000007", nconst, "Someone Else", "survives")
+        # tt9000008: a claim exists, but about the OTHER actor, not this one.
+        _insert_death_event("tt9000008", other_nconst, "A Different Character", "dies")
+        # tt9000009: matched_checked but genuinely zero claims for anyone.
 
         cur.execute(
-            "SELECT t.primary_title FROM cinemorgue.outcomes o JOIN core.titles t ON t.tconst = o.tconst "
-            "WHERE o.nconst = %s AND o.outcome = 'dies'", (nconst,),
+            "SELECT tconst FROM cinemorgue.outcomes WHERE nconst = %s AND outcome = 'dies'", (nconst,),
         )
-        dies_titles = {r[0] for r in cur.fetchall()}
-        assert "House of Wax" in dies_titles
+        assert cur.fetchone()[0] == "tt9000006"
 
         cur.execute(
-            "SELECT t.primary_title FROM cinemorgue.outcomes o JOIN core.titles t ON t.tconst = o.tconst "
-            "WHERE o.nconst = %s AND o.outcome = 'survives'", (nconst,),
+            "SELECT tconst FROM cinemorgue.outcomes WHERE nconst = %s AND outcome = 'survives'", (nconst,),
         )
-        survives_titles = {r[0] for r in cur.fetchall()}
-        assert "The Abominable Dr. Phibes" in survives_titles
+        assert cur.fetchone()[0] == "tt9000007"
 
-        # House on Haunted Hill's title page was checked and doesn't
-        # list Price -- but the title DOES have claims about other
-        # actors, so this is 'no_actor_specific_evidence', not a bare
-        # "nothing found" -- that distinction is the whole point of
-        # splitting this state out from no_death_information.
+        # tt9000008's page was checked and doesn't list this actor --
+        # but the title DOES have claims about another actor, so this
+        # is 'no_actor_specific_evidence', not a bare "nothing found".
         cur.execute(
-            "SELECT t.primary_title FROM cinemorgue.outcomes o JOIN core.titles t ON t.tconst = o.tconst "
-            "WHERE o.nconst = %s AND o.outcome = 'no_actor_specific_evidence'", (nconst,),
+            "SELECT tconst FROM cinemorgue.outcomes WHERE nconst = %s AND outcome = 'no_actor_specific_evidence'",
+            (nconst,),
         )
-        no_actor_evidence_titles = {r[0] for r in cur.fetchall()}
-        assert "House on Haunted Hill" in no_actor_evidence_titles
+        assert cur.fetchone()[0] == "tt9000008"
 
         # no_death_information (checked, genuinely zero claims for
-        # anyone) is a real, populated state -- verified generically
-        # rather than assuming Vincent Price himself has one.
-        cur.execute("SELECT count(*) FROM cinemorgue.outcomes WHERE outcome = 'no_death_information'")
+        # anyone) for tt9000009.
+        cur.execute(
+            "SELECT count(*) FROM cinemorgue.outcomes WHERE tconst = 'tt9000009' AND outcome = 'no_death_information'",
+        )
         assert cur.fetchone()[0] > 0
 
         # not_checked must never appear -- every title has a
@@ -1026,7 +1068,12 @@ class TestOutcomesView:
         assert cur.fetchone()[0] == 0
 
         # dies and survives must never overlap for the same title
-        assert dies_titles.isdisjoint(survives_titles)
+        cur.execute(
+            "SELECT count(*) FROM cinemorgue.outcomes WHERE nconst = %s "
+            "AND tconst IN (SELECT tconst FROM cinemorgue.outcomes WHERE nconst = %s AND outcome = 'dies') "
+            "AND outcome = 'survives'", (nconst, nconst),
+        )
+        assert cur.fetchone()[0] == 0
 
 
 @requires_pg

@@ -267,52 +267,32 @@ class TestResolveActorName:
         # unresolved (len(rows) > 1), but if exactly ONE of them is
         # actually credited as cast on THIS specific tconst, that's
         # real structural evidence -- not a guess from the name alone.
+        # Owns its own colliding-name pair rather than searching the
+        # shared seed for one, so this real behavior is always covered.
         cur = pg_conn.cursor()
+        name = "Fixture Colliding Name Xyz"
         cur.execute(
-            "SELECT primary_name, array_agg(nconst) FROM core.persons GROUP BY primary_name HAVING count(*) > 1",
+            "INSERT INTO core.persons (nconst, primary_name, snapshot_id) VALUES "
+            "('nm9099001', %s, 'fixture-snapshot'), ('nm9099002', %s, 'fixture-snapshot')",
+            (name, name),
         )
-        candidates = cur.fetchall()
-        if not candidates:
-            pytest.skip("no name-colliding persons in this database")
-        for name, nconsts in candidates:
-            cur.execute(
-                "SELECT tconst FROM core.title_principals WHERE nconst = ANY(%s) "
-                "AND category IN ('actor','actress') GROUP BY tconst HAVING count(DISTINCT nconst) = 1",
-                (nconsts,),
-            )
-            title_row = cur.fetchone()
-            if title_row is not None:
-                break
-        else:
-            pytest.skip("no name-colliding pair with a resolvable cast-overlap title")
-        tconst = title_row[0]
         cur.execute(
-            "SELECT nconst FROM core.title_principals WHERE tconst=%s AND nconst = ANY(%s) LIMIT 1",
-            (tconst, nconsts),
+            "INSERT INTO core.title_principals (tconst, ordering, nconst, category) "
+            "VALUES ('tt9000001', 90, 'nm9099001', 'actor')",
         )
-        expected_nconst = cur.fetchone()[0]
-
         assert resolve_actor_name(cur, name, {}) is None   # bare lookup stays ambiguous
-        assert resolve_actor_name(cur, name, {}, tconst=tconst) == expected_nconst
+        assert resolve_actor_name(cur, name, {}, tconst="tt9000001") == "nm9099001"
 
     def test_ambiguous_name_with_no_cast_overlap_stays_unresolved(self, pg_conn):
         cur = pg_conn.cursor()
+        name = "Fixture Colliding Name Abc"
         cur.execute(
-            "SELECT primary_name, array_agg(nconst) FROM core.persons GROUP BY primary_name "
-            "HAVING count(*) > 1 LIMIT 1",
+            "INSERT INTO core.persons (nconst, primary_name, snapshot_id) VALUES "
+            "('nm9099003', %s, 'fixture-snapshot'), ('nm9099004', %s, 'fixture-snapshot')",
+            (name, name),
         )
-        row = cur.fetchone()
-        if row is None:
-            pytest.skip("no name-colliding persons in this database")
-        name, nconsts = row
-        cur.execute(
-            "SELECT tconst FROM core.titles WHERE NOT EXISTS "
-            "(SELECT 1 FROM core.title_principals pr WHERE pr.tconst = core.titles.tconst "
-            "AND pr.nconst = ANY(%s)) LIMIT 1",
-            (nconsts,),
-        )
-        tconst = cur.fetchone()[0]
-        assert resolve_actor_name(cur, name, {}, tconst=tconst) is None
+        # tt9000002 (from the shared seed) credits neither colliding candidate.
+        assert resolve_actor_name(cur, name, {}, tconst="tt9000002") is None
 
     def test_persisted_known_for_titles_evidence_resolves_even_if_name_now_ambiguous(self, pg_conn):
         # The Robert Russell/Doom pattern: a person resolved via
