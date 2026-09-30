@@ -24,14 +24,15 @@ import pytest
 # at all, regardless of what any individual test's logic does.
 #
 # TEST_DATABASE_ENV_VAR must point at a database whose name ends in
-# "_test" -- _assert_is_test_database enforces this on every
-# connection this fixture opens, unconditionally, even if
-# FILM_COMPLETION_PG_ADMIN_PASSWORD or a film_completion_v2 URL is
-# supplied by mistake. See tests/fixtures/seed_test_db.sql for the
+# "_test", connected as EXPECTED_TEST_ROLE -- _require_test_database
+# enforces both on every connection this fixture opens, unconditionally,
+# even if FILM_COMPLETION_PG_ADMIN_PASSWORD or a film_completion_v2 URL
+# is supplied by mistake. See tests/fixtures/seed_test_db.sql for the
 # deterministic baseline data (10 titles, 10 persons, principals,
 # crew) every test can rely on instead of querying a live database for
 # "some real title".
 TEST_DATABASE_ENV_VAR = "FILM_COMPLETION_TEST_DATABASE_URL"
+EXPECTED_TEST_ROLE = "film_completion_test"
 
 pg_available = bool(os.environ.get(TEST_DATABASE_ENV_VAR))
 requires_pg = pytest.mark.skipif(
@@ -40,12 +41,19 @@ requires_pg = pytest.mark.skipif(
 )
 
 
-def _assert_is_test_database(conninfo: str) -> str:
+class TestDatabaseGuardError(RuntimeError):
+    """Raised by _require_test_database. A dedicated exception, not a
+    bare `assert` statement, deliberately: `assert` is compiled away
+    entirely under `python -O`, silently disabling this guard. This is
+    a `raise`, evaluated unconditionally regardless of optimization
+    level, and it must never be weakened to a warning or a skip."""
+
+
+def _require_test_database(conninfo: str) -> str:
     """Extracts the database name from a psycopg2-acceptable conninfo
     (URL or keyword-value string) and hard-aborts unless it ends in
     "_test". This is the one guard standing between an accident and a
-    repeat of this session's corruption incidents -- it must never be
-    weakened to a warning or a skip."""
+    repeat of this session's corruption incidents."""
     if "://" in conninfo:
         dbname = urlparse(conninfo).path.lstrip("/")
     else:
@@ -55,7 +63,7 @@ def _assert_is_test_database(conninfo: str) -> str:
                 dbname = token.split("=", 1)[1]
                 break
     if not dbname or not dbname.endswith("_test"):
-        raise AssertionError(
+        raise TestDatabaseGuardError(
             f"Refusing to connect: {TEST_DATABASE_ENV_VAR} resolves to database "
             f"{dbname!r}, which does not end in '_test'. Tests must never be able "
             f"to reach film_completion_v2, even by accident."
@@ -68,11 +76,19 @@ def pg_conn():
     import psycopg2
 
     conninfo = os.environ[TEST_DATABASE_ENV_VAR]
-    _assert_is_test_database(conninfo)
+    _require_test_database(conninfo)
     conn = psycopg2.connect(conninfo)
     with conn.cursor() as cur:
-        cur.execute("SELECT current_database()")
-        _assert_is_test_database(f"dbname={cur.fetchone()[0]}")
+        cur.execute("SELECT current_database(), current_user")
+        dbname, role = cur.fetchone()
+        _require_test_database(f"dbname={dbname}")
+        if role != EXPECTED_TEST_ROLE:
+            conn.close()
+            raise TestDatabaseGuardError(
+                f"Refusing to proceed: connected as role {role!r}, expected "
+                f"{EXPECTED_TEST_ROLE!r}. A test database name alone isn't enough "
+                f"if the connecting role could also reach real data."
+            )
     yield conn
     conn.rollback()
     conn.close()
