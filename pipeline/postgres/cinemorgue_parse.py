@@ -50,6 +50,15 @@ FEIGNED_DEATH_RE = re.compile(
     r"\bfaked\b|\bfeign(s|ed)?\s+(his|her|their)?\s*death\b|\bfake[sd]?\s+(his|her|their)?\s*death\b",
     re.IGNORECASE,
 )
+# Distinct from FEIGNED_DEATH_RE: here OTHER characters stage or report
+# a death that never happened, without the "victim"'s own agency (a
+# hoax pulled on a third party) -- The Craft's Mr. Bailey ("this turns
+# out to be an illusion that the other girls have created...since it's
+# a hoax") is the real case this exists for.
+FABRICATED_DEATH_RE = re.compile(
+    r"\bturns? out to be an illusion\b|\bstaged\b.{0,20}\bdeath\b|\ba\s+hoax\b|\bfabricated\b.{0,20}\bdeath\b",
+    re.IGNORECASE,
+)
 DELETED_SCENE_RE = re.compile(
     r"\bdeleted(\s*/\s*\w+)?\s+scenes?\b|\bcut from the film\b|\babandoned version\b|\bnever released\b|"
     r"\bunused footage\b|\berased and buried\b|\balternate cut\b|\bworkprint\b|\balternate ending\b",
@@ -207,6 +216,8 @@ def _classify_death_depiction(description: str, outcome: str, event_scope: str, 
     character canonically survives (see _classify_canonical_outcome).
     A vision death and a permanent death are both "a death was
     depicted"; only the canonical outcome differs."""
+    if description and FABRICATED_DEATH_RE.search(description):
+        return "fabricated_or_illusory_death"
     if description and FEIGNED_DEATH_RE.search(description):
         return "feigned_death"
     if description and DELETED_SCENE_RE.search(description):
@@ -236,7 +247,7 @@ def _classify_canonical_outcome(description: str, death_depiction: str | None, o
     classification applies."""
     if description and CANONICAL_SURVIVES_RE.search(description):
         return "survives"
-    if death_depiction in ("feigned_death", "temporary_or_reversed_death"):
+    if death_depiction in ("feigned_death", "temporary_or_reversed_death", "fabricated_or_illusory_death"):
         return "survives"
     if death_depiction == "deleted_scene_death":
         return "not_applicable"

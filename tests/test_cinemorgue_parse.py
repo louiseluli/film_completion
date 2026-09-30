@@ -435,6 +435,23 @@ class TestFeignedDeath:
         assert claims[0].canonical_outcome == "survives"
 
 
+class TestFabricatedOrIllusoryDeath:
+    def test_hoax_death_staged_by_other_characters_is_not_feigned_by_the_victim(self):
+        # Real The Craft (1996) bullet for Mr. Bailey: OTHER characters
+        # stage a fake death report about him as a hoax to manipulate a
+        # third party -- he never fakes his own death (that would be
+        # feigned_death), and the text is explicit that this isn't a
+        # real death at all.
+        text = (
+            "* [[Mr. Bailey]]: His death in a plane crash is reported in a TV news bulletin, "
+            "but this turns out to be an illusion that the other girls have created in order "
+            "to draw out the target. (Since this is a hoax, I wasn't sure whether to list it.)"
+        )
+        claims = parse_title_page(f"==Male Deaths==\n{text}\n")
+        assert claims[0].death_depiction == "fabricated_or_illusory_death"
+        assert claims[0].canonical_outcome == "survives"
+
+
 class TestPremonitionIsAVisionScope:
     def test_premonition_death_with_explicit_reality_survival_is_a_vision_death(self):
         # Real Final Destination/Clear Rivers text: the franchise's
