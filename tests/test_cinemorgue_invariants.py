@@ -1,32 +1,26 @@
 """Whole-database invariants for the Cinemorgue pipeline -- cross-
-checks that must hold true of the LIVE, fully-reconciled data, not
-just of individual functions in isolation. Each of these corresponds
-to a specific correctness guarantee the W1 validation pass exists to
+checks that must hold true of a FULLY-RECONCILED dataset, not just of
+individual functions in isolation. Each of these corresponds to a
+specific correctness guarantee the W1 validation pass exists to
 verify: coverage-state completeness, grain-consistent unresolved
 counts, outcome/attempt-state alignment, conflict-guard enforcement,
 and manual-override durability.
-"""
-import os
 
+These run against whatever FILM_COMPLETION_TEST_DATABASE_URL points
+to, like every other Postgres test -- never against the real
+film_completion_v2. Against the small deterministic seed
+(tests/fixtures/seed_test_db.sql), most assertions here hold trivially
+(0 == 0, or the test skips because a real-data fixture like the
+Hellraiser page isn't present) since there's no real Cinemorgue
+reconciliation output to check yet. They become meaningfully
+non-trivial when FILM_COMPLETION_TEST_DATABASE_URL is pointed at a
+*_test-suffixed database seeded from a real, fully-reconciled snapshot
+for exactly this purpose.
+"""
 import pytest
 
 from pipeline.postgres.cinemorgue_reconcile import resolve_all_pages
-
-pg_available = bool(os.environ.get("FILM_COMPLETION_PG_ADMIN_PASSWORD"))
-requires_pg = pytest.mark.skipif(not pg_available, reason="requires a live film_completion_v2 connection")
-
-
-@pytest.fixture
-def pg_conn():
-    import psycopg2
-
-    conn = psycopg2.connect(
-        f"dbname=film_completion_v2 user=film_completion_admin host=localhost "
-        f"password={os.environ['FILM_COMPLETION_PG_ADMIN_PASSWORD']}"
-    )
-    yield conn
-    conn.rollback()
-    conn.close()
+from tests.conftest import requires_pg
 
 
 @requires_pg

@@ -1,5 +1,3 @@
-import os
-
 import pytest
 
 from pipeline.postgres.watch_ledger import (
@@ -15,6 +13,7 @@ from pipeline.postgres.watch_ledger import (
     start_watch,
     update_progress,
 )
+from tests.conftest import requires_pg
 
 
 class TestParseImdbReference:
@@ -72,26 +71,11 @@ class TestDescribeRewatchFrequency:
         assert describe_rewatch_frequency(50) == "on repeat"
 
 
-# ── Integration tests against the real film_completion_v2 shadow
-# database (never production, never SQLite) -- skipped entirely if the
-# Postgres credentials aren't in the environment, so the main suite
-# stays runnable anywhere. ──
-
-pg_available = bool(os.environ.get("FILM_COMPLETION_PG_ADMIN_PASSWORD"))
-requires_pg = pytest.mark.skipif(not pg_available, reason="requires a live film_completion_v2 connection")
-
-
-@pytest.fixture
-def pg_conn():
-    import psycopg2
-
-    conn = psycopg2.connect(
-        f"dbname=film_completion_v2 user=film_completion_admin host=localhost "
-        f"password={os.environ['FILM_COMPLETION_PG_ADMIN_PASSWORD']}"
-    )
-    yield conn
-    conn.rollback()
-    conn.close()
+# ── Integration tests against the isolated film_completion_v2_test
+# database (never production/shadow, never SQLite) -- skipped entirely
+# if FILM_COMPLETION_TEST_DATABASE_URL isn't in the environment, so the
+# main suite stays runnable anywhere. See tests/conftest.py for the
+# pg_conn fixture and its hard *_test database guard. ──
 
 
 @pytest.fixture

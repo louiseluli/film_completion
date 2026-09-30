@@ -1,25 +1,8 @@
-import os
-
 import pytest
 
 from pipeline.postgres.cinemorgue_reconcile import populate_claims, resolve_all_pages
 from pipeline.postgres.cinemorgue_title_attempts import classify_title_attempt, populate_title_snapshot_attempts
-
-pg_available = bool(os.environ.get("FILM_COMPLETION_PG_ADMIN_PASSWORD"))
-requires_pg = pytest.mark.skipif(not pg_available, reason="requires a live film_completion_v2 connection")
-
-
-@pytest.fixture
-def pg_conn():
-    import psycopg2
-
-    conn = psycopg2.connect(
-        f"dbname=film_completion_v2 user=film_completion_admin host=localhost "
-        f"password={os.environ['FILM_COMPLETION_PG_ADMIN_PASSWORD']}"
-    )
-    yield conn
-    conn.rollback()
-    conn.close()
+from tests.conftest import requires_pg
 
 
 def _cleanup(cur, snapshot_id):

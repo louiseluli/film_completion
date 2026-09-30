@@ -3,10 +3,79 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+from urllib.parse import urlparse
 
 import numpy as np
 import pytest
+
+# ── PostgreSQL test-database isolation ──────────────────────────────
+#
+# Every Postgres-backed test in this suite runs against a physically
+# separate database (film_completion_v2_test), never against the real
+# film_completion_v2 shadow database. This exists because two tests
+# this session corrupted real, shared data while connected directly to
+# film_completion_v2: one permanently overwrote 14 real titles'
+# primary_title (a commit() that a later rollback() could not undo),
+# the other wiped and overwrote a 6,850-row production audit table
+# from a 2-row test fixture. Both were fixed at the code level, but
+# the real fix is that no test should be ABLE to reach production data
+# at all, regardless of what any individual test's logic does.
+#
+# TEST_DATABASE_ENV_VAR must point at a database whose name ends in
+# "_test" -- _assert_is_test_database enforces this on every
+# connection this fixture opens, unconditionally, even if
+# FILM_COMPLETION_PG_ADMIN_PASSWORD or a film_completion_v2 URL is
+# supplied by mistake. See tests/fixtures/seed_test_db.sql for the
+# deterministic baseline data (10 titles, 10 persons, principals,
+# crew) every test can rely on instead of querying a live database for
+# "some real title".
+TEST_DATABASE_ENV_VAR = "FILM_COMPLETION_TEST_DATABASE_URL"
+
+pg_available = bool(os.environ.get(TEST_DATABASE_ENV_VAR))
+requires_pg = pytest.mark.skipif(
+    not pg_available,
+    reason=f"requires {TEST_DATABASE_ENV_VAR} (a dedicated *_test database, never film_completion_v2)",
+)
+
+
+def _assert_is_test_database(conninfo: str) -> str:
+    """Extracts the database name from a psycopg2-acceptable conninfo
+    (URL or keyword-value string) and hard-aborts unless it ends in
+    "_test". This is the one guard standing between an accident and a
+    repeat of this session's corruption incidents -- it must never be
+    weakened to a warning or a skip."""
+    if "://" in conninfo:
+        dbname = urlparse(conninfo).path.lstrip("/")
+    else:
+        dbname = None
+        for token in conninfo.split():
+            if token.startswith("dbname="):
+                dbname = token.split("=", 1)[1]
+                break
+    if not dbname or not dbname.endswith("_test"):
+        raise AssertionError(
+            f"Refusing to connect: {TEST_DATABASE_ENV_VAR} resolves to database "
+            f"{dbname!r}, which does not end in '_test'. Tests must never be able "
+            f"to reach film_completion_v2, even by accident."
+        )
+    return dbname
+
+
+@pytest.fixture
+def pg_conn():
+    import psycopg2
+
+    conninfo = os.environ[TEST_DATABASE_ENV_VAR]
+    _assert_is_test_database(conninfo)
+    conn = psycopg2.connect(conninfo)
+    with conn.cursor() as cur:
+        cur.execute("SELECT current_database()")
+        _assert_is_test_database(f"dbname={cur.fetchone()[0]}")
+    yield conn
+    conn.rollback()
+    conn.close()
 
 
 def _rand_blob(dim: int, *, seed: int = 0) -> bytes:

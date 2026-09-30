@@ -1,5 +1,3 @@
-import os
-
 import pytest
 
 from pipeline.postgres.watch_reactions import (
@@ -10,6 +8,7 @@ from pipeline.postgres.watch_reactions import (
     parse_reaction_draft,
     record_reaction,
 )
+from tests.conftest import requires_pg
 
 
 class TestParseReactionDraft:
@@ -68,21 +67,6 @@ class TestParseReactionDraft:
         assert d.more_like_this is None
 
 
-pg_available = bool(os.environ.get("FILM_COMPLETION_PG_ADMIN_PASSWORD"))
-requires_pg = pytest.mark.skipif(not pg_available, reason="requires a live film_completion_v2 connection")
-
-
-@pytest.fixture
-def pg_conn():
-    import psycopg2
-
-    conn = psycopg2.connect(
-        f"dbname=film_completion_v2 user=film_completion_admin host=localhost "
-        f"password={os.environ['FILM_COMPLETION_PG_ADMIN_PASSWORD']}"
-    )
-    yield conn
-    conn.rollback()
-    conn.close()
 
 
 @pytest.fixture

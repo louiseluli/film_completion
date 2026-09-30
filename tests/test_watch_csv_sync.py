@@ -1,5 +1,4 @@
 import csv
-import os
 
 import pytest
 
@@ -9,9 +8,7 @@ from pipeline.postgres.watch_csv_sync import (
     export_watched_csv,
     preview_csv_import,
 )
-
-pg_available = bool(os.environ.get("FILM_COMPLETION_PG_ADMIN_PASSWORD"))
-requires_pg = pytest.mark.skipif(not pg_available, reason="requires a live film_completion_v2 connection")
+from tests.conftest import requires_pg
 
 CSV_HEADER = [
     "Position", "Const", "Created", "Modified", "Description", "Title", "Original Title",
@@ -28,19 +25,6 @@ def _write_csv(path, tconsts):
             writer.writerow([i, t, "2026-01-01", "2026-01-01", "", "Some Title", "Some Title",
                               f"https://www.imdb.com/title/{t}/", "Movie", "7.0", "100", "2020",
                               "Drama", "1000", "2020-01-01", "Someone", "", ""])
-
-
-@pytest.fixture
-def pg_conn():
-    import psycopg2
-
-    conn = psycopg2.connect(
-        f"dbname=film_completion_v2 user=film_completion_admin host=localhost "
-        f"password={os.environ['FILM_COMPLETION_PG_ADMIN_PASSWORD']}"
-    )
-    yield conn
-    conn.rollback()
-    conn.close()
 
 
 @pytest.fixture
