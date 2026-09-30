@@ -50,6 +50,42 @@ class TestResolvePersonPage:
         assert match["match_method"] == "embedded_imdb_link"
         assert match["confidence"] == 1.0
 
+    def test_stated_birth_year_matching_the_linked_person_still_matches(self, pg_conn, sample_snapshot):
+        cur = pg_conn.cursor()
+        cur.execute("SELECT nconst, birth_year FROM core.persons WHERE birth_year IS NOT NULL LIMIT 1")
+        real_nconst, birth_year = cur.fetchone()
+        wikitext = f"[http://www.imdb.com/name/{real_nconst}/ Some Actor] ({birth_year} - )"
+        page_id = _insert_page(cur, sample_snapshot, "Some Actor", "person", wikitext)
+        match = resolve_person_page(cur, page_id, wikitext)
+        assert match["match_status"] == "matched"
+        assert match["nconst"] == real_nconst
+
+    def test_stated_birth_year_incompatible_with_the_linked_person_is_a_conflict(self, pg_conn, sample_snapshot):
+        # Real case found in production: Cinemorgue's "Brian Sites"
+        # page states "(1983 - )" but embeds a link to nm1052414, who
+        # is actually Helen Eigenberg, born 1961 -- a wrong link, not a
+        # name variant, and it had already produced a real
+        # misattributed death_event before this check existed.
+        cur = pg_conn.cursor()
+        cur.execute("SELECT nconst, birth_year FROM core.persons WHERE birth_year IS NOT NULL LIMIT 1")
+        real_nconst, birth_year = cur.fetchone()
+        wrong_year = birth_year + 25
+        wikitext = f"[http://www.imdb.com/name/{real_nconst}/ Some Other Actor] ({wrong_year} - )"
+        page_id = _insert_page(cur, sample_snapshot, "Some Other Actor", "person", wikitext)
+        match = resolve_person_page(cur, page_id, wikitext)
+        assert match["match_status"] == "source_identity_conflict"
+        assert match["nconst"] is None
+
+    def test_no_stated_birth_year_cannot_conflict(self, pg_conn, sample_snapshot):
+        cur = pg_conn.cursor()
+        cur.execute("SELECT nconst FROM core.persons WHERE birth_year IS NOT NULL LIMIT 1")
+        real_nconst = cur.fetchone()[0]
+        wikitext = f"[http://www.imdb.com/name/{real_nconst}/ Some Actor]"
+        page_id = _insert_page(cur, sample_snapshot, "Some Actor", "person", wikitext)
+        match = resolve_person_page(cur, page_id, wikitext)
+        assert match["match_status"] == "matched"
+        assert match["nconst"] == real_nconst
+
     def test_needs_review_when_nconst_not_in_core(self, pg_conn, sample_snapshot):
         cur = pg_conn.cursor()
         page_id = _insert_page(cur, sample_snapshot, "Unknown Actor", "person",

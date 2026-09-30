@@ -42,6 +42,31 @@ from pipeline.postgres.cinemorgue_parse import (
 )
 
 
+STATED_BIRTH_YEAR_RE = re.compile(r"\]+\s*\((\d{4})\s*-")
+
+
+def _person_birth_year_compatible(cur, nconst: str, raw_wikitext: str) -> tuple[bool, str]:
+    """Cross-checks a directly-linked nconst's OWN real birth_year
+    against the year the Cinemorgue page itself states right after its
+    embedded link ("[...Name] (1983 - )") -- the person-page analog of
+    _title_year_compatible. A real, confirmed case this exists for:
+    Cinemorgue's "Brian Sites" page (states "1983 - ") links
+    nm1052414, which is actually Helen Eigenberg (born 1961) -- a wrong
+    link, not a name variant, and it had already produced a real
+    misattributed death_event before this check existed. "19??" or no
+    year at all is nothing to compare against, so it can't conflict."""
+    stated = STATED_BIRTH_YEAR_RE.search(raw_wikitext)
+    if not stated:
+        return True, "no stated birth year to compare"
+    stated_year = int(stated.group(1))
+    cur.execute("SELECT primary_name, birth_year FROM core.persons WHERE nconst = %s", (nconst,))
+    primary_name, birth_year = cur.fetchone()
+    description = f"{nconst} = \"{primary_name}\" (b. {birth_year})"
+    if birth_year is None:
+        return True, description   # nothing to compare against -- can't conflict
+    return abs(birth_year - stated_year) <= 1, description
+
+
 def resolve_person_page(cur, source_page_id: int, raw_wikitext: str) -> dict:
     """Resolves a Cinemorgue PERSON page against core.persons via its
     embedded IMDb link. Returns the match dict actually inserted."""
@@ -52,13 +77,22 @@ def resolve_person_page(cur, source_page_id: int, raw_wikitext: str) -> dict:
     else:
         cur.execute("SELECT 1 FROM core.persons WHERE nconst = %s", (nconst,))
         exists = cur.fetchone() is not None
-        match = {
-            "nconst": nconst if exists else None,
-            "match_status": "matched" if exists else "needs_review",
-            "match_method": "embedded_imdb_link",
-            "confidence": 1.0 if exists else None,
-            "evidence": f"imdb.com/name/{nconst}",
-        }
+        if not exists:
+            match = {"nconst": None, "match_status": "needs_review", "match_method": "embedded_imdb_link",
+                      "confidence": None, "evidence": f"imdb.com/name/{nconst}"}
+        else:
+            compatible, found_desc = _person_birth_year_compatible(cur, nconst, raw_wikitext)
+            if compatible:
+                match = {
+                    "nconst": nconst, "match_status": "matched", "match_method": "embedded_imdb_link",
+                    "confidence": 1.0, "evidence": f"imdb.com/name/{nconst}",
+                }
+            else:
+                match = {
+                    "nconst": None, "match_status": "source_identity_conflict",
+                    "match_method": "embedded_imdb_link", "confidence": None,
+                    "evidence": f"imdb.com/name/{nconst} found {found_desc}, incompatible with the page's own stated birth year",
+                }
     cur.execute(
         "INSERT INTO cinemorgue.person_matches (source_page_id, nconst, match_status, match_method, "
         "confidence, evidence) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",

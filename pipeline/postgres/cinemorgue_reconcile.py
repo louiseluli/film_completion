@@ -145,7 +145,7 @@ def resolve_all_pages(conn, snapshot_id: str) -> dict:
 
     person_pages = _fetch_pages(cur, snapshot_id, "person")
     counts = {"person_matched": 0, "person_needs_review": 0, "person_no_match": 0,
-              "person_manually_confirmed": 0,
+              "person_manually_confirmed": 0, "person_source_identity_conflict": 0,
               "title_matched": 0, "title_ambiguous": 0, "title_no_match": 0, "title_needs_review": 0,
               "title_manually_confirmed": 0, "title_source_identity_conflict": 0}
     resolved_person_pages: dict[str, str] = {}
@@ -167,6 +167,8 @@ def resolve_all_pages(conn, snapshot_id: str) -> dict:
             resolved_person_pages[page_title] = match["nconst"]
         elif match["match_status"] == "needs_review":
             counts["person_needs_review"] += 1
+        elif match["match_status"] == "source_identity_conflict":
+            counts["person_source_identity_conflict"] += 1
         else:
             counts["person_no_match"] += 1
         if i % 5000 == 0:
