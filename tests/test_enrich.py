@@ -216,6 +216,25 @@ class TestEnrichTitleForceOverwriteGuard:
         ):
             assert row[col] is None, f"{col} should be real SQL NULL, not fabricated empty metadata"
 
+    def test_tv_result_is_refused_not_silently_mismapped_through_movie_detail(self, enrich_db):
+        """The same movie_results-only bug fixed in resolve_title_tmdb_
+        identity existed here independently: this path's whole detail-
+        extraction block (collection, budget, revenue, release_dates
+        certifications) is movie-shaped, so a TV match must never reach
+        tmdb_movie_detail (a different, unrelated id namespace -- it
+        could coincidentally return a real, WRONG movie). No write is
+        made; TV detail support here is scoped future work."""
+        with mock.patch.object(
+            enrich, "tmdb_find_by_imdb",
+            return_value={"movie_results": [], "tv_results": [{"id": 4321}]},
+        ), mock.patch.object(enrich, "tmdb_movie_detail", side_effect=AssertionError("must not be called")):
+            result = enrich.enrich_title(enrich_db, "tt0000001", force=True)
+        assert result is None
+        row = enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row is None
+
 
 class TestEnrichTitleTmdbCompletionSemantics:
     """Batch 3B-F1: regression coverage for the `enriched_at` completion-

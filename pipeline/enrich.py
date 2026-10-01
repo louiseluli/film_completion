@@ -1256,6 +1256,8 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
         return None
 
     movies = find_result.get("movie_results", [])
+    tv_matches = find_result.get("tv_results", []) if not movies else []
+    tv_episode_matches = find_result.get("tv_episode_results", []) if not movies and not tv_matches else []
     detail = None
     if movies:
         tmdb_id = movies[0]["id"]
@@ -1268,6 +1270,26 @@ def enrich_title(conn: sqlite3.Connection, tconst: str, *, force: bool = False) 
             # whatever existed (if anything) and make no write at all.
             log.warning("  TMDB detail fetch failed (source failure) for %s.", tconst)
             return None
+    elif tv_matches or tv_episode_matches:
+        # A real match exists under tv_results/tv_episode_results, not
+        # just a bare absence from movie_results (the bug fixed in
+        # resolve_title_tmdb_identity this batch) -- but everything
+        # below this point (collection/budget/revenue/release_dates
+        # certifications) is movie-shaped TMDB response extraction, so
+        # writing it from a /tv/ response would mis-map fields that
+        # don't mean the same thing or don't exist at all. Explicitly
+        # refuses rather than silently calling tmdb_movie_detail on a
+        # TV id (a different id namespace entirely -- it could by
+        # coincidence return real, wrong movie data) or mis-extracting
+        # TV-shaped fields through movie-shaped code. No write is made;
+        # this is a real, scoped future addition (its own TV extraction
+        # path), not attempted here.
+        log.warning(
+            "  Title %s matched TMDB as %s (id %s), not a movie -- this path doesn't "
+            "support TV detail extraction yet; no write made.", tconst,
+            "tv" if tv_matches else "tv_episode", (tv_matches or tv_episode_matches)[0]["id"],
+        )
+        return None
     elif existing is not None:
         # GENUINE NO-MATCH but a row already exists — whether it holds a
         # real tmdb_id (a later disagreement is never authority to
