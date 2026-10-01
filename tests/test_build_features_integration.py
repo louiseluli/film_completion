@@ -17,7 +17,7 @@ MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 
 @requires_pg
 class TestBuildWatchedFeaturesReadsSettledEvidence:
-    def _cleanup(self, cur, build_id, snapshot_id, original_coverage_state):
+    def _cleanup(self, cur, build_id, snapshot_id, original_coverage_state, tconst="tt9000001"):
         cur.execute("DELETE FROM features.title_person_sets WHERE build_id = %s", (build_id,))
         cur.execute("DELETE FROM features.coverage_masks WHERE build_id = %s", (build_id,))
         cur.execute("DELETE FROM features.title_vectors WHERE build_id = %s", (build_id,))
@@ -39,8 +39,8 @@ class TestBuildWatchedFeaturesReadsSettledEvidence:
         # other than the seed's original 'not_attempted', and assuming
         # a fixed baseline here would silently clobber that.
         cur.execute(
-            "UPDATE cinemorgue.title_snapshot_attempts SET coverage_state = %s WHERE tconst = 'tt9000001'",
-            (original_coverage_state,),
+            "UPDATE cinemorgue.title_snapshot_attempts SET coverage_state = %s WHERE tconst = %s",
+            (original_coverage_state, tconst),
         )
         cur.connection.commit()
 
@@ -148,3 +148,121 @@ class TestBuildWatchedFeaturesReadsSettledEvidence:
             assert cur.fetchone()[0] == 1
         finally:
             self._cleanup(cur, build_id, snapshot_id, original_coverage_state)
+
+    def test_disputed_and_uncertain_only_title_is_unavailable_not_a_fabricated_zero(self, pg_conn):
+        # The exact real Back to the Future shape (3 disputed + 2
+        # possible/unresolved, zero settled) must come back
+        # UNAVAILABLE for death_content_vector, not an available
+        # [0,...] -- a confirmed zero and "we don't actually know" are
+        # different facts, and only title_cinemorgue_status's
+        # page_matched_no_death_information state (truly zero claims
+        # for anyone) earns the former.
+        cur = pg_conn.cursor()
+        build_id = "pytest-feature-build-unknowns"
+        snapshot_id = "feature-build-fixture-unknowns"
+        cur.execute("SELECT coverage_state FROM cinemorgue.title_snapshot_attempts WHERE tconst = 'tt9000002'")
+        original_coverage_state = cur.fetchone()[0]
+        try:
+            cur.execute(
+                "UPDATE cinemorgue.title_snapshot_attempts SET coverage_state = 'matched_checked' "
+                "WHERE tconst = 'tt9000002'",
+            )
+            cur.execute(
+                "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+                "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+            )
+            cur.execute(
+                "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+                "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Feature Two', 'title', 0, "
+                "'x', 'x') RETURNING id", (snapshot_id,),
+            )
+            page_id = cur.fetchone()[0]
+
+            def insert_event(nconst, character, certainty, canonical_outcome):
+                cur.execute(
+                    "INSERT INTO cinemorgue.outcome_claims (source_page_id, tconst, nconst, character_name, "
+                    "outcome_claimed, original_text_excerpt) VALUES (%s, 'tt9000002', %s, %s, 'dies', 'x') "
+                    "RETURNING claim_id", (page_id, nconst, character),
+                )
+                claim_id = cur.fetchone()[0]
+                cur.execute(
+                    "INSERT INTO cinemorgue.death_events (claim_id, nconst, tconst, character_name, certainty, "
+                    "canonical_outcome) VALUES (%s, %s, 'tt9000002', %s, %s, %s)",
+                    (claim_id, nconst, character, certainty, canonical_outcome),
+                )
+
+            insert_event("nm9000001", "Disputed Character", "disputed", "dies")
+            insert_event("nm9000002", "Possible Unresolved Character", "possible", "unresolved")
+            pg_conn.commit()
+
+            build_watched_features(
+                pg_conn, build_id, sentence_model_name=MODEL_NAME,
+                sentence_model_revision="main", normalize_embeddings=True,
+            )
+            cur.execute(
+                "SELECT available, reason FROM features.coverage_masks WHERE build_id = %s "
+                "AND tconst = 'tt9000002' AND component = 'death_content_vector'", (build_id,),
+            )
+            available, reason = cur.fetchone()
+            assert available is False
+            assert reason == "only_disputed_or_uncertain_evidence_no_settled_death"
+            cur.execute(
+                "SELECT count(*) FROM features.title_vectors WHERE build_id = %s AND tconst = 'tt9000002' "
+                "AND component = 'death_content_vector'", (build_id,),
+            )
+            assert cur.fetchone()[0] == 0   # genuinely absent, not a zero vector
+        finally:
+            self._cleanup(cur, build_id, snapshot_id, original_coverage_state, tconst="tt9000002")
+
+    def test_survival_only_title_does_not_imply_zero_deaths(self, pg_conn):
+        # "Explicit actor survival must not imply that the entire film
+        # contains no deaths" -- a title whose only Cinemorgue evidence
+        # is one actor surviving must not read as a confirmed zero
+        # death count either; other characters' fates are simply
+        # unknown from this evidence alone.
+        cur = pg_conn.cursor()
+        build_id = "pytest-feature-build-survival-only"
+        snapshot_id = "feature-build-fixture-survival-only"
+        cur.execute("SELECT coverage_state FROM cinemorgue.title_snapshot_attempts WHERE tconst = 'tt9000003'")
+        original_coverage_state = cur.fetchone()[0]
+        try:
+            cur.execute(
+                "UPDATE cinemorgue.title_snapshot_attempts SET coverage_state = 'matched_checked' "
+                "WHERE tconst = 'tt9000003'",
+            )
+            cur.execute(
+                "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+                "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+            )
+            cur.execute(
+                "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+                "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Feature Three', 'title', 0, "
+                "'x', 'x') RETURNING id", (snapshot_id,),
+            )
+            page_id = cur.fetchone()[0]
+            cur.execute(
+                "INSERT INTO cinemorgue.outcome_claims (source_page_id, tconst, nconst, character_name, "
+                "outcome_claimed, original_text_excerpt) VALUES (%s, 'tt9000003', 'nm9000001', 'Survivor', "
+                "'survives', 'x') RETURNING claim_id", (page_id,),
+            )
+            claim_id = cur.fetchone()[0]
+            cur.execute(
+                "INSERT INTO cinemorgue.death_events (claim_id, nconst, tconst, character_name, certainty, "
+                "canonical_outcome) VALUES (%s, 'nm9000001', 'tt9000003', 'Survivor', 'confirmed', 'survives')",
+                (claim_id,),
+            )
+            pg_conn.commit()
+
+            build_watched_features(
+                pg_conn, build_id, sentence_model_name=MODEL_NAME,
+                sentence_model_revision="main", normalize_embeddings=True,
+            )
+            cur.execute(
+                "SELECT available, reason FROM features.coverage_masks WHERE build_id = %s "
+                "AND tconst = 'tt9000003' AND component = 'death_content_vector'", (build_id,),
+            )
+            available, reason = cur.fetchone()
+            assert available is False
+            assert reason == "only_disputed_or_uncertain_evidence_no_settled_death"
+        finally:
+            self._cleanup(cur, build_id, snapshot_id, original_coverage_state, tconst="tt9000003")

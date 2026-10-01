@@ -176,7 +176,65 @@ class TestCinemorgueFeatureEvidence:
                 "SELECT evidence_class, settled FROM reporting.cinemorgue_feature_evidence "
                 "WHERE character_name = 'Libyan Terrorist'",
             )
-            assert cur.fetchone() == ("uncertain", False)
+            assert cur.fetchone() == ("possible", False)
+        finally:
+            self._cleanup(cur, snapshot_id)
+
+    def test_possible_dies_is_not_settled_purely_because_outcome_says_dies(self, pg_conn):
+        # Second correction: certainty='possible' must never settle
+        # regardless of canonical_outcome -- 34 real rows exist where
+        # outcome='dies' but certainty is only 'possible'. A merely
+        # possible death is not a resolved one.
+        cur = pg_conn.cursor()
+        snapshot_id = "evidence-fixture-possible-dies"
+        try:
+            cur.execute(
+                "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+                "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+            )
+            cur.execute(
+                "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+                "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Feature One', 'title', 0, "
+                "'x', 'x') RETURNING id", (snapshot_id,),
+            )
+            page_id = cur.fetchone()[0]
+            self._insert_event(cur, page_id, "nm9000001", "tt9000001", "Possibly Dead",
+                                "possible", outcome="dies", canonical_outcome="dies")
+            pg_conn.commit()
+            cur.execute(
+                "SELECT evidence_class, settled FROM reporting.cinemorgue_feature_evidence "
+                "WHERE character_name = 'Possibly Dead'",
+            )
+            assert cur.fetchone() == ("possible", False)
+        finally:
+            self._cleanup(cur, snapshot_id)
+
+    def test_probable_dies_still_settles(self, pg_conn):
+        # Confirms the policy didn't over-tighten: 'probable' (a real,
+        # reasonably confident classification, distinct from 'possible')
+        # must still settle -- only 'disputed' and 'possible' are
+        # excluded by certainty.
+        cur = pg_conn.cursor()
+        snapshot_id = "evidence-fixture-probable"
+        try:
+            cur.execute(
+                "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+                "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+            )
+            cur.execute(
+                "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+                "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Feature One', 'title', 0, "
+                "'x', 'x') RETURNING id", (snapshot_id,),
+            )
+            page_id = cur.fetchone()[0]
+            self._insert_event(cur, page_id, "nm9000001", "tt9000001", "Probably Dead",
+                                "probable", outcome="dies", canonical_outcome="dies")
+            pg_conn.commit()
+            cur.execute(
+                "SELECT evidence_class, settled FROM reporting.cinemorgue_feature_evidence "
+                "WHERE character_name = 'Probably Dead'",
+            )
+            assert cur.fetchone() == ("settled_death", True)
         finally:
             self._cleanup(cur, snapshot_id)
 

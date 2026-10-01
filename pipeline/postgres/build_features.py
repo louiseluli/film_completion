@@ -270,9 +270,32 @@ def build_watched_features(conn, build_id: str, *, sentence_model_name: str,
         deaths_by_t = defaultdict(list)
         for t, stype in cur.fetchall():
             deaths_by_t[t].append((None, stype))
+        # Titles with ZERO settled_death rows split into two genuinely
+        # different cases, and conflating them was the remaining real
+        # bug: a title fully checked with truly nothing claimed for
+        # anyone (page_matched_no_death_information) IS a confirmed
+        # zero -- but a title whose Cinemorgue evidence is entirely
+        # disputed/possible/uncertain (Back to the Future: 3 disputed +
+        # 2 uncertain, zero settled) is NOT a confirmed zero, it's an
+        # unknown. An available [0,...] vector is indistinguishable
+        # from "checked, no deaths" to any downstream consumer -- it
+        # must read as unavailable instead, so a recommender can't
+        # treat "we don't know" as "observed absence of deaths".
+        cur.execute("SELECT DISTINCT tconst FROM reporting.cinemorgue_feature_evidence")
+        titles_with_any_evidence = {r[0] for r in cur.fetchall()}
         for t in tconsts:
             if t in cm_matched:
-                add_vector(t, "death_content_vector", build_death_content_vector(deaths_by_t.get(t, [])))
+                if deaths_by_t.get(t):
+                    add_vector(t, "death_content_vector", build_death_content_vector(deaths_by_t[t]))
+                elif t not in titles_with_any_evidence:
+                    # Genuinely zero claims for anyone -- a real,
+                    # checked absence.
+                    add_vector(t, "death_content_vector", build_death_content_vector([]))
+                else:
+                    # Real evidence exists (disputed/possible/
+                    # uncertain/survives-only) but nothing settles to a
+                    # death -- unknown, not a confirmed zero.
+                    mark_unavailable(t, "death_content_vector", "only_disputed_or_uncertain_evidence_no_settled_death")
             else:
                 mark_unavailable(t, "death_content_vector", "cinemorgue_not_matched_or_not_yet_processed")
 
