@@ -321,3 +321,68 @@ class TestImportPersonsFromCinemorgueEvidence:
             cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = %s", (snapshot_id,))
             cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = %s", (snapshot_id,))
             pg_conn.commit()
+
+    def test_newly_imported_person_stores_the_authoritative_name_basics_spelling(self, pg_conn, tmp_path):
+        # Real bug, caught by a full-cohort validation against the
+        # pinned name.basics file: 32 people imported via this exact
+        # path earlier this session were stored under the Cinemorgue
+        # page's own spelling ("Aimee Leigh") instead of name.basics'
+        # authoritative one ("Aimée Leigh") -- the normalized match
+        # correctly found the right nconst, but then wrote the wrong
+        # name string for it. Reproduces that exact shape: the
+        # Cinemorgue-side mentioned_name and the real primaryName
+        # differ only by accent, and only the real one must land in
+        # core.persons.
+        cur = pg_conn.cursor()
+        cur.execute("SELECT tconst FROM core.titles LIMIT 1")
+        tconst = cur.fetchone()[0]
+        snapshot_id = "pytest-person-import-authoritative-name"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Title', 'title', 0, 'x', 'x') "
+            "RETURNING id", (snapshot_id,),
+        )
+        page_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO cinemorgue.title_matches (source_page_id, tconst, match_status, normalized_title, "
+            "normalized_year, match_method, confidence) VALUES (%s, %s, 'matched', 'Fixture Title', 2000, "
+            "'title_year_exact', 0.9)", (page_id, tconst),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.unresolved_mentions (source_page_id, mentioned_name, character_name) "
+            "VALUES (%s, 'Aimee Fixture Xyz', 'Some Role')", (page_id,),
+        )
+        pg_conn.commit()
+
+        name_basics_path = _write_name_basics(tmp_path, [
+            ("nm9999906", "Aimée Fixture Xyz", "1950", "\\N", "actor", tconst),
+        ])
+        try:
+            report = import_persons_from_cinemorgue_evidence(
+                pg_conn, name_basics_path, "pytest-name-basics-6", snapshot_id,
+            )
+            assert report.new_persons_imported == 1
+            cur.execute("SELECT primary_name FROM core.persons WHERE nconst='nm9999906'")
+            assert cur.fetchone() == ("Aimée Fixture Xyz",)   # name.basics' spelling, not "Aimee Fixture Xyz"
+        finally:
+            cur.execute("DELETE FROM cinemorgue.person_import_provenance WHERE nconst='nm9999906'")
+            cur.execute(
+                "DELETE FROM cinemorgue.person_identity_candidates WHERE mentioned_name='Aimee Fixture Xyz'",
+            )
+            cur.execute("DELETE FROM core.person_professions WHERE nconst='nm9999906'")
+            cur.execute("DELETE FROM core.persons WHERE nconst='nm9999906'")
+            cur.execute(
+                "DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.title_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = %s", (snapshot_id,))
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = %s", (snapshot_id,))
+            pg_conn.commit()

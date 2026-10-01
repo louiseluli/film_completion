@@ -67,8 +67,15 @@ def _normalize_person_name(name: str) -> str:
 def _read_name_basics(path: str, names_needed: set[str]) -> dict[str, list[tuple]]:
     """Streams name.basics.tsv.gz once, keeping only rows whose
     primaryName normalizes to one we're looking for. Returns
-    {normalized_name: [(nconst, birth_year, death_year, professions,
-    known_for_titles_set), ...]}."""
+    {normalized_name: [(nconst, real_primary_name, birth_year,
+    death_year, professions, known_for_titles_set), ...]}.
+
+    real_primary_name is name.basics' OWN spelling -- distinct from
+    whatever Cinemorgue-side name string the caller searched with. The
+    whole point of normalized matching is that the two can legitimately
+    differ (accents, case, whitespace); importing a NEWLY-found person
+    must store the authoritative IMDb spelling, never the search term
+    that happened to match it."""
     normalized_needed = {_normalize_person_name(n) for n in names_needed}
     matches: dict[str, list[tuple]] = {}
     with gzip.open(path, "rt", encoding="utf-8", errors="replace") as f:
@@ -81,7 +88,7 @@ def _read_name_basics(path: str, names_needed: set[str]) -> dict[str, list[tuple
             norm = _normalize_person_name(primary_name)
             if norm in normalized_needed:
                 matches.setdefault(norm, []).append(
-                    (nconst, birth, death, prof, set(known_for.split(",")))
+                    (nconst, primary_name, birth, death, prof, set(known_for.split(",")))
                 )
     return matches
 
@@ -151,15 +158,24 @@ def import_persons_from_cinemorgue_evidence(
             candidate_rows.append((name, tconst, None, 0, "no_name_candidate_in_name_basics", False))
             report.no_name_candidate_in_name_basics += 1
             continue
-        hits = [c for c in candidates if tconst in c[4]]
+        hits = [c for c in candidates if tconst in c[5]]
         if len(hits) == 1:
-            nconst, birth, death, prof, _kft = hits[0]
+            nconst, real_name, birth, death, prof, _kft = hits[0]
             candidate_rows.append((name, tconst, nconst, 1, "unique_knownfor_match", True))
             provenance_rows.append((nconst, snapshot_id, tconst, name))
             if nconst in already_in_cohort:
                 report.already_in_cohort += 1
             else:
-                to_import[nconst] = (nconst, name, _nn(birth), _nn(death), prof)
+                # real_name (name.basics' own authoritative spelling),
+                # never `name` (the Cinemorgue-side search term that
+                # happened to normalized-match it) -- see
+                # _read_name_basics' docstring. A real bug this fixes:
+                # 32 people imported earlier this session were stored
+                # under their Cinemorgue-page spelling instead (e.g.
+                # "Aimee Leigh" instead of name.basics' "Aimée Leigh"),
+                # caught by a full-cohort validation against the pinned
+                # file and corrected there; this prevents recurrence.
+                to_import[nconst] = (nconst, real_name, _nn(birth), _nn(death), prof)
             report.unique_knownfor_matches += 1
             if len(report.candidate_examples) < 15:
                 report.candidate_examples.append({"name": name, "tconst": tconst, "nconst": nconst})
