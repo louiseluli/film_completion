@@ -59,9 +59,25 @@ def reconcile_tmdb(sconn, pcur, watched: list[str]) -> dict:
                 for g in json.loads(genres_json):
                     genre_rows.append((t, g))
 
+    # Guarded upsert, not blanket ON CONFLICT DO NOTHING: a title
+    # manually marked needs_reevaluation (migration 036 -- a TV title
+    # whose prior no_match came from the movie_results-only bug) must
+    # be allowed to move forward to a genuine fresh 'matched' once
+    # SQLite has one, but a later sync that still only carries the old,
+    # stale 'no_match' (SQLite hasn't been re-run against the fixed
+    # resolver yet) must not be allowed to downgrade it back to a
+    # settled-looking absence. Every other existing row (already
+    # 'matched' or a real 'no_match') is untouched either way -- the
+    # WHERE clause only ever fires for needs_reevaluation rows, and
+    # only ever toward 'matched'.
     psycopg2.extras.execute_values(
         pcur, "INSERT INTO enrichment.tmdb_identity (tconst, tmdb_id, resolution_state, resolved_at, media_type) "
-        "VALUES %s ON CONFLICT (tconst) DO NOTHING", identity_rows,
+        "VALUES %s ON CONFLICT (tconst) DO UPDATE SET "
+        "tmdb_id = EXCLUDED.tmdb_id, resolution_state = EXCLUDED.resolution_state, "
+        "resolved_at = EXCLUDED.resolved_at, media_type = EXCLUDED.media_type "
+        "WHERE enrichment.tmdb_identity.resolution_state = 'needs_reevaluation' "
+        "AND EXCLUDED.resolution_state = 'matched'",
+        identity_rows,
     )
     psycopg2.extras.execute_values(
         pcur, "INSERT INTO enrichment.tmdb_detail (tconst, overview, tagline, poster_path, backdrop_path, "
