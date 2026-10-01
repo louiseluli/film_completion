@@ -232,12 +232,26 @@ def build_watched_features(conn, build_id: str, *, sentence_model_name: str,
             else:
                 mark_unavailable(t, "mood_content_vector", "ddd_not_matched")
 
-        cur.execute("SELECT tconst FROM enrichment.cinemorgue_status WHERE resolution_state = 'matched'")
+        # Authoritative source as of W2 remediation: the reconciled
+        # cinemorgue.* schema via reporting.cinemorgue_feature_evidence
+        # (settled=TRUE only -- a disputed event is quarantined from
+        # this vector without affecting any other feature for the
+        # title), NOT enrichment.cinemorgue_deaths, which was legacy
+        # SQLite-sourced data with no certainty/disputed concept at
+        # all and is no longer read here.
+        #
+        # death_sex has no equivalent in the new schema yet (see
+        # migration 035's note) -- every row's sex comes back unknown
+        # rather than fabricated, same as any other genuinely-absent
+        # source in this function.
+        cur.execute(
+            "SELECT tconst FROM reporting.title_cinemorgue_status WHERE status NOT IN ('source_absent', 'not_checked')"
+        )
         cm_matched = {r[0] for r in cur.fetchall()}
-        cur.execute("SELECT tconst, death_sex, source_type FROM enrichment.cinemorgue_deaths")
+        cur.execute("SELECT tconst, evidence_source_type FROM reporting.cinemorgue_feature_evidence WHERE settled")
         deaths_by_t = defaultdict(list)
-        for t, sex, stype in cur.fetchall():
-            deaths_by_t[t].append((sex, stype))
+        for t, stype in cur.fetchall():
+            deaths_by_t[t].append((None, stype))
         for t in tconsts:
             if t in cm_matched:
                 add_vector(t, "death_content_vector", build_death_content_vector(deaths_by_t.get(t, [])))

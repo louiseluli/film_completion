@@ -1062,9 +1062,16 @@ class TestOutcomesView:
         )
         assert cur.fetchone()[0] > 0
 
-        # not_checked must never appear -- every title has a
-        # title_snapshot_attempts row (see TestTitleSnapshotAttemptsInvariants)
-        cur.execute("SELECT count(*) FROM cinemorgue.outcomes WHERE outcome = 'not_checked'")
+        # not_checked must never appear for a title this test actually
+        # attempted (tt9000006/7/8/9, all set to matched_checked above)
+        # -- scoped to those rather than checked globally, since other
+        # seed titles this test doesn't own may genuinely still be at
+        # 'not_attempted' depending on what ran earlier in the suite,
+        # and that's not this test's concern.
+        cur.execute(
+            "SELECT count(*) FROM cinemorgue.outcomes WHERE outcome = 'not_checked' "
+            "AND tconst IN ('tt9000006', 'tt9000007', 'tt9000008', 'tt9000009')",
+        )
         assert cur.fetchone()[0] == 0
 
         # dies and survives must never overlap for the same title
