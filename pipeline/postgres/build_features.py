@@ -233,12 +233,27 @@ def build_watched_features(conn, build_id: str, *, sentence_model_name: str,
                 mark_unavailable(t, "mood_content_vector", "ddd_not_matched")
 
         # Authoritative source as of W2 remediation: the reconciled
-        # cinemorgue.* schema via reporting.cinemorgue_feature_evidence
-        # (settled=TRUE only -- a disputed event is quarantined from
-        # this vector without affecting any other feature for the
-        # title), NOT enrichment.cinemorgue_deaths, which was legacy
-        # SQLite-sourced data with no certainty/disputed concept at
-        # all and is no longer read here.
+        # cinemorgue.* schema via reporting.cinemorgue_feature_evidence,
+        # NOT enrichment.cinemorgue_deaths (legacy SQLite-sourced, no
+        # certainty/disputed concept at all, no longer read here).
+        #
+        # Filters on evidence_class = 'settled_death' specifically, NOT
+        # the broader `settled` flag (which also includes
+        # settled_survives) and NOT merely "not disputed" (evidence-
+        # policy correction, migration 037): a disputed event is
+        # excluded as before, but so is a genuinely UNRESOLVED one --
+        # canonical_outcome='unresolved'/'not_applicable' means "a real
+        # claim exists but never resolves to a fate," which is not a
+        # death no matter how undisputed it is. Real case this fixes:
+        # Back to the Future's "Libyan Terrorist" and "Terrorist Van
+        # Driver" (certainty=possible, canonical_outcome=unresolved --
+        # "possibly killed... we learn they crash later" with no
+        # resolution ever given) were both being counted as deaths
+        # purely because nothing disputed them; there's no dispute
+        # because there's no settled claim to dispute in the first
+        # place. A survives record can never inflate this count either,
+        # since survives is its own evidence_class, checked nowhere
+        # here.
         #
         # death_sex has no equivalent in the new schema yet (see
         # migration 035's note) -- every row's sex comes back unknown
@@ -248,7 +263,10 @@ def build_watched_features(conn, build_id: str, *, sentence_model_name: str,
             "SELECT tconst FROM reporting.title_cinemorgue_status WHERE status NOT IN ('source_absent', 'not_checked')"
         )
         cm_matched = {r[0] for r in cur.fetchall()}
-        cur.execute("SELECT tconst, evidence_source_type FROM reporting.cinemorgue_feature_evidence WHERE settled")
+        cur.execute(
+            "SELECT tconst, evidence_source_type FROM reporting.cinemorgue_feature_evidence "
+            "WHERE evidence_class = 'settled_death'"
+        )
         deaths_by_t = defaultdict(list)
         for t, stype in cur.fetchall():
             deaths_by_t[t].append((None, stype))

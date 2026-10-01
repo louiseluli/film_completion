@@ -66,7 +66,7 @@ class TestBuildWatchedFeaturesReadsSettledEvidence:
             )
             page_id = cur.fetchone()[0]
 
-            def insert_event(nconst, character, certainty):
+            def insert_event(nconst, character, certainty, canonical_outcome="dies"):
                 cur.execute(
                     "INSERT INTO cinemorgue.outcome_claims (source_page_id, tconst, nconst, character_name, "
                     "outcome_claimed, original_text_excerpt) VALUES (%s, 'tt9000001', %s, %s, 'dies', 'x') "
@@ -75,12 +75,18 @@ class TestBuildWatchedFeaturesReadsSettledEvidence:
                 claim_id = cur.fetchone()[0]
                 cur.execute(
                     "INSERT INTO cinemorgue.death_events (claim_id, nconst, tconst, character_name, certainty, "
-                    "canonical_outcome) VALUES (%s, %s, 'tt9000001', %s, %s, 'dies')",
-                    (claim_id, nconst, character, certainty),
+                    "canonical_outcome) VALUES (%s, %s, 'tt9000001', %s, %s, %s)",
+                    (claim_id, nconst, character, certainty, canonical_outcome),
                 )
 
-            insert_event("nm9000001", "Confirmed Character", "confirmed")
-            insert_event("nm9000002", "Disputed Character", "disputed")
+            # Every scenario this evidence policy must handle correctly,
+            # on one title, verified against the REAL persisted output:
+            insert_event("nm9000001", "Confirmed Character", "confirmed")                              # settled death: counts
+            insert_event("nm9000002", "Disputed Character", "disputed")                                 # disputed: excluded
+            insert_event("nm9000003", "Possible Unresolved Character", "possible", "unresolved")        # BTTF regression: excluded
+            insert_event("nm9000004", "Survivor Character", "confirmed", "survives")                    # settled survives: excluded from death count
+            insert_event("nm9000005", "Multi Event Actor", "confirmed")                                 # settled death #2
+            insert_event("nm9000005", "Multi Event Actor Doppelganger", "confirmed")                    # same actor, settled death #3
             pg_conn.commit()
 
             build_watched_features(
@@ -94,14 +100,44 @@ class TestBuildWatchedFeaturesReadsSettledEvidence:
             )
             vector = cur.fetchone()[0]
             # [total, male, female, unknown_sex, film_sourced, artist_sourced]
-            # -- total must count only the settled (confirmed) event.
-            assert vector[0] == 1.0
+            # -- total must count exactly the 3 settled deaths (Confirmed
+            # Character + Multi Event Actor's two events), excluding the
+            # disputed, unresolved, and survives records entirely.
+            assert vector[0] == 3.0
+
+            # The multi-event actor's two events must both be counted
+            # (event-level), while a films-with-death query for that
+            # same actor still sees exactly one film (title-level) --
+            # the same distinction test_cinemorgue_feature_evidence.py
+            # proves at the view level, now checked post-build too.
+            cur.execute(
+                "SELECT count(*) FROM reporting.cinemorgue_feature_evidence "
+                "WHERE nconst = 'nm9000005' AND evidence_class = 'settled_death'",
+            )
+            assert cur.fetchone()[0] == 2
+            cur.execute(
+                "SELECT count(DISTINCT tconst) FROM reporting.cinemorgue_feature_evidence "
+                "WHERE nconst = 'nm9000005' AND evidence_class = 'settled_death'",
+            )
+            assert cur.fetchone()[0] == 1
 
             cur.execute(
                 "SELECT available FROM features.coverage_masks WHERE build_id = %s AND tconst = 'tt9000001' "
                 "AND component = 'death_content_vector'", (build_id,),
             )
             assert cur.fetchone()[0] is True
+
+            # Missing evidence (a title with zero Cinemorgue engagement
+            # at all, e.g. tt9000009 in the seed, left untouched by this
+            # test) must come back unavailable, never a fabricated zero
+            # vector implying "checked, confirmed no deaths".
+            cur.execute(
+                "SELECT available, reason FROM features.coverage_masks WHERE build_id = %s "
+                "AND tconst = 'tt9000009' AND component = 'death_content_vector'", (build_id,),
+            )
+            available, reason = cur.fetchone()
+            assert available is False
+            assert reason == "cinemorgue_not_matched_or_not_yet_processed"
 
             # The title's other features build normally regardless --
             # quarantine is this one component, not the whole title.

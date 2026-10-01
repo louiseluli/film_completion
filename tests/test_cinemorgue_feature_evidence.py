@@ -1,9 +1,13 @@
 """reporting.cinemorgue_feature_evidence is the one evidence-selection
 contract feature generation, statistics, filters, and explanations
-should all read through -- settled excludes disputed events without
-excluding anything else about the title, and event-level vs film-level
-counts are kept distinct so a dual-role actor's two events in one film
-can't silently inflate a "films where this actor dies" count.
+should all read through. evidence_class (migration 037) is the
+authoritative field -- settled_death / settled_survives / uncertain /
+disputed / identity_unresolved are mutually exclusive, so a death count
+can never be inflated by a survival, an unresolved claim, or a
+disputed one, no matter how undisputed that unresolved claim happens
+to be. Event-level vs film-level counts are also kept distinct so a
+dual-role actor's two events in one film can't silently inflate a
+"films where this actor dies" count.
 """
 import pytest
 
@@ -26,7 +30,10 @@ class TestCinemorgueFeatureEvidence:
         cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = %s", (snapshot_id,))
         cur.connection.commit()
 
-    def _insert_event(self, cur, page_id, nconst, tconst, character, certainty, outcome="dies"):
+    def _insert_event(self, cur, page_id, nconst, tconst, character, certainty,
+                       outcome="dies", canonical_outcome=None):
+        if canonical_outcome is None:
+            canonical_outcome = outcome
         cur.execute(
             "INSERT INTO cinemorgue.outcome_claims (source_page_id, tconst, nconst, character_name, "
             "outcome_claimed, original_text_excerpt) VALUES (%s, %s, %s, %s, %s, 'x') RETURNING claim_id",
@@ -36,7 +43,7 @@ class TestCinemorgueFeatureEvidence:
         cur.execute(
             "INSERT INTO cinemorgue.death_events (claim_id, nconst, tconst, character_name, certainty, "
             "canonical_outcome) VALUES (%s, %s, %s, %s, %s, %s)",
-            (claim_id, nconst, tconst, character, certainty, outcome),
+            (claim_id, nconst, tconst, character, certainty, canonical_outcome),
         )
 
     def test_settled_excludes_disputed_but_not_other_claims_on_the_same_title(self, pg_conn):
@@ -137,5 +144,124 @@ class TestCinemorgueFeatureEvidence:
             film_count = cur.fetchone()[0]
             assert event_count == 2
             assert film_count == 1
+        finally:
+            self._cleanup(cur, snapshot_id)
+
+    def test_back_to_the_future_regression_unresolved_possible_is_not_settled(self, pg_conn):
+        # The real bug this migration fixes: Back to the Future's
+        # "Libyan Terrorist" and "Terrorist Van Driver" -- certainty=
+        # possible, canonical_outcome=unresolved ("possibly killed...
+        # we learn they crash later" with no resolution ever given) --
+        # were counted as settled deaths purely because nothing
+        # disputed them. There is no dispute because there is no
+        # settled claim to dispute in the first place.
+        cur = pg_conn.cursor()
+        snapshot_id = "evidence-fixture-bttf"
+        try:
+            cur.execute(
+                "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+                "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+            )
+            cur.execute(
+                "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+                "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Feature One', 'title', 0, "
+                "'x', 'x') RETURNING id", (snapshot_id,),
+            )
+            page_id = cur.fetchone()[0]
+            self._insert_event(cur, page_id, "nm9000001", "tt9000001", "Libyan Terrorist",
+                                "possible", outcome="dies", canonical_outcome="unresolved")
+            pg_conn.commit()
+
+            cur.execute(
+                "SELECT evidence_class, settled FROM reporting.cinemorgue_feature_evidence "
+                "WHERE character_name = 'Libyan Terrorist'",
+            )
+            assert cur.fetchone() == ("uncertain", False)
+        finally:
+            self._cleanup(cur, snapshot_id)
+
+    def test_disputed_dies_is_not_settled_regardless_of_outcome(self, pg_conn):
+        cur = pg_conn.cursor()
+        snapshot_id = "evidence-fixture-disputed"
+        try:
+            cur.execute(
+                "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+                "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+            )
+            cur.execute(
+                "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+                "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Feature One', 'title', 0, "
+                "'x', 'x') RETURNING id", (snapshot_id,),
+            )
+            page_id = cur.fetchone()[0]
+            self._insert_event(cur, page_id, "nm9000001", "tt9000001", "Disputed Death",
+                                "disputed", outcome="dies", canonical_outcome="dies")
+            pg_conn.commit()
+            cur.execute(
+                "SELECT evidence_class, settled FROM reporting.cinemorgue_feature_evidence "
+                "WHERE character_name = 'Disputed Death'",
+            )
+            assert cur.fetchone() == ("disputed", False)
+        finally:
+            self._cleanup(cur, snapshot_id)
+
+    def test_confirmed_survival_is_its_own_class_not_a_death(self, pg_conn):
+        cur = pg_conn.cursor()
+        snapshot_id = "evidence-fixture-survives"
+        try:
+            cur.execute(
+                "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+                "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+            )
+            cur.execute(
+                "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+                "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Feature One', 'title', 0, "
+                "'x', 'x') RETURNING id", (snapshot_id,),
+            )
+            page_id = cur.fetchone()[0]
+            self._insert_event(cur, page_id, "nm9000001", "tt9000001", "Survivor",
+                                "confirmed", outcome="survives", canonical_outcome="survives")
+            pg_conn.commit()
+            cur.execute(
+                "SELECT evidence_class, settled FROM reporting.cinemorgue_feature_evidence "
+                "WHERE character_name = 'Survivor'",
+            )
+            assert cur.fetchone() == ("settled_survives", True)
+            # And critically: this must never be counted by a query
+            # scoped to settled_death specifically.
+            cur.execute(
+                "SELECT count(*) FROM reporting.cinemorgue_feature_evidence "
+                "WHERE character_name = 'Survivor' AND evidence_class = 'settled_death'",
+            )
+            assert cur.fetchone()[0] == 0
+        finally:
+            self._cleanup(cur, snapshot_id)
+
+    def test_identity_unresolved_event_is_its_own_class(self, pg_conn):
+        # A quarantined direct-link conflict (e.g. the Helen Eigenberg/
+        # Brian Sites case) stores nconst=NULL -- that must be its own
+        # evidence_class, never silently merged into "uncertain" or
+        # "settled".
+        cur = pg_conn.cursor()
+        snapshot_id = "evidence-fixture-noident"
+        try:
+            cur.execute(
+                "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+                "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+            )
+            cur.execute(
+                "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+                "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Feature One', 'title', 0, "
+                "'x', 'x') RETURNING id", (snapshot_id,),
+            )
+            page_id = cur.fetchone()[0]
+            self._insert_event(cur, page_id, None, "tt9000001", "No Identity",
+                                "confirmed", outcome="dies", canonical_outcome="dies")
+            pg_conn.commit()
+            cur.execute(
+                "SELECT evidence_class, settled FROM reporting.cinemorgue_feature_evidence "
+                "WHERE character_name = 'No Identity'",
+            )
+            assert cur.fetchone() == ("identity_unresolved", False)
         finally:
             self._cleanup(cur, snapshot_id)
