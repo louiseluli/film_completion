@@ -141,3 +141,79 @@ class TestDoesNotClobberOtherFields:
         row = db.execute("SELECT * FROM title_enrichment WHERE tconst='tt0000001'").fetchone()
         assert row["overview"] == "existing overview"
         assert row["enriched_at"] == "2026-01-01T00:00:00+00:00"
+
+
+class TestMediaTypeAwareResolution:
+    """The bug this guards against: /find's response carries movie_
+    results, tv_results, and tv_episode_results as separate keys --
+    reading only movie_results (the pre-fix behavior) silently
+    classified every TV title as a confirmed no-match, even when TMDB
+    had a real match under tv_results. Confirmed as the actual root
+    cause of 18 TV-type watched titles showing tmdb_identity=
+    'no_match' in the W2 completeness matrix. No live API calls here --
+    every response is a saved/fixture dict, per the batch's own
+    constraint not to fetch providers."""
+
+    def test_tv_result_is_matched_not_a_false_no_match(self, db):
+        with mock.patch.object(enrich, "tmdb_find_by_imdb",
+                                return_value={"movie_results": [], "tv_results": [{"id": 4321}], "tv_episode_results": []}):
+            result = resolve_title_tmdb_identity(db, "tt0000001")
+        assert result.outcome == TMDB_IDENTITY_MATCHED
+        assert result.tmdb_id == 4321
+        assert result.media_type == "tv"
+        row = db.execute(
+            "SELECT tmdb_id, tmdb_media_type FROM title_enrichment WHERE tconst='tt0000001'"
+        ).fetchone()
+        assert (row["tmdb_id"], row["tmdb_media_type"]) == (4321, "tv")
+
+    def test_tv_episode_result_is_matched_with_its_own_media_type(self, db):
+        with mock.patch.object(enrich, "tmdb_find_by_imdb",
+                                return_value={"movie_results": [], "tv_results": [], "tv_episode_results": [{"id": 777}]}):
+            result = resolve_title_tmdb_identity(db, "tt0000001")
+        assert result.outcome == TMDB_IDENTITY_MATCHED
+        assert result.media_type == "tv_episode"
+
+    def test_movie_result_still_takes_priority_and_tags_movie(self, db):
+        with mock.patch.object(enrich, "tmdb_find_by_imdb",
+                                return_value={"movie_results": [{"id": 1}], "tv_results": [{"id": 2}]}):
+            result = resolve_title_tmdb_identity(db, "tt0000001")
+        assert result.tmdb_id == 1
+        assert result.media_type == "movie"
+
+    def test_empty_across_all_three_keys_is_a_genuine_no_match(self, db):
+        with mock.patch.object(enrich, "tmdb_find_by_imdb",
+                                return_value={"movie_results": [], "tv_results": [], "tv_episode_results": []}):
+            result = resolve_title_tmdb_identity(db, "tt0000001")
+        assert result.outcome == TMDB_IDENTITY_NO_MATCH
+
+    def test_cached_match_preserves_media_type_across_calls(self, db):
+        with mock.patch.object(enrich, "tmdb_find_by_imdb",
+                                return_value={"movie_results": [], "tv_results": [{"id": 4321}]}):
+            resolve_title_tmdb_identity(db, "tt0000001")
+        with mock.patch.object(enrich, "tmdb_find_by_imdb", side_effect=AssertionError):
+            cached = resolve_title_tmdb_identity(db, "tt0000001")  # cache hit, no call
+        assert cached.outcome == TMDB_IDENTITY_CACHED_MATCH
+        assert cached.tmdb_id == 4321
+        assert cached.media_type == "tv"
+
+
+class TestDetailRoutingByMediaType:
+    def test_movie_media_type_routes_to_movie_detail(self):
+        with mock.patch.object(enrich, "tmdb_movie_detail", return_value={"ok": "movie"}) as m:
+            result = enrich.tmdb_detail_for_media_type(123, "movie")
+        m.assert_called_once_with(123)
+        assert result == {"ok": "movie"}
+
+    def test_tv_media_type_routes_to_tv_detail(self):
+        with mock.patch.object(enrich, "tmdb_tv_detail", return_value={"ok": "tv"}) as m:
+            result = enrich.tmdb_detail_for_media_type(123, "tv")
+        m.assert_called_once_with(123)
+        assert result == {"ok": "tv"}
+
+    def test_tv_episode_media_type_has_no_route_yet(self):
+        # A tv_episode needs the parent show's id plus season/episode
+        # number, not just its own id -- raising here (instead of
+        # silently calling the wrong endpoint) is deliberate until
+        # parent-relationship resolution is built.
+        with pytest.raises(ValueError, match="tv_episode"):
+            enrich.tmdb_detail_for_media_type(123, "tv_episode")
