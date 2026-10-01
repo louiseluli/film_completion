@@ -53,7 +53,7 @@ class TestReconcileTmdb:
         result = reconcile_tmdb(conn, cur, ["tt1"])
 
         identity_rows = cur.rows_for("tmdb_identity")
-        assert identity_rows == [("tt1", 578, "matched", "2026-01-01")]
+        assert identity_rows == [("tt1", 578, "matched", "2026-01-01", None)]
         detail_rows = cur.rows_for("tmdb_detail")
         assert detail_rows[0][0] == "tt1"
         assert detail_rows[0][5] == "en"  # original_language
@@ -71,9 +71,27 @@ class TestReconcileTmdb:
         cur = FakeCursor()
         reconcile_tmdb(conn, cur, ["tt2"])
         identity_rows = cur.rows_for("tmdb_identity")
-        assert identity_rows == [("tt2", None, "no_match", "2026-01-01")]
+        assert identity_rows == [("tt2", None, "no_match", "2026-01-01", None)]
         detail_rows = cur.rows_for("tmdb_detail")
         assert detail_rows == []
+
+    def test_media_type_propagates_when_column_exists(self, monkeypatch):
+        # SQLite dbs that predate the media-type-aware resolver don't
+        # have this column at all -- the two tests above (unmodified
+        # schema) confirm that case falls back to NULL rather than
+        # erroring. This confirms the value actually comes through once
+        # the column is there.
+        monkeypatch.setattr("psycopg2.extras.execute_values", fake_execute_values)
+        conn = _sqlite_with_title_enrichment()
+        conn.execute("ALTER TABLE title_enrichment ADD COLUMN tmdb_media_type TEXT")
+        conn.execute(
+            "INSERT INTO title_enrichment (tconst, tmdb_id, enriched_at, tmdb_media_type) "
+            "VALUES ('tt3', 4321, '2026-01-01', 'tv')"
+        )
+        cur = FakeCursor()
+        reconcile_tmdb(conn, cur, ["tt3"])
+        identity_rows = cur.rows_for("tmdb_identity")
+        assert identity_rows == [("tt3", 4321, "matched", "2026-01-01", "tv")]
 
 
 class TestReconcileDdd:

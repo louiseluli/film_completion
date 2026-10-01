@@ -26,19 +26,26 @@ import psycopg2.extras
 
 def reconcile_tmdb(sconn, pcur, watched: list[str]) -> dict:
     ph = ",".join("?" * len(watched))
+    # tmdb_media_type may not exist on an older SQLite copy that
+    # predates the media-type-aware resolver -- select it only if the
+    # column is actually there, so this stays safe to run against
+    # either.
+    columns = {row[1] for row in sconn.execute("PRAGMA table_info(title_enrichment)").fetchall()}
+    media_type_select = "tmdb_media_type" if "tmdb_media_type" in columns else "NULL"
     te_rows = sconn.execute(
         f"SELECT tconst, tmdb_id, overview, tagline, poster_path, backdrop_path, "
         f"spoken_languages, origin_country, original_language, budget, revenue, "
-        f"tmdb_vote_average, tmdb_vote_count, tmdb_popularity, tmdb_genres, enriched_at, wikidata_id "
+        f"tmdb_vote_average, tmdb_vote_count, tmdb_popularity, tmdb_genres, enriched_at, wikidata_id, "
+        f"{media_type_select} AS tmdb_media_type "
         f"FROM title_enrichment WHERE tconst IN ({ph})", watched,
     ).fetchall()
 
     identity_rows, detail_rows, genre_rows = [], [], []
     wdid_by_tconst = {}
     for (t, tmdb_id, overview, tagline, poster, backdrop, spoken, origin, lang, budget, revenue,
-         vavg, vcount, pop, genres_json, enriched_at, wdid) in te_rows:
+         vavg, vcount, pop, genres_json, enriched_at, wdid, media_type) in te_rows:
         matched = tmdb_id is not None
-        identity_rows.append((t, tmdb_id, "matched" if matched else "no_match", enriched_at))
+        identity_rows.append((t, tmdb_id, "matched" if matched else "no_match", enriched_at, media_type))
         if wdid:
             wdid_by_tconst[t] = wdid
         if matched:
@@ -53,7 +60,7 @@ def reconcile_tmdb(sconn, pcur, watched: list[str]) -> dict:
                     genre_rows.append((t, g))
 
     psycopg2.extras.execute_values(
-        pcur, "INSERT INTO enrichment.tmdb_identity (tconst, tmdb_id, resolution_state, resolved_at) "
+        pcur, "INSERT INTO enrichment.tmdb_identity (tconst, tmdb_id, resolution_state, resolved_at, media_type) "
         "VALUES %s ON CONFLICT (tconst) DO NOTHING", identity_rows,
     )
     psycopg2.extras.execute_values(
