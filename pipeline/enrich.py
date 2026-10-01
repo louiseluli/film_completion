@@ -202,6 +202,18 @@ def tmdb_tv_external_ids(tmdb_id: int) -> dict | None:
     return _tmdb_get(url, f"/tv/{tmdb_id}/external_ids")
 
 
+def tmdb_tv_detail_semantic(tmdb_id: int) -> dict | None:
+    """TV equivalent of tmdb_movie_detail_semantic -- base detail
+    fields (overview, tagline, genres, origin_country,
+    original_language: identical field names/shapes on a TMDB /tv/
+    response to /movie/) plus keywords and external_ids. TMDB's /tv/
+    keywords endpoint nests under "results" rather than movie's
+    "keywords" key -- callers must read detail["keywords"]["results"],
+    not ["keywords"]["keywords"]."""
+    url = f"https://api.themoviedb.org/3/tv/{tmdb_id}?append_to_response=keywords,external_ids"
+    return _tmdb_get(url, f"/tv/{tmdb_id} (semantic)")
+
+
 def tmdb_detail_for_media_type(tmdb_id: int, media_type: str) -> dict | None:
     """Routes to the correct detail endpoint for a resolved TMDB
     identity -- the single place every caller should go through
@@ -1640,11 +1652,27 @@ def enrich_title_semantic(
     tmdb_id = None
     detail = None
     detail_failed = False
+    media_type = None
     if find_result:
         movies = find_result.get("movie_results", [])
+        tv_matches = find_result.get("tv_results", []) if not movies else []
         if movies:
             tmdb_id = movies[0]["id"]
+            media_type = "movie"
             detail = tmdb_movie_detail_semantic(tmdb_id)
+            detail_failed = detail is None
+        elif tv_matches:
+            # Same movie_results-only bug class as resolve_title_tmdb_
+            # identity/enrich_title/enrich_title_full_detail, fixed the
+            # same way -- unlike those, this function's extracted
+            # fields (overview/tagline/genres/origin_country/original_
+            # language/external_ids) are identical in shape on a /tv/
+            # response, so full semantic TV support is real here, not
+            # a refusal. Only the keywords key differs (movie nests
+            # under "keywords", tv under "results").
+            tmdb_id = tv_matches[0]["id"]
+            media_type = "tv"
+            detail = tmdb_tv_detail_semantic(tmdb_id)
             detail_failed = detail is None
 
     if detail:
@@ -1654,7 +1682,8 @@ def enrich_title_semantic(
         origin_country = json.dumps(detail.get("origin_country", []))
         original_language = detail.get("original_language", "") or ""
         tmdb_genres_json = json.dumps([g["name"] for g in detail.get("genres", [])])
-        keywords = detail.get("keywords", {}).get("keywords", [])
+        keywords_key = "results" if media_type == "tv" else "keywords"
+        keywords = detail.get("keywords", {}).get(keywords_key, [])
         log.info("  TMDB (semantic): %d keywords stored.", len(keywords))
     elif find_failed or detail_failed:
         # Transport/API failure, not a genuine no-match — never durably
@@ -1674,11 +1703,16 @@ def enrich_title_semantic(
         wikidata_id = None
         keywords = []
 
+    try:
+        conn.execute("ALTER TABLE title_enrichment ADD COLUMN tmdb_media_type TEXT")
+    except sqlite3.OperationalError:
+        pass  # column already exists
+
     conn.execute(
         """INSERT INTO title_enrichment
                (tconst, tmdb_id, overview, tagline, tmdb_genres,
-                origin_country, original_language, wikidata_id, enriched_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                origin_country, original_language, wikidata_id, enriched_at, tmdb_media_type)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
            ON CONFLICT(tconst) DO UPDATE SET
                tmdb_id=excluded.tmdb_id,
                overview=excluded.overview,
@@ -1686,10 +1720,11 @@ def enrich_title_semantic(
                tmdb_genres=excluded.tmdb_genres,
                origin_country=excluded.origin_country,
                original_language=excluded.original_language,
-               wikidata_id=excluded.wikidata_id
+               wikidata_id=excluded.wikidata_id,
+               tmdb_media_type=excluded.tmdb_media_type
         """,
         (tconst, tmdb_id, overview, tagline, tmdb_genres_json,
-         origin_country, original_language, wikidata_id),
+         origin_country, original_language, wikidata_id, media_type),
     )
 
     if detail is not None:
@@ -1985,10 +2020,14 @@ class TmdbIdentityResult:
     tconst: str
     outcome: str
     tmdb_id: int | None
-    media_type: str | None = None   # 'movie' | 'tv' -- which TMDB id namespace tmdb_id belongs
-    # to. Movie and TV ids are separate spaces (a movie id 550 and a tv
-    # id 550 are unrelated) -- every downstream detail/credits/external-
-    # ids call MUST route on this, never assume /movie/.
+    media_type: str | None = None   # 'movie' | 'tv' | 'tv_episode' -- which TMDB id namespace
+    # tmdb_id belongs to. Movie and TV ids are separate spaces (a movie
+    # id 550 and a tv id 550 are unrelated) -- every downstream detail/
+    # credits/external-ids call MUST route on this, never assume /movie/.
+    episode_parent: dict | None = None   # {"show_id", "season_number", "episode_number"}
+    # when media_type == "tv_episode" -- /find's own tv_episode_results
+    # entries carry these directly, no extra request needed. None for
+    # every other media_type.
 
 
 def resolve_title_tmdb_identity(
@@ -2027,19 +2066,36 @@ def resolve_title_tmdb_identity(
         tmdb_attempt_state,
     )
 
-    try:
-        conn.execute("ALTER TABLE title_enrichment ADD COLUMN tmdb_media_type TEXT")
-    except sqlite3.OperationalError:
-        pass  # column already exists
+    for col, decl in (
+        ("tmdb_media_type", "TEXT"), ("tmdb_episode_show_id", "INTEGER"),
+        ("tmdb_episode_season_number", "INTEGER"), ("tmdb_episode_number", "INTEGER"),
+    ):
+        try:
+            conn.execute(f"ALTER TABLE title_enrichment ADD COLUMN {col} {decl}")
+        except sqlite3.OperationalError:
+            pass  # column already exists
 
     existing = conn.execute(
-        "SELECT tmdb_id, tmdb_media_type FROM title_enrichment WHERE tconst = ?", (tconst,)
+        "SELECT tmdb_id, tmdb_media_type, tmdb_episode_show_id, tmdb_episode_season_number, "
+        "tmdb_episode_number FROM title_enrichment WHERE tconst = ?", (tconst,)
     ).fetchone()
+
+    def _existing_episode_parent():
+        if existing["tmdb_episode_show_id"] is None:
+            return None
+        return {
+            "show_id": existing["tmdb_episode_show_id"],
+            "season_number": existing["tmdb_episode_season_number"],
+            "episode_number": existing["tmdb_episode_number"],
+        }
 
     if not force:
         state = tmdb_attempt_state(conn, tconst)
         if state == TMDB_MATCHED:
-            return TmdbIdentityResult(tconst, TMDB_IDENTITY_CACHED_MATCH, existing["tmdb_id"], existing["tmdb_media_type"])
+            return TmdbIdentityResult(
+                tconst, TMDB_IDENTITY_CACHED_MATCH, existing["tmdb_id"], existing["tmdb_media_type"],
+                _existing_episode_parent(),
+            )
         if state == TMDB_ATTEMPTED_NO_MATCH:
             return TmdbIdentityResult(tconst, TMDB_IDENTITY_CACHED_NO_MATCH, None)
 
@@ -2052,22 +2108,45 @@ def resolve_title_tmdb_identity(
     ):
         matches = find_result.get(result_key, [])
         if matches:
-            tmdb_id = matches[0]["id"]
+            match = matches[0]
+            tmdb_id = match["id"]
+            episode_parent = None
+            if media_type == "tv_episode":
+                # /find's own tv_episode_results entry already carries
+                # the parent show id plus season/episode number -- no
+                # extra request needed to preserve this relationship.
+                episode_parent = {
+                    "show_id": match.get("show_id"),
+                    "season_number": match.get("season_number"),
+                    "episode_number": match.get("episode_number"),
+                }
             conn.execute(
-                """INSERT INTO title_enrichment (tconst, tmdb_id, tmdb_media_type) VALUES (?, ?, ?)
+                """INSERT INTO title_enrichment
+                       (tconst, tmdb_id, tmdb_media_type, tmdb_episode_show_id,
+                        tmdb_episode_season_number, tmdb_episode_number)
+                   VALUES (?, ?, ?, ?, ?, ?)
                    ON CONFLICT(tconst) DO UPDATE SET tmdb_id=excluded.tmdb_id,
-                       tmdb_media_type=excluded.tmdb_media_type""",
-                (tconst, tmdb_id, media_type),
+                       tmdb_media_type=excluded.tmdb_media_type,
+                       tmdb_episode_show_id=excluded.tmdb_episode_show_id,
+                       tmdb_episode_season_number=excluded.tmdb_episode_season_number,
+                       tmdb_episode_number=excluded.tmdb_episode_number""",
+                (tconst, tmdb_id, media_type,
+                 episode_parent["show_id"] if episode_parent else None,
+                 episode_parent["season_number"] if episode_parent else None,
+                 episode_parent["episode_number"] if episode_parent else None),
             )
             conn.commit()
-            return TmdbIdentityResult(tconst, TMDB_IDENTITY_MATCHED, tmdb_id, media_type)
+            return TmdbIdentityResult(tconst, TMDB_IDENTITY_MATCHED, tmdb_id, media_type, episode_parent)
 
     # Genuine, successful empty response (across movie, tv, AND
     # tv_episode) — a real, verified absence, not a movie-only check.
     # Never overwrite an existing real tmdb_id with NULL — only durable
     # when creating a fresh row or confirming an already-NULL one.
     if existing is not None and existing["tmdb_id"] is not None:
-        return TmdbIdentityResult(tconst, TMDB_IDENTITY_CACHED_MATCH, existing["tmdb_id"], existing["tmdb_media_type"])
+        return TmdbIdentityResult(
+            tconst, TMDB_IDENTITY_CACHED_MATCH, existing["tmdb_id"], existing["tmdb_media_type"],
+            _existing_episode_parent(),
+        )
     conn.execute(
         """INSERT INTO title_enrichment (tconst, tmdb_id, tmdb_media_type) VALUES (?, NULL, NULL)
            ON CONFLICT(tconst) DO NOTHING""",

@@ -2240,6 +2240,43 @@ class TestEnrichTitleSemantic:
         )}
         assert kw == {"hero"}
 
+    def test_tv_result_is_fully_supported_not_refused(self, enrich_db):
+        """Unlike enrich_title_full_detail (movie-shaped extraction:
+        budget/revenue/release_dates, genuinely refuses TV) and
+        enrich_title (same movie-shaped extraction), this function's
+        fields are identical in shape on a TMDB /tv/ response -- real
+        TV support, not a refusal. Only the keywords key differs
+        (movie nests under "keywords", tv under "results")."""
+        tv_detail = {
+            "id": 4321,
+            "overview": "A gripping series.",
+            "tagline": "Every episode matters.",
+            "genres": [{"name": "Drama"}],
+            "origin_country": ["GB"],
+            "original_language": "en",
+            "external_ids": {"wikidata_id": "Q99999"},
+            "keywords": {"results": [{"id": 7, "name": "anthology"}]},
+        }
+        with (
+            mock.patch.object(enrich, "tmdb_find_by_imdb",
+                               return_value={"movie_results": [], "tv_results": [{"id": 4321}]}),
+            mock.patch.object(enrich, "tmdb_tv_detail_semantic", return_value=tv_detail) as m,
+        ):
+            result = enrich.enrich_title_semantic(enrich_db, "tt0000001")
+        m.assert_called_once_with(4321)
+        assert result["tmdb_id"] == 4321
+        assert result["matched"] is True
+        row = enrich_db.execute(
+            "SELECT * FROM title_enrichment WHERE tconst = ?", ("tt0000001",)
+        ).fetchone()
+        assert row["overview"] == "A gripping series."
+        assert row["wikidata_id"] == "Q99999"
+        assert row["tmdb_media_type"] == "tv"
+        kw = {r["keyword"] for r in enrich_db.execute(
+            "SELECT keyword FROM title_keywords WHERE tconst = ?", ("tt0000001",)
+        )}
+        assert kw == {"anthology"}
+
     def test_never_writes_media_or_detail_extras(self, enrich_db):
         with (
             mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_tmdb_find_result(999)),

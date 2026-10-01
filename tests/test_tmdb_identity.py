@@ -173,6 +173,31 @@ class TestMediaTypeAwareResolution:
         assert result.outcome == TMDB_IDENTITY_MATCHED
         assert result.media_type == "tv_episode"
 
+    def test_tv_episode_parent_show_season_and_number_are_preserved(self, db):
+        # /find's own tv_episode_results entry already carries the
+        # parent show id plus season/episode number -- no extra
+        # request needed, and it must not be lost.
+        episode_item = {"id": 777, "show_id": 42, "season_number": 3, "episode_number": 9}
+        with mock.patch.object(enrich, "tmdb_find_by_imdb",
+                                return_value={"movie_results": [], "tv_results": [], "tv_episode_results": [episode_item]}):
+            result = resolve_title_tmdb_identity(db, "tt0000001")
+        assert result.episode_parent == {"show_id": 42, "season_number": 3, "episode_number": 9}
+        row = db.execute(
+            "SELECT tmdb_episode_show_id, tmdb_episode_season_number, tmdb_episode_number "
+            "FROM title_enrichment WHERE tconst='tt0000001'"
+        ).fetchone()
+        assert (row["tmdb_episode_show_id"], row["tmdb_episode_season_number"], row["tmdb_episode_number"]) == (42, 3, 9)
+
+        # And it survives a cached re-read with zero API access.
+        with mock.patch.object(enrich, "tmdb_find_by_imdb", side_effect=AssertionError):
+            cached = resolve_title_tmdb_identity(db, "tt0000001")
+        assert cached.episode_parent == {"show_id": 42, "season_number": 3, "episode_number": 9}
+
+    def test_movie_match_has_no_episode_parent(self, db):
+        with mock.patch.object(enrich, "tmdb_find_by_imdb", return_value=_find_result(1)):
+            result = resolve_title_tmdb_identity(db, "tt0000001")
+        assert result.episode_parent is None
+
     def test_movie_result_still_takes_priority_and_tags_movie(self, db):
         with mock.patch.object(enrich, "tmdb_find_by_imdb",
                                 return_value={"movie_results": [{"id": 1}], "tv_results": [{"id": 2}]}):
