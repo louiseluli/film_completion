@@ -266,3 +266,52 @@ class TestBuildWatchedFeaturesReadsSettledEvidence:
             assert reason == "only_disputed_or_uncertain_evidence_no_settled_death"
         finally:
             self._cleanup(cur, build_id, snapshot_id, original_coverage_state, tconst="tt9000003")
+
+    def test_unresolved_cast_with_zero_evidence_is_unavailable_not_a_confirmed_zero(self, pg_conn):
+        # A title whose Cinemorgue coverage_state is 'processing_incomplete'
+        # (title_cinemorgue_status: 'incomplete_unresolved_people') has NOT
+        # had its own page fully checked -- the cast still isn't fully
+        # matched. Zero death_events rows here means "nothing found so
+        # far", not "checked everyone, found nothing": only a title whose
+        # own page reached 'matched_checked' (status 'complete' or
+        # 'page_matched_no_death_information') earns a genuine confirmed
+        # zero. This was a real bug (16 real watched titles affected),
+        # not just a wording issue -- verified directly against v5's
+        # persisted output before this fix.
+        cur = pg_conn.cursor()
+        build_id = "pytest-feature-build-unresolved-cast"
+        cur.execute("SELECT coverage_state FROM cinemorgue.title_snapshot_attempts WHERE tconst = 'tt9000004'")
+        original_coverage_state = cur.fetchone()[0]
+        try:
+            cur.execute(
+                "UPDATE cinemorgue.title_snapshot_attempts SET coverage_state = 'processing_incomplete' "
+                "WHERE tconst = 'tt9000004'",
+            )
+            pg_conn.commit()
+
+            build_watched_features(
+                pg_conn, build_id, sentence_model_name=MODEL_NAME,
+                sentence_model_revision="main", normalize_embeddings=True,
+            )
+            cur.execute(
+                "SELECT available, reason FROM features.coverage_masks WHERE build_id = %s "
+                "AND tconst = 'tt9000004' AND component = 'death_content_vector'", (build_id,),
+            )
+            available, reason = cur.fetchone()
+            assert available is False
+            assert reason == "cinemorgue_page_not_fully_checked_no_evidence_yet"
+            cur.execute(
+                "SELECT count(*) FROM features.title_vectors WHERE build_id = %s "
+                "AND tconst = 'tt9000004' AND component = 'death_content_vector'", (build_id,),
+            )
+            assert cur.fetchone()[0] == 0
+        finally:
+            cur.execute("DELETE FROM features.title_person_sets WHERE build_id = %s", (build_id,))
+            cur.execute("DELETE FROM features.coverage_masks WHERE build_id = %s", (build_id,))
+            cur.execute("DELETE FROM features.title_vectors WHERE build_id = %s", (build_id,))
+            cur.execute("DELETE FROM features.feature_builds WHERE build_id = %s", (build_id,))
+            cur.execute(
+                "UPDATE cinemorgue.title_snapshot_attempts SET coverage_state = %s WHERE tconst = 'tt9000004'",
+                (original_coverage_state,),
+            )
+            pg_conn.commit()

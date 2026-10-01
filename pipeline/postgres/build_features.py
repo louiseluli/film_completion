@@ -263,6 +263,20 @@ def build_watched_features(conn, build_id: str, *, sentence_model_name: str,
             "SELECT tconst FROM reporting.title_cinemorgue_status WHERE status NOT IN ('source_absent', 'not_checked')"
         )
         cm_matched = {r[0] for r in cur.fetchall()}
+        # Narrower than cm_matched: a title's own Cinemorgue page was
+        # FULLY processed (coverage_state='matched_checked' -- migration
+        # 031's 'complete'/'page_matched_no_death_information'), not
+        # merely 'incomplete_unresolved_people' (processing_incomplete
+        # or person_claims_only -- the title's own page was never fully
+        # checked, or never matched at all). Only this narrower set may
+        # ever produce a genuine confirmed-zero vector; a title whose
+        # own-page check isn't finished hasn't earned the right to claim
+        # "checked everyone, found nothing."
+        cur.execute(
+            "SELECT tconst FROM reporting.title_cinemorgue_status WHERE status IN "
+            "('complete', 'page_matched_no_death_information')"
+        )
+        cm_fully_checked = {r[0] for r in cur.fetchall()}
         cur.execute(
             "SELECT tconst, evidence_source_type FROM reporting.cinemorgue_feature_evidence "
             "WHERE evidence_class = 'settled_death'"
@@ -287,10 +301,18 @@ def build_watched_features(conn, build_id: str, *, sentence_model_name: str,
             if t in cm_matched:
                 if deaths_by_t.get(t):
                     add_vector(t, "death_content_vector", build_death_content_vector(deaths_by_t[t]))
-                elif t not in titles_with_any_evidence:
-                    # Genuinely zero claims for anyone -- a real,
-                    # checked absence.
+                elif t not in titles_with_any_evidence and t in cm_fully_checked:
+                    # Genuinely zero claims for anyone, AND the title's
+                    # own page was fully processed -- a real, checked
+                    # absence.
                     add_vector(t, "death_content_vector", build_death_content_vector([]))
+                elif t not in titles_with_any_evidence:
+                    # Zero claims so far, but the title's own page was
+                    # never fully checked (incomplete_unresolved_people:
+                    # processing_incomplete or person_claims_only) --
+                    # "nothing found yet" is not "checked, found
+                    # nothing." Unknown, not a confirmed zero.
+                    mark_unavailable(t, "death_content_vector", "cinemorgue_page_not_fully_checked_no_evidence_yet")
                 else:
                     # Real evidence exists (disputed/possible/
                     # uncertain/survives-only) but nothing settles to a
