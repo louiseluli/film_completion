@@ -79,10 +79,29 @@ def reconcile_tmdb(sconn, pcur, watched: list[str]) -> dict:
         "AND EXCLUDED.resolution_state = 'matched'",
         identity_rows,
     )
+    # DO UPDATE, not DO NOTHING: a title matched before its full detail
+    # was ever fetched (state B -- tmdb_id set, enriched_at NULL) gets a
+    # real, mostly-NULL placeholder row here the first time reconcile_tmdb
+    # runs for it. A DO NOTHING conflict target meant that once SQLite
+    # later completed a genuine full-detail fetch, the fresh row was
+    # silently dropped on every subsequent sync -- confirmed for real:
+    # 4 of 5 titles freshly detailed in the pending-movie batch never
+    # reached enrichment.tmdb_detail, since a stale all-NULL row already
+    # existed from an earlier identity-only sync. SQLite is authoritative
+    # here and its detail rows only ever improve (enrich_title_full_detail
+    # never regresses good data on a later failure), so an unconditional
+    # mirror is correct -- no guarded WHERE needed, unlike tmdb_identity's
+    # needs_reevaluation case.
     psycopg2.extras.execute_values(
         pcur, "INSERT INTO enrichment.tmdb_detail (tconst, overview, tagline, poster_path, backdrop_path, "
         "original_language, spoken_languages, origin_country, budget, revenue, vote_average, vote_count, "
-        "popularity, enriched_at) VALUES %s ON CONFLICT (tconst) DO NOTHING", detail_rows,
+        "popularity, enriched_at) VALUES %s ON CONFLICT (tconst) DO UPDATE SET "
+        "overview=EXCLUDED.overview, tagline=EXCLUDED.tagline, poster_path=EXCLUDED.poster_path, "
+        "backdrop_path=EXCLUDED.backdrop_path, original_language=EXCLUDED.original_language, "
+        "spoken_languages=EXCLUDED.spoken_languages, origin_country=EXCLUDED.origin_country, "
+        "budget=EXCLUDED.budget, revenue=EXCLUDED.revenue, vote_average=EXCLUDED.vote_average, "
+        "vote_count=EXCLUDED.vote_count, popularity=EXCLUDED.popularity, enriched_at=EXCLUDED.enriched_at",
+        detail_rows,
     )
     psycopg2.extras.execute_values(
         pcur, "INSERT INTO enrichment.tmdb_genres (tconst, genre) VALUES %s ON CONFLICT DO NOTHING", genre_rows,
@@ -105,9 +124,16 @@ def reconcile_wikidata(sconn, pcur, watched: list[str], wdid_by_tconst: dict[str
         f"SELECT tconst, status, completed_at FROM title_wikidata_full_attempts WHERE tconst IN ({ph})", watched,
     ).fetchall()
     facts_rows = [(t, wdid_by_tconst.get(t), status, completed_at) for t, status, completed_at in wfa_rows]
+    # Same unconditional-mirror fix as tmdb_detail above: SQLite's
+    # wikidata attempt state only ever advances, so a later real
+    # transition (e.g. not_applicable -> full_success_with_data once a
+    # wikidata_id is found) must actually land here.
     psycopg2.extras.execute_values(
         pcur, "INSERT INTO enrichment.wikidata_facts (tconst, wikidata_id, resolution_state, resolved_at) "
-        "VALUES %s ON CONFLICT (tconst) DO NOTHING", facts_rows,
+        "VALUES %s ON CONFLICT (tconst) DO UPDATE SET "
+        "wikidata_id=EXCLUDED.wikidata_id, resolution_state=EXCLUDED.resolution_state, "
+        "resolved_at=EXCLUDED.resolved_at",
+        facts_rows,
     )
     missing = sorted(set(watched) - {r[0] for r in wfa_rows})
 
@@ -142,9 +168,12 @@ def reconcile_ddd(sconn, pcur, watched: list[str]) -> dict:
     ddd_rows = sconn.execute(
         f"SELECT tconst, status, completed_at FROM title_ddd_attempts WHERE tconst IN ({ph})", watched,
     ).fetchall()
+    # Same unconditional-mirror fix as tmdb_detail/wikidata_facts.
     psycopg2.extras.execute_values(
         pcur, "INSERT INTO enrichment.ddd_content (tconst, resolution_state, resolved_at) VALUES %s "
-        "ON CONFLICT (tconst) DO NOTHING", ddd_rows,
+        "ON CONFLICT (tconst) DO UPDATE SET "
+        "resolution_state=EXCLUDED.resolution_state, resolved_at=EXCLUDED.resolved_at",
+        ddd_rows,
     )
     missing = sorted(set(watched) - {r[0] for r in ddd_rows})
 
