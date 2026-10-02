@@ -235,14 +235,18 @@ def _find_unwatched_candidates(
 
 
 def _load_watched_features(conn: sqlite3.Connection) -> dict[str, dict]:
-    """Load features for watched + enriched titles only (for taste profile)."""
-    enriched_set = {r[0] for r in conn.execute(
-        "SELECT tconst FROM title_enrichment"
-    ).fetchall()}
+    """Load features for watched titles only (for taste profile).
+
+    Every consumer of the returned dict (the recommendation section
+    builders below) only ever looks up tconsts drawn from the watched
+    set — loading the ~658K-row `title_enrichment` table on top of the
+    ~2.3K watched titles was pure dead weight (measured ~54-58s vs
+    ~0.6s), so it's deliberately not unioned in here.
+    """
     watched_set = {r[0] for r in conn.execute(
         "SELECT tconst FROM titles WHERE isWatched = 1"
     ).fetchall()}
-    return _load_features_for(conn, enriched_set | watched_set)
+    return _load_features_for(conn, watched_set)
 
 
 def _load_watched_set(conn: sqlite3.Connection) -> set[str]:
@@ -492,97 +496,84 @@ def _compute_match_reasons(
     candidate_features: dict,
     query_info: dict | None = None,
     candidate_info: dict | None = None,
+    weights: dict[str, float] | None = None,
 ) -> list[str]:
     """Generate human-readable match reasons for a similarity.
 
-    Returns up to 3 reasons sorted by relevance.
+    Driver reasons (genre/keyword/text/metadata/person/mood/quality/nn/
+    watch2vec) are ranked by their ACTUAL measured contribution to this
+    specific pair's score -- via scorers.ScorerRegistry.compute_breakdown,
+    the same per-component math the real score is built from -- not a
+    fixed per-type priority constant. A real, confirmed bug this fixes:
+    "mood"/"quality" previously got a flat 0.75/0.65 priority regardless
+    of `weights`, and "era"/"language" were ranked at 0.5/0.4 as if they
+    were scoring drivers even though no scorer for either exists at all
+    (RECOMMENDER_WEIGHTS/every preset only ever cover the 9 names
+    ScorerRegistry registers) -- so a film sharing only era+language,
+    with zero real driver contribution, could still out-rank genuine
+    drivers in the explanation. era/language are kept, since they're
+    real shared facts, but always listed after every real driver and
+    phrased as "Also:" context, never mixed into the same ranking.
+
+    Returns up to 3 reasons: real drivers first (by measured
+    contribution, descending), then non-driver context.
     """
-    reasons = []
+    if weights is None:
+        weights = RECOMMENDER_WEIGHTS
 
-    # Genre overlap
-    q_genres = set(query_info.get("genres", [])) if query_info else set()
-    c_genres = set(candidate_info.get("genres", [])) if candidate_info else set()
-    shared_genres = q_genres & c_genres
-    if shared_genres:
-        genres_str = ", ".join(sorted(shared_genres)[:3])
-        reasons.append(("genre", 0.9, f"Shared genres: {genres_str}"))
+    driver_reasons: list[tuple[float, str]] = []
+    breakdown = _scorer_registry.compute_breakdown(query_features, candidate_features, weights)
+    for entry in breakdown:
+        if not entry["available"] or not entry["countedInScore"] or entry["contribution"] <= 0:
+            continue
+        name, contribution = entry["name"], entry["contribution"]
+        if name == "genre":
+            q_genres = set(query_info.get("genres", [])) if query_info else set()
+            c_genres = set(candidate_info.get("genres", [])) if candidate_info else set()
+            shared = q_genres & c_genres
+            if shared:
+                driver_reasons.append((contribution, f"Shared genres: {', '.join(sorted(shared)[:3])}"))
+        elif name == "person":
+            q_persons = set(query_features.get("person_set", []))
+            c_persons = set(candidate_features.get("person_set", []))
+            shared = q_persons & c_persons
+            if shared:
+                driver_reasons.append((contribution, f"Shared cast/crew ({len(shared)} in common)"))
+        elif name == "text" and entry["similarity"] and entry["similarity"] > 0.5:
+            driver_reasons.append((contribution, "Similar themes and plot"))
+        elif name == "keyword" and entry["similarity"] and entry["similarity"] > 0.3:
+            driver_reasons.append((contribution, "Similar keywords"))
+        elif name == "mood" and entry["similarity"] and entry["similarity"] > 0.7:
+            driver_reasons.append((contribution, "Similar mood and tone"))
+        elif name == "quality":
+            from scorers import _from_blob
+            q_qv = _from_blob(query_features.get("quality_vector"))
+            c_qv = _from_blob(candidate_features.get("quality_vector"))
+            if q_qv is not None and c_qv is not None and len(q_qv) >= 12 and len(c_qv) >= 12:
+                if any(q_qv[6:11] > 0.5) and any(c_qv[6:11] > 0.5):
+                    driver_reasons.append((contribution, "Both critically acclaimed"))
+        elif name == "nn" and entry["similarity"] and entry["similarity"] > 0.7:
+            driver_reasons.append((contribution, "Similar learned content profile"))
+        elif name == "watch2vec" and entry["similarity"] and entry["similarity"] > 0.7:
+            driver_reasons.append((contribution, "Similar overall viewing pattern"))
 
-    # Shared cast/crew
-    q_persons = set(query_features.get("person_set", []))
-    c_persons = set(candidate_features.get("person_set", []))
-    shared_persons = q_persons & c_persons
-    if shared_persons:
-        reasons.append(("person", 0.8, f"Shared cast/crew ({len(shared_persons)} in common)"))
+    driver_reasons.sort(key=lambda x: x[0], reverse=True)
+    reasons = [text for _contribution, text in driver_reasons]
 
-    # Similar era
-    if query_info and candidate_info:
-        q_year = query_info.get("startYear")
-        c_year = candidate_info.get("startYear")
+    # Non-driver context: real shared facts, but no scorer for either
+    # exists in ScorerRegistry at any weight -- these can never have
+    # actually influenced the score, so they're never ranked alongside
+    # real drivers, only appended after, and phrased to read as context.
+    if len(reasons) < 3 and query_info and candidate_info:
+        q_year, c_year = query_info.get("startYear"), candidate_info.get("startYear")
         if q_year and c_year and abs(q_year - c_year) <= 5:
-            reasons.append(("era", 0.5, f"Same era ({c_year})"))
-
-    # Text/overview similarity
-    q_text = query_features.get("text_embedding")
-    c_text = candidate_features.get("text_embedding")
-    if q_text is not None and c_text is not None:
-        norm_q = np.linalg.norm(q_text)
-        norm_c = np.linalg.norm(c_text)
-        if norm_q > 0 and norm_c > 0:
-            text_sim = float(np.dot(q_text, c_text) / (norm_q * norm_c))
-            if text_sim > 0.5:
-                reasons.append(("theme", 0.7, "Similar themes and plot"))
-
-    # Keyword overlap
-    q_kw = query_features.get("keyword_vector")
-    c_kw = candidate_features.get("keyword_vector")
-    if q_kw is not None and c_kw is not None:
-        min_len = min(len(q_kw), len(c_kw))
-        if min_len > 0:
-            norm_q = np.linalg.norm(q_kw[:min_len])
-            norm_c = np.linalg.norm(c_kw[:min_len])
-            if norm_q > 0 and norm_c > 0:
-                kw_sim = float(np.dot(q_kw[:min_len], c_kw[:min_len]) / (norm_q * norm_c))
-                if kw_sim > 0.3:
-                    reasons.append(("keywords", 0.6, "Similar keywords"))
-
-    # Same language
-    if query_info and candidate_info:
-        q_lang = query_info.get("originalLanguage")
-        c_lang = candidate_info.get("originalLanguage")
+            reasons.append(f"Also: same era ({c_year})")
+    if len(reasons) < 3 and query_info and candidate_info:
+        q_lang, c_lang = query_info.get("originalLanguage"), candidate_info.get("originalLanguage")
         if q_lang and c_lang and q_lang == c_lang and q_lang != "en":
-            reasons.append(("language", 0.4, f"Same language ({c_lang})"))
+            reasons.append(f"Also: same language ({c_lang})")
 
-    # Mood similarity
-    q_mood = query_features.get("mood_vector")
-    c_mood = candidate_features.get("mood_vector")
-    if q_mood is not None and c_mood is not None:
-        from scorers import _from_blob
-        q_mv = _from_blob(q_mood) if isinstance(q_mood, bytes) else q_mood
-        c_mv = _from_blob(c_mood) if isinstance(c_mood, bytes) else c_mood
-        if q_mv is not None and c_mv is not None and len(q_mv) == len(c_mv):
-            norm_q = np.linalg.norm(q_mv)
-            norm_c = np.linalg.norm(c_mv)
-            if norm_q > 0 and norm_c > 0:
-                mood_sim = float(np.dot(q_mv, c_mv) / (norm_q * norm_c))
-                if mood_sim > 0.7:
-                    reasons.append(("mood", 0.75, "Similar mood and tone"))
-
-    # Both critically acclaimed
-    q_quality = query_features.get("quality_vector")
-    c_quality = candidate_features.get("quality_vector")
-    if q_quality is not None and c_quality is not None:
-        q_qv = _from_blob(q_quality) if isinstance(q_quality, bytes) else q_quality
-        c_qv = _from_blob(c_quality) if isinstance(c_quality, bytes) else c_quality
-        if q_qv is not None and c_qv is not None and len(q_qv) >= 12 and len(c_qv) >= 12:
-            # Check if both have award wins (indices 6-10 are win flags)
-            q_has_awards = any(q_qv[6:11] > 0.5)
-            c_has_awards = any(c_qv[6:11] > 0.5)
-            if q_has_awards and c_has_awards:
-                reasons.append(("quality", 0.65, "Both critically acclaimed"))
-
-    # Sort by relevance and return top 3
-    reasons.sort(key=lambda x: x[1], reverse=True)
-    return [r[2] for r in reasons[:3]]
+    return reasons[:3]
 
 
 # ── Public API ──────────────────────────────────────────
@@ -772,7 +763,7 @@ def get_similar(
     for t, score in reranked:
         info = title_info.get(t, {})
         cand_feat = all_features.get(t, {})
-        match_reasons = _compute_match_reasons(query_feat, cand_feat, query_info, info)
+        match_reasons = _compute_match_reasons(query_feat, cand_feat, query_info, info, weights)
         results.append({
             **info,
             "similarityScore": round(score, 4),
@@ -849,7 +840,7 @@ def get_personalised_recommendations(
             })
 
     # ── Section 2: "Directors you might like" ──
-    director_recs = _get_director_recommendations(conn, watched_features, watched, section_size)
+    director_recs = _get_director_recommendations(conn, watched, section_size)
     if director_recs:
         sections.append({
             "type": "directorsYouMightLike",
@@ -867,7 +858,7 @@ def get_personalised_recommendations(
         })
 
     # ── Section 4: "Expand your horizons" ──
-    horizon_recs = _get_horizon_expansion(conn, watched_features, watched, section_size)
+    horizon_recs = _get_horizon_expansion(conn, watched, section_size)
     if horizon_recs:
         sections.append({
             "type": "expandYourHorizons",
@@ -991,7 +982,7 @@ def _get_similar_to_anchor(
     for t, score in reranked:
         info = title_info.get(t, {})
         cand_feat = all_features.get(t, {})
-        match_reasons = _compute_match_reasons(anchor_feat, cand_feat, anchor_info, info)
+        match_reasons = _compute_match_reasons(anchor_feat, cand_feat, anchor_info, info, weights)
         results.append({
             **info,
             "similarityScore": round(score, 4),
@@ -1002,7 +993,6 @@ def _get_similar_to_anchor(
 
 def _get_director_recommendations(
     conn: sqlite3.Connection,
-    watched_features: dict,
     watched: set[str],
     n: int,
 ) -> list[dict]:
@@ -1180,7 +1170,6 @@ def _get_hidden_gems(
 
 def _get_horizon_expansion(
     conn: sqlite3.Connection,
-    watched_features: dict,
     watched: set[str],
     n: int,
 ) -> list[dict]:

@@ -720,6 +720,72 @@ class TestComputeMatchReasons:
         )
         assert len(reasons) <= 3
 
+    def test_ranks_by_measured_contribution_not_fixed_priority(self):
+        # Real bug this fixes: genre previously always got a flat 0.9
+        # priority and mood a flat 0.75, regardless of the weights
+        # actually in effect or how similar either component really is
+        # for this pair. Here genre gets a tiny weight and mood a large
+        # one, with both components at genuinely high similarity -- the
+        # old fixed-priority code would still rank "Shared genres" first
+        # every time; the real per-pair contribution must rank mood
+        # first instead, since its measured contribution is now larger.
+        genre_vec = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+        mood_vec = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+        query = {
+            "genre_vector": genre_vec, "mood_vector": mood_vec,
+            "keyword_vector": None, "text_embedding": None, "metadata_vector": None,
+            "nn_embedding": None, "watch2vec": None, "person_set": [],
+        }
+        candidate = dict(query)
+        weights = {"genre": 0.02, "mood": 0.90, "keyword": 0.02, "text": 0.02,
+                   "metadata": 0.02, "person": 0.02, "quality": 0.0, "nn": 0.0, "watch2vec": 0.0}
+        reasons = _compute_match_reasons(
+            query, candidate,
+            query_info={"genres": ["Horror"], "startYear": 2000},
+            candidate_info={"genres": ["Horror"], "startYear": 2000},
+            weights=weights,
+        )
+        assert reasons[0] == "Similar mood and tone"
+        assert "Shared genres: Horror" in reasons
+
+    def test_era_and_language_are_never_ranked_as_drivers(self):
+        # era/language have no scorer in ScorerRegistry at all -- no
+        # weight, under any preset, can ever make them a real ranking
+        # driver. They must appear only as trailing "Also:" context,
+        # never mixed into the ranked driver list, even when they are
+        # the ONLY thing two titles share.
+        query = {
+            "genre_vector": None, "mood_vector": None, "keyword_vector": None,
+            "text_embedding": None, "metadata_vector": None, "nn_embedding": None,
+            "watch2vec": None, "person_set": [],
+        }
+        candidate = dict(query)
+        reasons = _compute_match_reasons(
+            query, candidate,
+            query_info={"genres": [], "startYear": 2000, "originalLanguage": "fr"},
+            candidate_info={"genres": [], "startYear": 2001, "originalLanguage": "fr"},
+        )
+        assert all(r.startswith("Also:") for r in reasons)
+        assert any("era" in r for r in reasons)
+        assert any("language" in r for r in reasons)
+
+    def test_unavailable_component_never_produces_a_reason(self):
+        # A component the build manifest marked unavailable must never
+        # be silently scored as 0-similarity-but-still-a-driver, or
+        # surfaced as a reason at all.
+        query = {"genre_vector": np.array([1.0, 0.0], dtype=np.float32), "mood_vector": None,
+                 "keyword_vector": None, "text_embedding": None, "metadata_vector": None,
+                 "nn_embedding": None, "watch2vec": None, "person_set": []}
+        candidate = {"genre_vector": np.array([1.0, 0.0], dtype=np.float32), "mood_vector": None,
+                     "keyword_vector": None, "text_embedding": None, "metadata_vector": None,
+                     "nn_embedding": None, "watch2vec": None, "person_set": []}
+        reasons = _compute_match_reasons(
+            query, candidate,
+            query_info={"genres": ["Horror"]}, candidate_info={"genres": ["Horror"]},
+            weights={"genre": 1.0},
+        )
+        assert reasons == ["Shared genres: Horror"]
+
 
 class TestHorizonExpansionUsesEffectiveGenres:
     """R3-2B controller gate section 13: _get_horizon_expansion's
@@ -776,7 +842,7 @@ class TestHorizonExpansionUsesEffectiveGenres:
 
     def test_finds_candidate_via_tmdb_only_effective_genre(self, horizon_db):
         watched = {"tt0000001", "tt0000002", "tt0000900"}
-        results = _get_horizon_expansion(horizon_db, {}, watched, n=10)
+        results = _get_horizon_expansion(horizon_db, watched, n=10)
         tconsts = {r["tconst"] for r in results}
         assert "tt0000901" in tconsts, (
             "candidate's raw titles.genres never contains 'War' — only "
@@ -807,7 +873,7 @@ class TestHorizonExpansionUsesEffectiveGenres:
         horizon_db.commit()
 
         watched = {"tt0000001", "tt0000002", "tt0000900"}
-        results = _get_horizon_expansion(horizon_db, {}, watched, n=10)
+        results = _get_horizon_expansion(horizon_db, watched, n=10)
         tconsts = {r["tconst"] for r in results}
         assert "tt0000902" not in tconsts
 
@@ -865,7 +931,7 @@ class TestHorizonExpansionWatchedSideUsesEffectiveGenres:
         in_memory_db.commit()
 
         watched = {"tt0000001", "tt0000002", "tt0000910"}
-        results = _get_horizon_expansion(in_memory_db, {}, watched, n=10)
+        results = _get_horizon_expansion(in_memory_db, watched, n=10)
         tconsts = {r["tconst"] for r in results}
         assert "tt0000911" in tconsts, (
             "War is only present via title_genres on the watched title "
@@ -911,7 +977,7 @@ class TestHorizonExpansionWatchedSideUsesEffectiveGenres:
         in_memory_db.commit()
 
         watched = {"tt0000001", "tt0000002", "tt0000920", "tt0000921", "tt0000922"}
-        results = _get_horizon_expansion(in_memory_db, {}, watched, n=10)
+        results = _get_horizon_expansion(in_memory_db, watched, n=10)
         tconsts = {r["tconst"] for r in results}
         assert "tt0000923" not in tconsts, (
             "War was effectively watched 3 times (via title_genres) and "
