@@ -84,31 +84,40 @@ def select_shortlist(cur, build_id: str, n: int = 12, n_preselect: int = 6) -> d
     pool = build_candidate_pool(cur, build_id)
     pool_by_tconst = {p["tconst"]: p for p in pool}
 
-    buckets: dict[tuple, list[str]] = {}
+    # Decade is the OUTER round-robin key, genre/coverage only break
+    # ties WITHIN a decade -- the real spread this function exists for
+    # is across decades, and a flat (decade, genre, coverage) key let
+    # the many genre sub-buckets of the earliest decades alone fill
+    # every slot in a single pass before later decades were ever
+    # reached (a real bug: the shortlist came back as 12 films all
+    # from 1913-1939). One bucket per decade, each internally ordered
+    # by (primary genre, coverage level, tconst), fixes this.
+    decade_buckets: dict[object, list[str]] = {}
     for p in pool:
-        primary_genre = p["genres"][0] if p["genres"] else None
-        key = (p["decade"], primary_genre, p["coverage_level"])
-        buckets.setdefault(key, []).append(p["tconst"])
-    for key in buckets:
-        buckets[key].sort()
+        decade_buckets.setdefault(p["decade"], []).append(p["tconst"])
+    for decade, tconsts in decade_buckets.items():
+        decade_buckets[decade] = sorted(
+            tconsts,
+            key=lambda t: (pool_by_tconst[t]["genres"][0] if pool_by_tconst[t]["genres"] else "", pool_by_tconst[t]["coverage_level"], t),
+        )
 
-    bucket_keys = sorted(buckets.keys(), key=lambda k: (k[0] or 0, str(k[1]), k[2]))
+    decade_keys = sorted(decade_buckets.keys(), key=lambda d: d if d is not None else -1)
     selected: list[str] = []
     seen_directors: set[str] = set()
-    round_robin_idx = {k: 0 for k in bucket_keys}
-    while len(selected) < n and any(round_robin_idx[k] < len(buckets[k]) for k in bucket_keys):
-        for k in bucket_keys:
+    round_robin_idx = {d: 0 for d in decade_keys}
+    while len(selected) < n and any(round_robin_idx[d] < len(decade_buckets[d]) for d in decade_keys):
+        for d in decade_keys:
             if len(selected) >= n:
                 break
-            idx = round_robin_idx[k]
-            if idx >= len(buckets[k]):
+            idx = round_robin_idx[d]
+            if idx >= len(decade_buckets[d]):
                 continue
-            candidate = buckets[k][idx]
-            round_robin_idx[k] += 1
+            candidate = decade_buckets[d][idx]
+            round_robin_idx[d] += 1
             candidate_directors = set(pool_by_tconst[candidate]["directors"])
             # Prefer not to repeat a director already in the shortlist,
-            # but don't block entirely if that's all a bucket has left.
-            if candidate_directors & seen_directors and idx + 1 < len(buckets[k]):
+            # but don't block entirely if that's all a decade has left.
+            if candidate_directors & seen_directors and idx + 1 < len(decade_buckets[d]):
                 continue
             selected.append(candidate)
             seen_directors |= candidate_directors

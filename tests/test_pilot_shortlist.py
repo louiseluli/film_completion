@@ -65,6 +65,25 @@ class TestPilotShortlist:
         finally:
             self._cleanup(cur)
 
+    def test_shortlist_spans_multiple_decades_not_just_the_earliest(self, pg_conn):
+        # Real bug: a flat (decade, genre, coverage) bucket key let the
+        # many genre sub-buckets of the earliest decades alone fill
+        # every slot before later decades were ever reached. The
+        # fixture spans 1968-2020 across 6 titles; a 6-item shortlist
+        # must include more than just the oldest one or two decades.
+        cur = pg_conn.cursor()
+        self._seed(cur)
+        try:
+            result = select_shortlist(cur, BUILD_ID, n=6, n_preselect=3)
+            decades = set()
+            for item in result["shortlist"]:
+                cur.execute("SELECT start_year FROM core.titles WHERE tconst=%s", (item["tconst"],))
+                year = cur.fetchone()[0]
+                decades.add((year // 10) * 10)
+            assert len(decades) >= 4
+        finally:
+            self._cleanup(cur)
+
     def test_titles_missing_quality_coverage_are_excluded(self, pg_conn):
         cur = pg_conn.cursor()
         self._seed(cur)

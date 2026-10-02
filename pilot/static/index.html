@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Film Completion -- Recommendation Pilot</title>
+<style>
+  :root {
+    --bg: #15171c; --panel: #1d2028; --panel2: #242833; --border: #323847;
+    --text: #e8eaf0; --muted: #8b93a7; --accent: #6c8cff; --accent2: #3dd9b0;
+    --warn: #e0a640; --bad: #e0617a;
+  }
+  * { box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, Helvetica, Arial, sans-serif;
+         margin: 0; padding: 0 16px 60px; }
+  h1 { font-size: 1.3rem; margin: 20px 0 4px; }
+  .banner { background: #2a2416; border: 1px solid var(--warn); color: var(--warn); padding: 8px 14px;
+             border-radius: 6px; font-size: 0.85rem; margin-bottom: 18px; }
+  .section { max-width: 1100px; margin: 0 auto 36px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+  .card.preselected { border-color: var(--accent); }
+  .card h3 { margin: 0 0 4px; font-size: 0.95rem; }
+  .meta { color: var(--muted); font-size: 0.78rem; margin-bottom: 6px; }
+  .tag { display: inline-block; background: var(--panel2); border-radius: 4px; padding: 1px 6px;
+         margin: 1px 2px 1px 0; font-size: 0.72rem; color: var(--muted); }
+  .tag.src-wikidata { border: 1px solid #7a6bd6; color: #b7acf0; }
+  .tag.src-tmdb { border: 1px solid #2fa6c9; color: #8fd4ec; }
+  button { background: var(--accent); color: #0b0d12; border: none; border-radius: 6px; padding: 6px 12px;
+           font-size: 0.85rem; cursor: pointer; font-weight: 600; }
+  button.secondary { background: var(--panel2); color: var(--text); border: 1px solid var(--border); }
+  button:disabled { opacity: 0.4; cursor: default; }
+  label.pick { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted); cursor: pointer; }
+  .anchor-block { background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+                  padding: 16px; margin-bottom: 20px; }
+  .rec-list { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+  .rec-card { background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; }
+  .rec-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .score { color: var(--accent2); font-weight: 700; font-size: 0.85rem; }
+  .explain { font-size: 0.85rem; margin: 6px 0; }
+  details { margin-top: 6px; font-size: 0.78rem; color: var(--muted); }
+  summary { cursor: pointer; color: var(--accent); }
+  table.contrib { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  table.contrib td { border-top: 1px solid var(--border); padding: 3px 4px; }
+  .na { color: var(--muted); font-style: italic; }
+  .cinemorgue { margin-top: 6px; font-size: 0.78rem; }
+  .cinemorgue .reveal-btn { font-size: 0.72rem; padding: 3px 8px; margin-left: 6px; }
+  .death-box { background: #26161a; border: 1px solid var(--bad); border-radius: 6px; padding: 6px 10px;
+               margin-top: 4px; font-size: 0.78rem; }
+  .reactions { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .reactions button.active { outline: 2px solid var(--accent2); }
+  .reactions input[type=text] { flex: 1; min-width: 160px; background: var(--panel); border: 1px solid var(--border);
+                                  color: var(--text); border-radius: 4px; padding: 5px 8px; font-size: 0.78rem; }
+  .pool-note { font-size: 0.78rem; color: var(--muted); margin-bottom: 8px; }
+  .loading { color: var(--muted); font-size: 0.85rem; }
+</style>
+</head>
+<body>
+<h1>Film Completion -- Recommendation Pilot</h1>
+<div class="banner">
+  Read-only pilot. Watched-only candidate pool: every title below is a film you've already watched --
+  this measures similarity among them, it is not a "films to watch next" list.
+</div>
+
+<div class="section">
+  <h2>Shortlist (choose up to ~6 anchors)</h2>
+  <div class="pool-note">12 watched titles spanning decade, genre, director, and enrichment coverage. Six are preselected below using a fixed, deterministic rule (first items in diversity order) -- this is not a guess at preference.</div>
+  <div id="shortlist" class="cards"><div class="loading">Loading shortlist...</div></div>
+  <div style="margin-top: 12px;">
+    <button id="show-recs">Show recommendations for selected anchors</button>
+  </div>
+</div>
+
+<div id="anchors" class="section"></div>
+
+<template id="tpl-shortlist-card">
+  <div class="card">
+    <label class="pick"><input type="checkbox"> <h3 class="t"></h3></label>
+    <div class="meta y"></div>
+    <div class="genres"></div>
+    <div class="meta cov"></div>
+  </div>
+</template>
+
+<script>
+const state = { shortlist: null, selected: new Set(), reactions: {} };
+
+async function loadShortlist() {
+  const res = await fetch('/api/shortlist');
+  const data = await res.json();
+  state.shortlist = data;
+  state.selected = new Set(data.preselected_tconsts);
+  renderShortlist();
+}
+
+function renderShortlist() {
+  const el = document.getElementById('shortlist');
+  el.innerHTML = '';
+  for (const film of state.shortlist.shortlist) {
+    const tpl = document.getElementById('tpl-shortlist-card').content.cloneNode(true);
+    const card = tpl.querySelector('.card');
+    const checked = state.selected.has(film.tconst);
+    if (checked) card.classList.add('preselected');
+    const cb = tpl.querySelector('input');
+    cb.checked = checked;
+    cb.addEventListener('change', () => {
+      if (cb.checked) state.selected.add(film.tconst); else state.selected.delete(film.tconst);
+      card.classList.toggle('preselected', cb.checked);
+    });
+    tpl.querySelector('.t').textContent = film.primary_title;
+    tpl.querySelector('.y').textContent = (film.start_year || '?') + (film.directors.length ? ' -- ' + film.directors.join(', ') : '');
+    tpl.querySelector('.genres').innerHTML = film.genres.map(g => `<span class="tag">${g}</span>`).join('');
+    tpl.querySelector('.cov').textContent = 'enrichment coverage: ' + film.coverage_level;
+    el.appendChild(tpl);
+  }
+}
+
+function fmtScore(s) { return s === null || s === undefined ? '<span class="na">n/a</span>' : s.toFixed(3); }
+
+function renderCinemorgue(tconst, cm) {
+  const statusLabel = {
+    complete: 'checked, settled evidence recorded',
+    page_matched_no_death_information: 'checked, no death info documented',
+    incomplete_unresolved_people: 'partially checked -- cast identity incomplete',
+    manual_review: 'disputed evidence -- held for review',
+    source_absent: 'no Cinemorgue page found for this title',
+    not_checked: 'never checked',
+  }[cm.status] || cm.status;
+  const id = 'cm-' + tconst;
+  let html = `<div class="cinemorgue"><strong>Cinemorgue:</strong> ${statusLabel}`;
+  if (cm.death_data_available) {
+    html += ` <button class="secondary reveal-btn" onclick="revealDeaths('${tconst}', '${id}')">Reveal death details</button>`;
+    html += `<div id="${id}" style="display:none"></div>`;
+  } else {
+    html += ` <span class="na">(death info unavailable: ${cm.unavailable_reason || 'unknown'})</span>`;
+  }
+  html += `</div>`;
+  return html;
+}
+
+async function revealDeaths(tconst, elId) {
+  const res = await fetch(`/api/title/${tconst}/deaths`);
+  const d = await res.json();
+  const el = document.getElementById(elId);
+  if (!d.available) {
+    el.innerHTML = `<div class="death-box">Unavailable: ${d.reason}</div>`;
+  } else {
+    el.innerHTML = `<div class="death-box">Settled deaths: ${d.total_deaths} total `
+      + `(male ${d.male}, female ${d.female}, unknown sex ${d.unknown_sex}; `
+      + `${d.film_sourced} from the film page, ${d.artist_sourced} from actor pages)</div>`;
+  }
+  el.style.display = 'block';
+}
+
+function renderContribTable(scores) {
+  const labels = {
+    imdb_genre_vector: 'IMDb genres', extended_genre_vector: 'TMDB/Wikidata genres',
+    theme_vector: 'Wikidata themes', combined_text_embedding: 'plot/overview text',
+    enrichment_keyword_vector: 'TMDB keywords', language_vector: 'original language',
+    country_vector: 'origin country', era_vector: 'decade', mood_content_vector: 'DDD content topics',
+    quality_vector: 'ratings/popularity', metadata_vector: 'runtime/title type',
+  };
+  let rows = '';
+  for (const [k, v] of Object.entries(scores)) {
+    rows += `<tr><td>${labels[k] || k}</td><td>${fmtScore(v)}</td></tr>`;
+  }
+  return `<table class="contrib">${rows}</table>`;
+}
+
+async function getReaction(tconst) {
+  const res = await fetch(`/api/reaction/${tconst}`);
+  return await res.json();
+}
+
+async function saveReaction(tconst, label, note) {
+  await fetch(`/api/reaction/${tconst}`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({label, note}),
+  });
+}
+
+function renderReactionBlock(tconst, current) {
+  const labels = [['loved_it','Loved it'],['liked_it','Liked it'],['mixed','Mixed'],['didnt_like_it',"Didn't like it"]];
+  const activeLabel = current ? current.label : null;
+  const noteVal = current && current.note ? current.note : '';
+  let html = `<div class="reactions" data-tconst="${tconst}">`;
+  for (const [val, text] of labels) {
+    html += `<button class="secondary rxn-btn ${val===activeLabel?'active':''}" data-label="${val}">${text}</button>`;
+  }
+  html += `<button class="secondary rxn-clear">Clear</button>`;
+  html += `<input type="text" class="rxn-note" placeholder="optional note" value="${noteVal.replace(/"/g,'&quot;')}">`;
+  html += `</div>`;
+  return html;
+}
+
+function wireReactionBlock(container, tconst) {
+  const block = container.querySelector(`.reactions[data-tconst="${tconst}"]`);
+  const noteInput = block.querySelector('.rxn-note');
+  block.querySelectorAll('.rxn-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      block.querySelectorAll('.rxn-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      await saveReaction(tconst, btn.dataset.label, noteInput.value || null);
+    });
+  });
+  block.querySelector('.rxn-clear').addEventListener('click', async () => {
+    block.querySelectorAll('.rxn-btn').forEach(b => b.classList.remove('active'));
+    noteInput.value = '';
+    await saveReaction(tconst, null, null);
+  });
+  noteInput.addEventListener('blur', async () => {
+    const active = block.querySelector('.rxn-btn.active');
+    await saveReaction(tconst, active ? active.dataset.label : null, noteInput.value || null);
+  });
+}
+
+async function renderAnchor(tconst) {
+  const container = document.getElementById('anchors');
+  const block = document.createElement('div');
+  block.className = 'anchor-block';
+  block.innerHTML = `<div class="loading">Loading recommendations for ${tconst}...</div>`;
+  container.appendChild(block);
+
+  const res = await fetch(`/api/recommendations/${tconst}?top_n=10`);
+  const data = await res.json();
+  const anchor = data.anchor;
+  const anchorReaction = await getReaction(tconst);
+
+  let html = `<h2>${anchor.primary_title} (${anchor.start_year || '?'})</h2>`;
+  html += `<div class="meta">IMDb genres: ${anchor.imdb_genres.join(', ') || 'none recorded'} -- `
+        + `Directors: ${anchor.directors.map(d=>d.name).join(', ') || 'unknown'}</div>`;
+  html += `<div class="meta">Extended: ${anchor.extended_genres.map(g=>`<span class="tag src-${g.source}">${g.label} (${g.source})</span>`).join(' ')} `
+        + `${anchor.themes.map(t=>`<span class="tag src-wikidata">${t.label} (theme)</span>`).join(' ')}</div>`;
+  html += renderCinemorgue(tconst, anchor.cinemorgue);
+  html += `<div style="margin-top:8px"><strong>Your reaction to this film:</strong></div>`;
+  html += renderReactionBlock(tconst, anchorReaction.reaction);
+  html += `<div class="pool-note" style="margin-top:10px">${data.candidate_pool_note}</div>`;
+  html += `<div class="rec-list">`;
+  for (const r of data.results) {
+    const d = r.display;
+    html += `<div class="rec-card">`;
+    html += `<div class="rec-head"><strong>${d.primary_title} (${d.start_year || '?'})</strong><span class="score">score ${r.score.toFixed(3)} (${r.n_components_used} components)</span></div>`;
+    html += `<div class="meta">IMDb genres: ${d.imdb_genres.join(', ') || 'none'} -- Directors: ${d.directors.map(x=>x.name).join(', ') || 'unknown'}</div>`;
+    html += `<div class="explain">${r.explanation}</div>`;
+    html += renderCinemorgue(r.tconst, d.cinemorgue);
+    html += `<details><summary>Component contributions &amp; coverage</summary>${renderContribTable(r.component_scores)}</details>`;
+    html += `<div style="margin-top:6px"><strong>Your reaction:</strong></div>`;
+    html += renderReactionBlock(r.tconst, (await getReaction(r.tconst)).reaction);
+    html += `</div>`;
+  }
+  html += `</div>`;
+  block.innerHTML = html;
+  wireReactionBlock(block, tconst);
+  for (const r of data.results) wireReactionBlock(block, r.tconst);
+}
+
+document.getElementById('show-recs').addEventListener('click', async () => {
+  document.getElementById('anchors').innerHTML = '';
+  for (const tconst of state.selected) {
+    await renderAnchor(tconst);
+  }
+});
+
+loadShortlist();
+</script>
+</body>
+</html>
