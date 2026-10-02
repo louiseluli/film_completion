@@ -181,6 +181,7 @@ def api_recommendations(tconst: str, top_n: int = 10, status: str = UNWATCHED):
                 "tconst": r["tconst"], "display": display,
                 "score": r["score"], "n_components_used": r["n_components_used"],
                 "component_scores": r["component_scores"],
+                "component_breakdown": r["component_breakdown"],
                 "explanation": r["explanation"], "ranking_drivers": r["ranking_drivers"],
                 "supporting_context": r["supporting_context"], "shared": r["shared"],
             })
@@ -229,10 +230,13 @@ def api_save_reaction(tconst: str, body: ReactionIn):
 
 @app.get("/api/search/titles")
 def api_search_titles(q: str, limit: int = 20):
-    """Find any watched title by name -- the manual death/survival
+    """Find any title in core.titles by name, regardless of watched
+    status or the Candidate pool selector -- the manual death/survival
     editor (and anything else that needs a specific film) must not be
     limited to whatever the current shortlist/recommendation view
-    happens to be showing; all 2,358 watched titles are reachable."""
+    happens to be showing. Today core.titles is exactly the watched
+    cohort; once checkpoint A2 imports unwatched candidates they
+    become searchable here too, with no code change needed."""
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute(

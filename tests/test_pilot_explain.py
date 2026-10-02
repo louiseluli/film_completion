@@ -94,7 +94,7 @@ class TestSharedFeatures:
             )
             cur.connection.commit()
             result = build_explanation(cur, ANCHOR, CANDIDATE, component_scores)
-            assert result["ranking_drivers"][0]["score"] == 0.95
+            assert result["ranking_drivers"][0]["raw_similarity"] == 0.95
             assert "Isolation" in result["ranking_drivers"][0]["label"]
         finally:
             cur.execute("DELETE FROM enrichment.wikidata_themes WHERE tconst = ANY(%s)", ([ANCHOR, CANDIDATE],))
@@ -119,3 +119,47 @@ class TestSharedFeatures:
         }
         text = explanation_text(shared)
         assert "no single standout" in text
+
+    def test_non_discrete_components_can_still_be_named_drivers(self, pg_conn):
+        # Regression for the Camille gap: country/quality/text/mood/
+        # metadata/extended-genre must be able to out-rank genre as the
+        # stated driver when they are the real top contributor -- not
+        # just the 5 legacy fact-based components (genre/theme/keyword/
+        # era/language).
+        cur = pg_conn.cursor()
+        self._seed(cur)
+        try:
+            component_scores = {
+                "imdb_genre_vector": 0.1, "extended_genre_vector": None, "theme_vector": None,
+                "combined_text_embedding": None, "enrichment_keyword_vector": None,
+                "language_vector": None, "country_vector": None, "era_vector": None,
+                "mood_content_vector": None, "quality_vector": 0.97, "metadata_vector": None,
+            }
+            result = build_explanation(cur, ANCHOR, CANDIDATE, component_scores)
+            assert result["ranking_drivers"][0]["raw_similarity"] == 0.97
+            assert "rating" in result["ranking_drivers"][0]["label"].lower() or \
+                "popularity" in result["ranking_drivers"][0]["label"].lower()
+            # Honest framing: must never claim equal critical acclaim
+            # from a numeric rating/popularity similarity alone.
+            assert "equally acclaimed" not in result["explanation"].lower()
+        finally:
+            self._cleanup(cur)
+
+    def test_contributions_reconstruct_overall_score(self, pg_conn):
+        from pilot.similarity import overall_similarity
+
+        cur = pg_conn.cursor()
+        self._seed(cur)
+        try:
+            component_scores = {
+                "imdb_genre_vector": 0.8, "extended_genre_vector": 0.6, "theme_vector": None,
+                "combined_text_embedding": 0.4, "enrichment_keyword_vector": None,
+                "language_vector": 1.0, "country_vector": 0.5, "era_vector": None,
+                "mood_content_vector": None, "quality_vector": 0.2, "metadata_vector": 0.9,
+            }
+            expected_score, _n_used = overall_similarity(component_scores)
+            result = build_explanation(cur, ANCHOR, CANDIDATE, component_scores)
+            total_contribution = sum(entry["contribution"] for entry in result["component_breakdown"])
+            assert abs(total_contribution - expected_score) < 1e-3
+        finally:
+            self._cleanup(cur)

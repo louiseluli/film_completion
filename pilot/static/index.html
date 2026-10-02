@@ -91,30 +91,29 @@
 </head>
 <body>
 <h1>Film Completion -- Recommendation Pilot</h1>
-<div class="banner">
-  Read-only recommendations, watched-only candidate pool: every title below is a film you've already watched --
-  similarity is measured among them, this is not a "films to watch next" list. Manual death/survival
-  observations are editable and are never used in recommendation scoring.
-</div>
-
-<div class="section">
-  <h2>Find a watched film</h2>
-  <div class="pool-note">Any of the 2,358 watched titles -- not just the shortlist below -- for adding or correcting death/survival information.</div>
-  <div class="find-film">
-    <input type="text" id="find-film-input" placeholder="Search by title...">
-    <button id="find-film-btn">Search</button>
-  </div>
-  <div id="find-film-results" class="find-results"></div>
+<div class="banner" id="pool-banner">
+  Read-only recommendations. The Candidate pool selector below controls what each anchor is compared against --
+  it defaults to Unwatched. Manual death/survival observations are editable and are never used in recommendation scoring.
 </div>
 
 <div class="section">
   <h2>Candidate pool</h2>
-  <div class="pool-note">Applies to every recommendation below, and to Find-a-film and the shortlist's own recommendation runs alike. Changing this re-queries from scratch -- the selector is applied before ranking, not as a filter on top of it.</div>
+  <div class="pool-note">Controls what recommendations are ranked against, for every anchor below -- not the title search in "Find a film" underneath, which always searches every title in the database regardless of this selector. Changing this re-queries from scratch -- the selector is applied before ranking, not as a filter on top of it.</div>
   <div class="find-film" role="radiogroup" aria-label="Candidate pool">
     <label class="pick"><input type="radio" name="pool-status" value="unwatched" checked> Unwatched</label>
     <label class="pick"><input type="radio" name="pool-status" value="watched"> Watched</label>
     <label class="pick"><input type="radio" name="pool-status" value="all"> All</label>
   </div>
+</div>
+
+<div class="section">
+  <h2>Find a film</h2>
+  <div class="pool-note">Searches every title in the database (today, that's the full watched cohort; once unwatched candidates are imported they're searchable here too) -- independent of the Candidate pool selector above. Use this to open any film's page, e.g. to add or correct death/survival information.</div>
+  <div class="find-film">
+    <input type="text" id="find-film-input" placeholder="Search by title...">
+    <button id="find-film-btn">Search</button>
+  </div>
+  <div id="find-film-results" class="find-results"></div>
 </div>
 
 <div class="section">
@@ -141,8 +140,19 @@
 <script>
 const state = { shortlist: null, selected: new Set(), reactions: {}, poolStatus: 'unwatched' };
 
+const POOL_BANNER_TEXT = {
+  unwatched: 'Candidate pool: Unwatched. Recommendations below are films you have NOT watched, ranked by similarity to each anchor.',
+  watched: 'Candidate pool: Watched. Recommendations below are films you HAVE watched, ranked by similarity to each anchor -- not a "what to watch next" list.',
+  all: 'Candidate pool: All. Recommendations below are ranked across watched and unwatched films together.',
+};
+function updatePoolBanner() {
+  document.getElementById('pool-banner').textContent =
+    POOL_BANNER_TEXT[state.poolStatus] + ' Manual death/survival observations are editable and are never used in recommendation scoring.';
+}
+updatePoolBanner();
+
 document.querySelectorAll('input[name="pool-status"]').forEach(el => {
-  el.addEventListener('change', () => { state.poolStatus = el.value; });
+  el.addEventListener('change', () => { state.poolStatus = el.value; updatePoolBanner(); });
 });
 
 async function loadShortlist() {
@@ -396,19 +406,21 @@ async function revealDeaths(tconst, elId) {
   el.style.display = 'block';
 }
 
-function renderContribTable(scores) {
-  const labels = {
-    imdb_genre_vector: 'IMDb genres', extended_genre_vector: 'TMDB/Wikidata genres',
-    theme_vector: 'Wikidata themes', combined_text_embedding: 'plot/overview text',
-    enrichment_keyword_vector: 'TMDB keywords', language_vector: 'original language',
-    country_vector: 'origin country', era_vector: 'decade', mood_content_vector: 'DDD content topics',
-    quality_vector: 'ratings/popularity', metadata_vector: 'runtime/title type',
-  };
+function renderContribTable(breakdown) {
+  // Raw similarity, effective weight, and contribution are shown as
+  // separate columns -- these are the real per-component numbers the
+  // ranking used (contribution = similarity * effective_weight,
+  // summed across every row this reconstructs the overall score), not
+  // a re-derived or illustrative approximation.
+  const sorted = [...breakdown].sort((a, b) => b.contribution - a.contribution);
   let rows = '';
-  for (const [k, v] of Object.entries(scores)) {
-    rows += `<tr><td>${labels[k] || k}</td><td>${fmtScore(v)}</td></tr>`;
+  for (const c of sorted) {
+    rows += `<tr><td>${c.label}</td>`
+          + `<td>${c.available ? fmtScore(c.raw_similarity) : 'unavailable'}</td>`
+          + `<td>${c.available ? c.effective_weight.toFixed(3) : '--'}</td>`
+          + `<td>${c.available ? c.contribution.toFixed(4) : '--'}</td></tr>`;
   }
-  return `<table class="contrib">${rows}</table>`;
+  return `<table class="contrib"><tr><th>Component</th><th>Raw similarity</th><th>Weight</th><th>Contribution</th></tr>${rows}</table>`;
 }
 
 async function getReaction(tconst) {
@@ -497,7 +509,7 @@ async function renderAnchor(tconst) {
     html += `<div class="meta">IMDb genres: ${d.imdb_genres.join(', ') || 'none'} -- Directors: ${d.directors.map(x=>x.name).join(', ') || 'unknown'}</div>`;
     html += `<div class="explain">${r.explanation}</div>`;
     html += renderCinemorgue(r.tconst, d.cinemorgue, slot);
-    html += `<details><summary>Component contributions &amp; coverage</summary>${renderContribTable(r.component_scores)}</details>`;
+    html += `<details><summary>Component contributions &amp; coverage</summary>${renderContribTable(r.component_breakdown)}</details>`;
     html += `<div style="margin-top:6px"><strong>Your reaction:</strong></div>`;
     html += renderReactionBlock(r.tconst, (await getReaction(r.tconst)).reaction);
     html += `</div>`;
@@ -580,7 +592,7 @@ document.getElementById('find-film-btn').addEventListener('click', async () => {
   const el = document.getElementById('find-film-results');
   el.innerHTML = data.results.map(f =>
     `<div class="result-row" onclick="renderStandaloneFilm('${f.tconst}')">${f.primary_title} (${f.start_year || '?'})</div>`
-  ).join('') || '<div class="meta">No matching watched titles.</div>';
+  ).join('') || '<div class="meta">No matching titles.</div>';
 });
 document.getElementById('find-film-input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') document.getElementById('find-film-btn').click();

@@ -6,6 +6,8 @@ and re-deriving the real overlap directly is the only way to state
 "both are X" honestly."""
 from __future__ import annotations
 
+from pilot.similarity import SIMILARITY_COMPONENTS, COMPONENT_LABELS
+
 
 def shared_features(cur, anchor_tconst: str, candidate_tconst: str) -> dict:
     cur.execute(
@@ -26,6 +28,20 @@ def shared_features(cur, anchor_tconst: str, candidate_tconst: str) -> dict:
     for t, name in cur.fetchall():
         directors.setdefault(t, set()).add(name)
     shared_directors = sorted(directors.get(anchor_tconst, set()) & directors.get(candidate_tconst, set()))
+
+    cur.execute(
+        "SELECT genre, 'tmdb' AS src FROM enrichment.tmdb_genres WHERE tconst=%s "
+        "UNION SELECT genre_label, 'wikidata' FROM enrichment.wikidata_genres WHERE tconst=%s",
+        (anchor_tconst, anchor_tconst),
+    )
+    anchor_ext_genres = {r[0] for r in cur.fetchall() if r[0]}
+    cur.execute(
+        "SELECT genre, 'tmdb' AS src FROM enrichment.tmdb_genres WHERE tconst=%s "
+        "UNION SELECT genre_label, 'wikidata' FROM enrichment.wikidata_genres WHERE tconst=%s",
+        (candidate_tconst, candidate_tconst),
+    )
+    candidate_ext_genres = {r[0] for r in cur.fetchall() if r[0]}
+    shared_extended_genres = sorted(anchor_ext_genres & candidate_ext_genres)
 
     cur.execute(
         "SELECT tconst, theme_label FROM enrichment.wikidata_themes WHERE tconst = ANY(%s)",
@@ -52,23 +68,29 @@ def shared_features(cur, anchor_tconst: str, candidate_tconst: str) -> dict:
     same_decade = anchor_decade is not None and anchor_decade == candidate_decade
 
     cur.execute(
-        "SELECT tconst, original_language FROM enrichment.tmdb_detail WHERE tconst = ANY(%s)",
+        "SELECT tconst, original_language, origin_country FROM enrichment.tmdb_detail WHERE tconst = ANY(%s)",
         ([anchor_tconst, candidate_tconst],),
     )
-    langs = dict(cur.fetchall())
+    langs, countries = {}, {}
+    for t, lang, origin in cur.fetchall():
+        langs[t] = lang
+        countries[t] = set(origin or [])
     same_language = (
         langs.get(anchor_tconst) is not None and langs.get(anchor_tconst) == langs.get(candidate_tconst)
     )
+    shared_countries = sorted(countries.get(anchor_tconst, set()) & countries.get(candidate_tconst, set()))
 
     return {
         "shared_imdb_genres": shared_imdb_genres,
         "shared_directors": shared_directors,
+        "shared_extended_genres": shared_extended_genres,
         "shared_themes": shared_themes,
         "shared_keywords": shared_keywords,
         "same_decade": same_decade,
         "decade": candidate_decade if same_decade else None,
         "same_language": same_language,
         "language": langs.get(candidate_tconst) if same_language else None,
+        "shared_countries": shared_countries,
     }
 
 
@@ -91,67 +113,108 @@ def explanation_text(shared: dict) -> str:
     return "Both " + "; ".join(parts) + "."
 
 
-# Which of shared_features()'s facts correspond to a REAL scored
-# component in pilot.similarity.SIMILARITY_COMPONENTS -- these may be
-# called ranking drivers, ranked by their actual measured contribution.
-# shared_directors has no entry here on purpose: SimilarityEngine never
-# scores director/cast overlap at all, so it can never be a driver,
-# only supporting context, regardless of how similar two films are.
-_DRIVER_FACT_TO_COMPONENT = {
-    "shared_imdb_genres": "imdb_genre_vector",
-    "shared_themes": "theme_vector",
-    "shared_keywords": "enrichment_keyword_vector",
-    "same_decade": "era_vector",
-    "same_language": "language_vector",
-}
+def _driver_text(component: str, score: float, shared: dict) -> str:
+    """Text for one real driver. Components with a crisp overlap fact
+    (genre, theme, keyword, decade, language, country) state it
+    directly. Components with no discrete fact to name (text embedding,
+    mood, quality, metadata) are described by what they actually
+    measure -- and, for quality specifically, deliberately NOT as
+    "equally acclaimed": a quality_vector match is a z-scored distance
+    across [imdb_rating, imdb_votes, tmdb_rating, tmdb_votes,
+    popularity] -- two films can score similarly there while having
+    very different critical receptions (e.g. both very high-vote-count,
+    one beloved and one polarizing), so the text says what was actually
+    compared, not what it might be mistaken to mean."""
+    if component == "imdb_genre_vector" and shared["shared_imdb_genres"]:
+        return f"Shares the genre(s) {', '.join(shared['shared_imdb_genres'])}"
+    if component == "extended_genre_vector" and shared["shared_extended_genres"]:
+        return f"Shares the extended classification(s) {', '.join(shared['shared_extended_genres'])}"
+    if component == "theme_vector" and shared["shared_themes"]:
+        return f"Shares the theme(s) {', '.join(shared['shared_themes'])}"
+    if component == "enrichment_keyword_vector" and shared["shared_keywords"]:
+        return f"Shares keywords: {', '.join(shared['shared_keywords'])}"
+    if component == "era_vector" and shared["same_decade"]:
+        return f"From the same decade ({shared['decade']}s)"
+    if component == "language_vector" and shared["same_language"]:
+        return f"Same original language ({shared['language']})"
+    if component == "country_vector" and shared["shared_countries"]:
+        return f"Same origin country ({', '.join(shared['shared_countries'])})"
+    if component == "combined_text_embedding":
+        return "Similar plot/overview text" if score > 0.5 else "Some overlap in plot/overview text"
+    if component == "mood_content_vector":
+        return "Similar DoesTheDogDie content-warning profile"
+    if component == "quality_vector":
+        return "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)"
+    if component == "metadata_vector":
+        return "Similar runtime and title format"
+    return None
 
 
 def build_explanation(cur, anchor_tconst: str, candidate_tconst: str, component_scores: dict) -> dict:
     """The driver/supporting-context split: a fact only counts as a
     ranking driver if pilot.similarity.SimilarityEngine actually scored
     the corresponding component for this pair (component_scores[name]
-    is not None) -- never because the fact happens to be true. Drivers
-    are ranked by their real measured score, highest first; everything
-    else (always including shared director/cast, which this engine
-    never scores) is supporting context, listed separately and never
-    implied to have influenced the ranking."""
+    is not None) -- never because the fact happens to be true. Every
+    key actually present in component_scores is considered (in
+    practice, production always passes the full SIMILARITY_COMPONENTS
+    set), so the explanation never silently drops a real top
+    contributor (a past bug: country/DDD/text/quality could out-rank
+    genre for a pair but never appeared in the text at all). Drivers
+    are ranked by their real measured contribution -- similarity *
+    effective_weight, where effective_weight is 1/n_components_used
+    for every available component (SimilarityEngine's actual,
+    equal-weighted scoring rule; see pilot.similarity.overall_similarity)
+    -- so sum(contribution for every component, available or not)
+    reconstructs the real overall score exactly. shared_directors has
+    no entry among the scored components at all, so it can never be a
+    driver, only supporting context, regardless of how similar two
+    films are."""
     shared = shared_features(cur, anchor_tconst, candidate_tconst)
 
+    n = sum(1 for v in component_scores.values() if v is not None)
+    total = len(component_scores)
+    effective_weight = (1.0 / n) if n else 0.0
+
     drivers = []
-    for fact_key, component in _DRIVER_FACT_TO_COMPONENT.items():
-        score = component_scores.get(component)
+    breakdown = []
+    for component, score in component_scores.items():
+        label = COMPONENT_LABELS.get(component, component)
         if score is None:
+            breakdown.append({
+                "component": component, "label": label,
+                "raw_similarity": None, "effective_weight": 0.0, "contribution": 0.0, "available": False,
+            })
             continue
-        if fact_key == "shared_imdb_genres" and shared["shared_imdb_genres"]:
-            drivers.append((score, f"Shares the genre(s) {', '.join(shared['shared_imdb_genres'])}"))
-        elif fact_key == "shared_themes" and shared["shared_themes"]:
-            drivers.append((score, f"Shares the theme(s) {', '.join(shared['shared_themes'])}"))
-        elif fact_key == "shared_keywords" and shared["shared_keywords"]:
-            drivers.append((score, f"Shares keywords: {', '.join(shared['shared_keywords'])}"))
-        elif fact_key == "same_decade" and shared["same_decade"]:
-            drivers.append((score, f"From the same decade ({shared['decade']}s)"))
-        elif fact_key == "same_language" and shared["same_language"]:
-            drivers.append((score, f"Same original language ({shared['language']})"))
+        contribution = score * effective_weight
+        breakdown.append({
+            "component": component, "label": label,
+            "raw_similarity": round(score, 4), "effective_weight": round(effective_weight, 4),
+            "contribution": round(contribution, 4), "available": True,
+        })
+        text = _driver_text(component, score, shared)
+        if text:
+            drivers.append((contribution, score, text))
     drivers.sort(key=lambda x: x[0], reverse=True)
 
     supporting_context = []
     if shared["shared_directors"]:
         supporting_context.append(f"Also directed by {', '.join(shared['shared_directors'])}")
 
-    available = sum(1 for v in component_scores.values() if v is not None)
-    total = len(component_scores)
-
     if drivers:
-        explanation = "Ranked highly because: " + "; ".join(text for _s, text in drivers[:3]) + "."
+        explanation = "Ranked highly because: " + "; ".join(text for _c, _s, text in drivers[:4]) + "."
     else:
         explanation = "No single component drove this ranking strongly -- an overall profile match."
     if supporting_context:
         explanation += " " + "; ".join(supporting_context) + "."
-    explanation += f" ({available} of {total} components available for this pair.)"
+    explanation += f" ({n} of {total} components available for this pair.)"
 
     return {
         "explanation": explanation,
-        "ranking_drivers": [{"label": text, "score": round(s, 4)} for s, text in drivers],
+        "ranking_drivers": [
+            {"label": text, "raw_similarity": round(s, 4), "contribution": round(c, 4)}
+            for c, s, text in drivers
+        ],
         "supporting_context": supporting_context,
+        "component_breakdown": breakdown,
         "shared": shared,
     }
