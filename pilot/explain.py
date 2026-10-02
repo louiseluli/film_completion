@@ -89,3 +89,69 @@ def explanation_text(shared: dict) -> str:
     if not parts:
         return "Similar overall profile, but no single standout shared feature to name."
     return "Both " + "; ".join(parts) + "."
+
+
+# Which of shared_features()'s facts correspond to a REAL scored
+# component in pilot.similarity.SIMILARITY_COMPONENTS -- these may be
+# called ranking drivers, ranked by their actual measured contribution.
+# shared_directors has no entry here on purpose: SimilarityEngine never
+# scores director/cast overlap at all, so it can never be a driver,
+# only supporting context, regardless of how similar two films are.
+_DRIVER_FACT_TO_COMPONENT = {
+    "shared_imdb_genres": "imdb_genre_vector",
+    "shared_themes": "theme_vector",
+    "shared_keywords": "enrichment_keyword_vector",
+    "same_decade": "era_vector",
+    "same_language": "language_vector",
+}
+
+
+def build_explanation(cur, anchor_tconst: str, candidate_tconst: str, component_scores: dict) -> dict:
+    """The driver/supporting-context split: a fact only counts as a
+    ranking driver if pilot.similarity.SimilarityEngine actually scored
+    the corresponding component for this pair (component_scores[name]
+    is not None) -- never because the fact happens to be true. Drivers
+    are ranked by their real measured score, highest first; everything
+    else (always including shared director/cast, which this engine
+    never scores) is supporting context, listed separately and never
+    implied to have influenced the ranking."""
+    shared = shared_features(cur, anchor_tconst, candidate_tconst)
+
+    drivers = []
+    for fact_key, component in _DRIVER_FACT_TO_COMPONENT.items():
+        score = component_scores.get(component)
+        if score is None:
+            continue
+        if fact_key == "shared_imdb_genres" and shared["shared_imdb_genres"]:
+            drivers.append((score, f"Shares the genre(s) {', '.join(shared['shared_imdb_genres'])}"))
+        elif fact_key == "shared_themes" and shared["shared_themes"]:
+            drivers.append((score, f"Shares the theme(s) {', '.join(shared['shared_themes'])}"))
+        elif fact_key == "shared_keywords" and shared["shared_keywords"]:
+            drivers.append((score, f"Shares keywords: {', '.join(shared['shared_keywords'])}"))
+        elif fact_key == "same_decade" and shared["same_decade"]:
+            drivers.append((score, f"From the same decade ({shared['decade']}s)"))
+        elif fact_key == "same_language" and shared["same_language"]:
+            drivers.append((score, f"Same original language ({shared['language']})"))
+    drivers.sort(key=lambda x: x[0], reverse=True)
+
+    supporting_context = []
+    if shared["shared_directors"]:
+        supporting_context.append(f"Also directed by {', '.join(shared['shared_directors'])}")
+
+    available = sum(1 for v in component_scores.values() if v is not None)
+    total = len(component_scores)
+
+    if drivers:
+        explanation = "Ranked highly because: " + "; ".join(text for _s, text in drivers[:3]) + "."
+    else:
+        explanation = "No single component drove this ranking strongly -- an overall profile match."
+    if supporting_context:
+        explanation += " " + "; ".join(supporting_context) + "."
+    explanation += f" ({available} of {total} components available for this pair.)"
+
+    return {
+        "explanation": explanation,
+        "ranking_drivers": [{"label": text, "score": round(s, 4)} for s, text in drivers],
+        "supporting_context": supporting_context,
+        "shared": shared,
+    }
