@@ -27,7 +27,10 @@ from tests.conftest import requires_pg
 
 @requires_pg
 class TestClaimLevelQuarantine:
-    def _cleanup(self, cur, snapshot_id):
+    def _cleanup(self, cur, snapshot_id, ledger_user_id=None):
+        if ledger_user_id is not None:
+            cur.execute("DELETE FROM personal.watch_sessions WHERE user_id=%s", (ledger_user_id,))
+            cur.execute("DELETE FROM personal.users WHERE user_id=%s", (ledger_user_id,))
         cur.execute(
             "DELETE FROM cinemorgue.death_event_sources WHERE claim_id IN (SELECT claim_id FROM "
             "cinemorgue.outcome_claims WHERE source_page_id IN "
@@ -59,6 +62,15 @@ class TestClaimLevelQuarantine:
         # a fact just because it exists.
         cur = pg_conn.cursor()
         snapshot_id = "quarantine-fixture"
+        # watched_title_completeness_matrix is now scoped to the
+        # personal ledger (migration 041) -- tt9000001 needs a real
+        # watch_sessions row to be selectable from it at all.
+        cur.execute("INSERT INTO personal.users (email) VALUES ('fixture-quarantine@example.com') RETURNING user_id")
+        ledger_user_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO personal.watch_sessions (user_id, tconst, started_at, current_status, source_platform) "
+            "VALUES (%s, 'tt9000001', now(), 'watched', 'fixture')", (ledger_user_id,),
+        )
         try:
             cur.execute(
                 "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
@@ -135,7 +147,7 @@ class TestClaimLevelQuarantine:
             assert principals == "complete"
             assert crew == "complete"
         finally:
-            self._cleanup(cur, snapshot_id)
+            self._cleanup(cur, snapshot_id, ledger_user_id)
 
     def test_real_disputed_titles_show_ready_feature_generation(self, pg_conn):
         # Direct evidence against the "whole title excluded" concern,
