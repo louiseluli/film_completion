@@ -456,24 +456,25 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
 
 def populate_title_page_claims_for_titles(conn, tconsts: list[str]) -> dict:
     """Bounded counterpart to populate_claims: re-derives outcome_claims/
-    death_events from ONLY the title pages belonging to an explicit
-    tconst list -- never the snapshot-wide delete-and-recompute
-    populate_claims performs. For a title whose own page is already
-    matched (coverage_state='processing_incomplete' -- the title-page
-    cast list has some newly-resolvable actor names now that
-    cinemorgue_person_import.import_and_confirm_needs_review_persons
-    has run), this is the targeted way to re-check just that page's
-    cast against the now-larger core.persons, without touching any
-    other title's claims, any person-page-sourced claims, or the
-    broader ~46,000-row needs_review backlog.
+    death_events for an explicit tconst list -- never the snapshot-wide
+    delete-and-recompute populate_claims performs, and never touching
+    any OTHER title's claims or the broader ~46,000-row needs_review
+    backlog.
 
-    Deliberately does NOT touch person-page claims at all -- a title in
-    this coverage_state already has its own matched title page as the
-    authoritative source; reprocessing the whole person-claims pipeline
-    too would be the "global repopulation" this function exists to
-    avoid. If a person page ALSO independently claims one of these
-    titles, that claim is untouched here and remains whatever it
-    already was.
+    Re-parses BOTH sides for these tconsts: the titles' own title pages,
+    AND any person page that already has an existing claim about one of
+    these tconsts (a bounded, small set -- only pages that already
+    intersect this scope, never an unscoped sweep of all person pages).
+    This is required, not optional: a real bug was found and fixed here
+    -- the first version of this function only looked at title-page
+    claims, so a (nconst, tconst) pair with a pre-existing person-page
+    claim (e.g. Gone with the Wind's Olivia de Havilland, claimed on
+    both her own person page and the title page) got a SECOND,
+    unmerged death_event instead of one corroborated event -- a real,
+    confirmed double-count (44 of 46 affected pairs in the first real
+    run). Re-parsing both sides and clustering them together, exactly
+    like populate_claims does, is what actually merges corroborating
+    descriptions of the same event.
 
     Ends by recomputing cinemorgue.title_snapshot_attempts for exactly
     these tconsts, so a title whose cast is now fully resolved actually
@@ -482,24 +483,43 @@ def populate_title_page_claims_for_titles(conn, tconsts: list[str]) -> dict:
 
     cur = conn.cursor()
     cur.execute(
-        "SELECT sp.id FROM cinemorgue.source_pages sp "
+        "SELECT sp.id, sp.raw_wikitext FROM cinemorgue.source_pages sp "
         "JOIN cinemorgue.title_matches tm ON tm.source_page_id = sp.id "
         "WHERE tm.tconst = ANY(%s) AND tm.match_status = 'matched' AND sp.page_type = 'title'",
         (tconsts,),
     )
-    page_ids = [r[0] for r in cur.fetchall()]
+    title_page_rows = cur.fetchall()
+    title_page_ids = [r[0] for r in title_page_rows]
 
+    # Bounded: only person pages that ALREADY have a claim about one of
+    # these tconsts -- not every person page in the snapshot.
+    cur.execute(
+        "SELECT DISTINCT sp.id, sp.raw_wikitext, pm.nconst FROM cinemorgue.source_pages sp "
+        "JOIN cinemorgue.outcome_claims oc ON oc.source_page_id = sp.id "
+        "JOIN cinemorgue.person_matches pm ON pm.source_page_id = sp.id AND pm.match_status = 'matched' "
+        "WHERE sp.page_type = 'person' AND oc.tconst = ANY(%s)", (tconsts,),
+    )
+    person_page_rows = cur.fetchall()
+    person_page_ids = [r[0] for r in person_page_rows]
+    all_page_ids = title_page_ids + person_page_ids
+
+    # Full recompute of derived events for these tconsts specifically
+    # (not just claims sourced from the pages being reprocessed) --
+    # tconst-scoped deletes are always safe here since death_events is
+    # per-film. outcome_claims deletes stay page-scoped AND tconst-
+    # scoped: a person page's claims about OTHER films (outside this
+    # batch) are never touched.
     cur.execute(
         "DELETE FROM cinemorgue.death_event_sources WHERE claim_id IN "
-        "(SELECT claim_id FROM cinemorgue.outcome_claims WHERE source_page_id = ANY(%s))", (page_ids,),
+        "(SELECT claim_id FROM cinemorgue.outcome_claims WHERE tconst = ANY(%s))", (tconsts,),
     )
+    cur.execute("DELETE FROM cinemorgue.death_events WHERE tconst = ANY(%s)", (tconsts,))
     cur.execute(
-        "DELETE FROM cinemorgue.death_events WHERE claim_id IN "
-        "(SELECT claim_id FROM cinemorgue.outcome_claims WHERE source_page_id = ANY(%s))", (page_ids,),
+        "DELETE FROM cinemorgue.outcome_claims WHERE source_page_id = ANY(%s) AND tconst = ANY(%s)",
+        (all_page_ids, tconsts),
     )
-    cur.execute("DELETE FROM cinemorgue.outcome_claims WHERE source_page_id = ANY(%s)", (page_ids,))
-    cur.execute("DELETE FROM cinemorgue.page_categories WHERE source_page_id = ANY(%s)", (page_ids,))
-    cur.execute("DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id = ANY(%s)", (page_ids,))
+    cur.execute("DELETE FROM cinemorgue.page_categories WHERE source_page_id = ANY(%s)", (title_page_ids,))
+    cur.execute("DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id = ANY(%s)", (title_page_ids,))
     conn.commit()
 
     # Read-only lookup, not a recompute: every already-resolved person
@@ -514,16 +534,17 @@ def populate_title_page_claims_for_titles(conn, tconsts: list[str]) -> dict:
     resolved_person_pages = dict(cur.fetchall())
 
     cur.execute(
-        "SELECT sp.id, tm.tconst, sp.raw_wikitext FROM cinemorgue.source_pages sp "
+        "SELECT sp.id, tm.tconst FROM cinemorgue.source_pages sp "
         "JOIN cinemorgue.title_matches tm ON tm.source_page_id = sp.id "
-        "WHERE sp.id = ANY(%s)", (page_ids,),
+        "WHERE sp.id = ANY(%s)", (title_page_ids,),
     )
-    title_rows = cur.fetchall()
+    tconst_by_title_page = dict(cur.fetchall())
 
-    resolved_claims = []
+    resolved_claims = []   # (page_id, nconst, tconst, RawClaim)
     unresolved_actor_count = 0
     unresolved_mentions = []
-    for page_id, tconst, wikitext in title_rows:
+    for page_id, wikitext in title_page_rows:
+        tconst = tconst_by_title_page[page_id]
         _store_categories(cur, page_id, wikitext)
         for claim in parse_title_page(wikitext or ""):
             actor_name = claim.counterpart_title_or_actor
@@ -540,6 +561,26 @@ def populate_title_page_claims_for_titles(conn, tconsts: list[str]) -> dict:
             "VALUES (%s, %s, %s)", unresolved_mentions,
         )
     conn.commit()
+
+    # Person-page claims: only the ones resolving to one of OUR tconsts
+    # are re-inserted -- this same person page's claims about other
+    # films (outside this batch's scope) were never deleted and are
+    # correctly left alone (never re-derived here).
+    person_claims_readded = 0
+    for page_id, wikitext, nconst in person_page_rows:
+        for claim in parse_person_page(wikitext or ""):
+            if claim.medium != "film":
+                continue
+            title_part = claim.counterpart_title_or_actor or ""
+            if "|" in title_part:
+                title_str, year_str = title_part.split("|", 1)
+                year = int(year_str) if year_str.isdigit() else None
+            else:
+                title_str, year = title_part, None
+            claim_tconst = resolve_claim_title(cur, title_str, year)
+            if claim_tconst in tconsts:
+                resolved_claims.append((page_id, nconst, claim_tconst, claim))
+                person_claims_readded += 1
 
     pair_claims = {}
     for page_id, nconst, tconst, claim in resolved_claims:
@@ -620,8 +661,10 @@ def populate_title_page_claims_for_titles(conn, tconsts: list[str]) -> dict:
     conn.commit()
 
     return {
-        "titles_in_scope": len(tconsts), "title_pages_processed": len(page_ids),
-        "claims_inserted": len(resolved_claims), "death_events_inserted": event_count,
+        "titles_in_scope": len(tconsts), "title_pages_processed": len(title_page_ids),
+        "person_pages_reprocessed": len(person_page_ids),
+        "claims_inserted": len(resolved_claims), "person_claims_readded": person_claims_readded,
+        "death_events_inserted": event_count,
         "title_claims_unresolved_actor": unresolved_actor_count,
         "unresolved_mentions_recorded": len(unresolved_mentions),
     }
