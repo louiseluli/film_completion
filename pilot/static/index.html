@@ -108,6 +108,16 @@
 </div>
 
 <div class="section">
+  <h2>Candidate pool</h2>
+  <div class="pool-note">Applies to every recommendation below, and to Find-a-film and the shortlist's own recommendation runs alike. Changing this re-queries from scratch -- the selector is applied before ranking, not as a filter on top of it.</div>
+  <div class="find-film" role="radiogroup" aria-label="Candidate pool">
+    <label class="pick"><input type="radio" name="pool-status" value="unwatched" checked> Unwatched</label>
+    <label class="pick"><input type="radio" name="pool-status" value="watched"> Watched</label>
+    <label class="pick"><input type="radio" name="pool-status" value="all"> All</label>
+  </div>
+</div>
+
+<div class="section">
   <h2>Shortlist (choose up to ~6 anchors)</h2>
   <div class="pool-note">12 watched titles spanning decade, genre, director, and enrichment coverage. Six are preselected below using a fixed, deterministic rule (first items in diversity order) -- this is not a guess at preference.</div>
   <div id="shortlist" class="cards"><div class="loading">Loading shortlist...</div></div>
@@ -129,7 +139,11 @@
 </template>
 
 <script>
-const state = { shortlist: null, selected: new Set(), reactions: {} };
+const state = { shortlist: null, selected: new Set(), reactions: {}, poolStatus: 'unwatched' };
+
+document.querySelectorAll('input[name="pool-status"]').forEach(el => {
+  el.addEventListener('change', () => { state.poolStatus = el.value; });
+});
 
 async function loadShortlist() {
   const res = await fetch('/api/shortlist');
@@ -451,7 +465,7 @@ async function renderAnchor(tconst) {
   block.innerHTML = `<div class="loading">Loading recommendations for ${tconst}...</div>`;
   container.appendChild(block);
 
-  const res = await fetch(`/api/recommendations/${tconst}?top_n=10`);
+  const res = await fetch(`/api/recommendations/${tconst}?top_n=10&status=${state.poolStatus}`);
   const data = await res.json();
   const anchor = data.anchor;
   const anchorReaction = await getReaction(tconst);
@@ -465,7 +479,13 @@ async function renderAnchor(tconst) {
   html += renderCinemorgue(tconst, anchor.cinemorgue, anchorSlot);
   html += `<div style="margin-top:8px"><strong>Your reaction to this film:</strong></div>`;
   html += renderReactionBlock(tconst, anchorReaction.reaction);
-  html += `<div class="pool-note" style="margin-top:10px">${data.candidate_pool_note}</div>`;
+  html += `<div class="pool-note" style="margin-top:10px"><strong>Pool: ${data.status}</strong> -- ${data.candidate_pool_size} eligible candidate(s), build <code>${data.build_id}</code>. ${data.candidate_pool_note}</div>`;
+  if (data.empty) {
+    block.innerHTML = html + `<div class="death-box" style="margin-top:10px">${data.empty_reason}</div>`;
+    wireReactionBlock(block, tconst);
+    await renderObservationsForSlot(tconst, anchorSlot);
+    return;
+  }
   html += `<div class="rec-list">`;
   const recSlots = [];
   for (const r of data.results) {

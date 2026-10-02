@@ -18,9 +18,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from pilot.dedup import exclude_anchor_and_duplicate_titles
 from pilot.effective_outcome import effective_outcome_for_pair
-from pilot.explain import explanation_text, shared_features
 from pilot.manual_enrichment import (
     edit_observation,
     get_current_observations,
@@ -31,8 +29,9 @@ from pilot.manual_enrichment import (
     undo_observation,
 )
 from pilot.reactions import LABEL_TO_FEELING, PILOT_USER_ID, get_reaction, save_reaction
+from pilot.recommendation_service import get_recommendations
 from pilot.shortlist import select_shortlist
-from pilot.similarity import SimilarityEngine
+from pilot.watched_membership import ALL, UNWATCHED, VALID_STATUSES, WATCHED
 
 app = FastAPI(title="Film Completion -- Recommendation Pilot (read-only, watched-only)")
 
@@ -163,45 +162,42 @@ def api_title_deaths(tconst: str):
 
 
 @app.get("/api/recommendations/{tconst}")
-def api_recommendations(tconst: str, top_n: int = 10):
+def api_recommendations(tconst: str, top_n: int = 10, status: str = UNWATCHED):
     with get_conn() as conn:
         cur = conn.cursor()
-        build_id = latest_build_id(cur)
-        cur.execute("SELECT tconst FROM core.titles")
-        pool_tconsts = [r[0] for r in cur.fetchall()]
-        if tconst not in pool_tconsts:
-            raise HTTPException(404, f"{tconst} is not a watched title.")
+        cur.execute("SELECT 1 FROM core.titles WHERE tconst=%s", (tconst,))
+        if cur.fetchone() is None:
+            raise HTTPException(404, f"{tconst} is not a known title.")
 
-        engine = SimilarityEngine(cur, build_id, pool_tconsts)
-        raw_results = engine.recommend(tconst, top_n=top_n * 2)  # extra headroom for dedup
-
-        # Exclude the anchor itself (already excluded inside
-        # recommend()) and any duplicate-title candidates -- same
-        # primary_title + start_year as the anchor, a real possibility
-        # in a personal catalog (a rewatch entry, a remake/original
-        # pair mistakenly treated as the same film).
-        cur.execute(
-            "SELECT tconst, primary_title, start_year FROM core.titles WHERE tconst = ANY(%s)",
-            ([tconst] + [r["tconst"] for r in raw_results],),
-        )
-        key_by_tconst = {t: (title, year) for t, title, year in cur.fetchall()}
-        deduped = exclude_anchor_and_duplicate_titles(
-            key_by_tconst[tconst], raw_results, key_by_tconst.get,
-        )[:top_n]
+        try:
+            service_result = get_recommendations(cur, tconst, status=status, top_n=top_n)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
         results = []
-        for r in deduped:
-            shared = shared_features(cur, tconst, r["tconst"])
+        for r in service_result["results"]:
             display = title_display(cur, r["tconst"])
             results.append({
                 "tconst": r["tconst"], "display": display,
                 "score": r["score"], "n_components_used": r["n_components_used"],
                 "component_scores": r["component_scores"],
-                "explanation": explanation_text(shared), "shared": shared,
+                "explanation": r["explanation"], "ranking_drivers": r["ranking_drivers"],
+                "supporting_context": r["supporting_context"], "shared": r["shared"],
             })
+
+        pool_notes = {
+            WATCHED: "Watched-only similarity: these are films you've already watched, ranked by how similar they are to the anchor -- not new films to watch.",
+            UNWATCHED: "Unwatched candidates: films you haven't watched yet, ranked by similarity to the anchor.",
+            ALL: "All candidates (watched + unwatched), ranked by similarity to the anchor.",
+        }
         return {
             "anchor": title_display(cur, tconst),
-            "candidate_pool_note": "Watched-only similarity: these are films you've already watched, ranked by how similar they are to the anchor -- not new films to watch.",
+            "status": service_result["status"],
+            "candidate_pool_size": service_result["candidate_pool_size"],
+            "empty": service_result["empty"],
+            "empty_reason": service_result["empty_reason"],
+            "build_id": service_result["build_id"],
+            "candidate_pool_note": pool_notes.get(status, ""),
             "results": results,
         }
 
