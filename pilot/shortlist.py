@@ -1,0 +1,121 @@
+"""Shortlist selection for the recommendation pilot: a diverse sample
+of watched titles good candidates can be meaningfully computed for
+(real genre + quality coverage), spread across decades/genres/
+directors/enrichment-coverage levels -- never selected by any signal
+resembling a guess at preference."""
+from __future__ import annotations
+
+
+def _decade(start_year: int | None) -> int | None:
+    return (start_year // 10) * 10 if start_year is not None else None
+
+
+def _coverage_level(available_components: int, total_components: int) -> str:
+    ratio = available_components / total_components if total_components else 0.0
+    if ratio >= 0.8:
+        return "rich"
+    if ratio >= 0.4:
+        return "partial"
+    return "sparse"
+
+
+def build_candidate_pool(cur, build_id: str) -> list[dict]:
+    """Every watched title with at least imdb_genre_vector and
+    quality_vector available -- the floor for a recommendation that
+    can say anything meaningful about shared genre or reception."""
+    cur.execute(
+        "SELECT t.tconst, t.primary_title, t.start_year "
+        "FROM core.titles t "
+        "JOIN features.coverage_masks g ON g.tconst = t.tconst AND g.build_id = %s "
+        "  AND g.component = 'imdb_genre_vector' AND g.available = true "
+        "JOIN features.coverage_masks q ON q.tconst = t.tconst AND q.build_id = %s "
+        "  AND q.component = 'quality_vector' AND q.available = true "
+        "ORDER BY t.tconst", (build_id, build_id),
+    )
+    rows = cur.fetchall()
+    tconsts = [r[0] for r in rows]
+
+    cur.execute(
+        "SELECT tconst, genre FROM core.title_genres_imdb WHERE tconst = ANY(%s)", (tconsts,),
+    )
+    genres_by_t: dict[str, list[str]] = {}
+    for t, g in cur.fetchall():
+        genres_by_t.setdefault(t, []).append(g)
+
+    cur.execute(
+        "SELECT tcm.tconst, p.primary_name FROM core.title_crew_members tcm "
+        "JOIN core.persons p ON p.nconst = tcm.nconst "
+        "WHERE tcm.role = 'director' AND tcm.tconst = ANY(%s)", (tconsts,),
+    )
+    directors_by_t: dict[str, list[str]] = {}
+    for t, name in cur.fetchall():
+        directors_by_t.setdefault(t, []).append(name)
+
+    cur.execute(
+        "SELECT tconst, count(*) FILTER (WHERE available) AS n_avail, count(*) AS n_total "
+        "FROM features.coverage_masks WHERE build_id = %s AND tconst = ANY(%s) GROUP BY tconst",
+        (build_id, tconsts),
+    )
+    coverage_by_t = {t: (n_avail, n_total) for t, n_avail, n_total in cur.fetchall()}
+
+    pool = []
+    for tconst, primary_title, start_year in rows:
+        n_avail, n_total = coverage_by_t.get(tconst, (0, 1))
+        pool.append({
+            "tconst": tconst, "primary_title": primary_title, "start_year": start_year,
+            "decade": _decade(start_year), "genres": sorted(genres_by_t.get(tconst, [])),
+            "directors": sorted(directors_by_t.get(tconst, [])),
+            "coverage_level": _coverage_level(n_avail, n_total),
+            "n_components_available": n_avail, "n_components_total": n_total,
+        })
+    return pool
+
+
+def select_shortlist(cur, build_id: str, n: int = 12, n_preselect: int = 6) -> dict:
+    """Greedy round-robin diversity pick across decade, primary genre,
+    director, and coverage level -- deterministic (sorted by tconst
+    within each bucket), so the same inputs always produce the same
+    shortlist and no run-to-run signal could be read as a preference.
+
+    n_preselect are taken as the first n_preselect of the diversified
+    list in selection order -- not a top-rated or most-similar
+    subset -- precisely so the preselection carries no implied
+    endorsement."""
+    pool = build_candidate_pool(cur, build_id)
+    pool_by_tconst = {p["tconst"]: p for p in pool}
+
+    buckets: dict[tuple, list[str]] = {}
+    for p in pool:
+        primary_genre = p["genres"][0] if p["genres"] else None
+        key = (p["decade"], primary_genre, p["coverage_level"])
+        buckets.setdefault(key, []).append(p["tconst"])
+    for key in buckets:
+        buckets[key].sort()
+
+    bucket_keys = sorted(buckets.keys(), key=lambda k: (k[0] or 0, str(k[1]), k[2]))
+    selected: list[str] = []
+    seen_directors: set[str] = set()
+    round_robin_idx = {k: 0 for k in bucket_keys}
+    while len(selected) < n and any(round_robin_idx[k] < len(buckets[k]) for k in bucket_keys):
+        for k in bucket_keys:
+            if len(selected) >= n:
+                break
+            idx = round_robin_idx[k]
+            if idx >= len(buckets[k]):
+                continue
+            candidate = buckets[k][idx]
+            round_robin_idx[k] += 1
+            candidate_directors = set(pool_by_tconst[candidate]["directors"])
+            # Prefer not to repeat a director already in the shortlist,
+            # but don't block entirely if that's all a bucket has left.
+            if candidate_directors & seen_directors and idx + 1 < len(buckets[k]):
+                continue
+            selected.append(candidate)
+            seen_directors |= candidate_directors
+
+    shortlist = [pool_by_tconst[t] for t in selected]
+    return {
+        "shortlist": shortlist,
+        "preselected_tconsts": selected[:n_preselect],
+        "preselection_method": "first n_preselect items in deterministic diversity order; no preference signal used",
+    }
