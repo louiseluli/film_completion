@@ -97,6 +97,135 @@ def _nn(value: str) -> int | None:
     return None if value in ("\\N", "", None) else int(value)
 
 
+def _read_name_basics_by_nconst(path: str, nconsts_needed: set[str]) -> dict[str, tuple]:
+    """Streams name.basics.tsv.gz once, keyed by nconst rather than
+    name -- for validating an nconst a Cinemorgue page already claims
+    (an embedded imdb.com/name/nmXXXXXXX link), not for guessing one
+    from a name string. Returns {nconst: (primary_name, birth_year,
+    death_year, professions, known_for_titles_set)}."""
+    out: dict[str, tuple] = {}
+    with gzip.open(path, "rt", encoding="utf-8", errors="replace") as f:
+        f.readline()
+        for line in f:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 6:
+                continue
+            nconst, primary_name, birth, death, prof, known_for = parts
+            if nconst in nconsts_needed:
+                out[nconst] = (primary_name, birth, death, prof, set(known_for.split(",")))
+    return out
+
+
+@dataclass
+class NeedsReviewImportReport:
+    pages_checked: int = 0
+    imported_and_confirmed: int = 0
+    nconst_not_in_name_basics: int = 0
+    birth_year_incompatible: int = 0
+    already_in_cohort_confirmed: int = 0
+    examples: list = field(default_factory=list)
+
+
+def import_and_confirm_needs_review_persons(
+    conn, name_basics_path: str, snapshot_id: str, source_page_ids: list[int],
+) -> NeedsReviewImportReport:
+    """For an explicit, bounded list of cinemorgue.source_pages ids
+    whose person_matches row is currently match_status='needs_review'
+    (resolve_person_page already found a real imdb.com/name/nmXXXXXXX
+    link on the page, but that nconst wasn't yet in the watched-cohort-
+    scoped core.persons table -- NOT the same as the name not existing
+    on IMDb at all): validates each nconst against the pinned full
+    name.basics catalog and, if it exists there and its stated birth
+    year (if any) on the Cinemorgue page is compatible, imports the
+    person and promotes the existing person_matches row to
+    match_status='matched', review_status='confirmed' -- confirmed
+    rows are protected from cinemorgue_reconcile.resolve_all_pages'
+    snapshot-wide delete-and-recompute, so this decision persists.
+
+    This is a STRONGER signal than cinemorgue_person_import's
+    knownForTitles check (an explicit ID the page itself asserts, not
+    a name+notable-credits guess), so it is checked independently and
+    takes priority when both could apply to the same person.
+
+    Scoped to source_page_ids explicitly -- never an unscoped sweep of
+    all ~46,000 needs_review rows in the real snapshot, which is a
+    separate, much larger decision this function deliberately does not
+    make on its own."""
+    from pipeline.postgres.cinemorgue_parse import extract_imdb_nconst
+    from pipeline.postgres.cinemorgue_resolve import STATED_BIRTH_YEAR_RE
+
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT pm.id, pm.source_page_id, sp.page_title, sp.raw_wikitext FROM cinemorgue.person_matches pm "
+        "JOIN cinemorgue.source_pages sp ON sp.id = pm.source_page_id "
+        "WHERE pm.source_page_id = ANY(%s) AND pm.match_status = 'needs_review'",
+        (source_page_ids,),
+    )
+    rows = cur.fetchall()
+    report = NeedsReviewImportReport(pages_checked=len(rows))
+
+    page_nconsts = {}
+    for match_id, page_id, page_title, wikitext in rows:
+        nconst = extract_imdb_nconst(wikitext or "")
+        if nconst:
+            page_nconsts[match_id] = (page_id, page_title, nconst, wikitext or "")
+
+    nb_rows = _read_name_basics_by_nconst(name_basics_path, {n for _p, _t, n, _w in page_nconsts.values()})
+
+    cur.execute("SELECT nconst FROM core.persons")
+    already_in_cohort = {r[0] for r in cur.fetchall()}
+
+    cur.execute(
+        "INSERT INTO provenance.imdb_snapshots (snapshot_id, downloaded_at, import_status) "
+        "VALUES (%s, now(), 'complete') ON CONFLICT (snapshot_id) DO NOTHING", (snapshot_id,),
+    )
+    for match_id, (page_id, page_title, nconst, wikitext) in page_nconsts.items():
+        nb = nb_rows.get(nconst)
+        if nb is None:
+            report.nconst_not_in_name_basics += 1
+            continue
+        real_name, birth, death, prof, _kft = nb
+        stated = STATED_BIRTH_YEAR_RE.search(wikitext)
+        if stated and birth not in ("\\N", "", None) and abs(int(birth) - int(stated.group(1))) > 1:
+            report.birth_year_incompatible += 1
+            continue
+
+        if nconst not in already_in_cohort:
+            cur.execute(
+                "INSERT INTO core.persons (nconst, primary_name, birth_year, death_year, snapshot_id) "
+                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (nconst) DO NOTHING",
+                (nconst, real_name, _nn(birth), _nn(death), snapshot_id),
+            )
+            for rank, profession in enumerate(p for p in prof.split(",") if p and p != "\\N"):
+                cur.execute(
+                    "INSERT INTO core.person_professions (nconst, profession, rank) VALUES (%s, %s, %s) "
+                    "ON CONFLICT DO NOTHING", (nconst, profession, rank),
+                )
+            already_in_cohort.add(nconst)
+        else:
+            report.already_in_cohort_confirmed += 1
+
+        cur.execute(
+            "UPDATE cinemorgue.person_matches SET nconst=%s, match_status='matched', confidence=1.0, "
+            "evidence=%s, review_status='confirmed' WHERE id=%s",
+            (nconst, f"imdb.com/name/{nconst} (validated against name.basics; was needs_review)", match_id),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.person_import_provenance "
+            "(nconst, import_source, source_snapshot, evidence_type, evidence_tconst, "
+            "evidence_mentioned_name, importer_version) "
+            "VALUES (%s, 'embedded_imdb_link_needs_review', %s, 'embedded_imdb_link', NULL, %s, %s) "
+            "ON CONFLICT (nconst) DO UPDATE SET last_confirmed_at = now()",
+            (nconst, snapshot_id, page_title, IMPORTER_VERSION),
+        )
+        report.imported_and_confirmed += 1
+        if len(report.examples) < 15:
+            report.examples.append({"source_page_id": page_id, "nconst": nconst, "name": real_name})
+
+    conn.commit()
+    return report
+
+
 @dataclass
 class PersonImportReport:
     pairs_checked: int = 0
