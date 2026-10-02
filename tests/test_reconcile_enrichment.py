@@ -1,7 +1,9 @@
 import json
 import sqlite3
 
-from pipeline.postgres.reconcile_enrichment import reconcile_cinemorgue, reconcile_ddd, reconcile_tmdb
+import pytest
+
+from pipeline.postgres.reconcile_enrichment import reconcile_cinemorgue, reconcile_ddd, reconcile_tmdb, sync_watched_titles
 
 
 class FakeCursor:
@@ -19,6 +21,9 @@ class FakeCursor:
             if table_fragment in sql:
                 return rows
         return None
+
+    def close(self):
+        pass
 
 
 def fake_execute_values(cur, sql, rows):
@@ -105,6 +110,70 @@ class TestReconcileDdd:
         result = reconcile_ddd(conn, cur, ["tt1", "tt2"])
         assert result["not_yet_processed"] == ["tt2"]
         assert result["content"] == 1
+
+
+class FakeConn:
+    """Minimal stand-in for a psycopg2 connection: .cursor() returns
+    the same FakeCursor every time, .commit() is a no-op -- enough for
+    sync_watched_titles, which only ever calls those two methods on
+    pconn."""
+    def __init__(self, cur):
+        self._cur = cur
+
+    def cursor(self):
+        return self._cur
+
+    def commit(self):
+        pass
+
+
+class TestSyncWatchedTitles:
+    def test_rejects_unknown_source(self):
+        with pytest.raises(ValueError, match="unknown source"):
+            sync_watched_titles(None, None, ["tt1"], sources=("tmdb", "not_a_real_source"))
+
+    def test_only_requested_sources_run(self, monkeypatch):
+        monkeypatch.setattr("psycopg2.extras.execute_values", fake_execute_values)
+        conn = _sqlite_with_title_enrichment()
+        conn.execute("CREATE TABLE title_wikidata_full_attempts (tconst TEXT, status TEXT, completed_at TEXT)")
+        conn.execute("CREATE TABLE title_wikidata_genres (tconst TEXT, genre_qid TEXT, genre_label TEXT)")
+        conn.execute("CREATE TABLE title_wikidata_themes (tconst TEXT, theme_qid TEXT, theme_label TEXT, source TEXT)")
+        conn.execute("CREATE TABLE title_awards (tconst TEXT, award_qid TEXT, award_label TEXT, result TEXT, ceremony_qid TEXT, ceremony_label TEXT, year TEXT)")
+        conn.execute(
+            "INSERT INTO title_enrichment VALUES ('tt1', 578, 'desc', 'tag', 'p.jpg', 'b.jpg', NULL, NULL, "
+            "'en', NULL, NULL, NULL, NULL, NULL, NULL, '2026-01-01', 'Q1000')"
+        )
+        cur = FakeCursor()
+        report = sync_watched_titles(conn, FakeConn(cur), ["tt1"], sources=("tmdb",))
+        assert set(report) == {"tmdb"}
+        # Cinemorgue/review_scores tables must never be touched when
+        # not requested -- this is the whole point of a source-scoped
+        # sync for a source-specific batch.
+        assert cur.rows_for("cinemorgue_status") is None
+        assert cur.rows_for("review_scores") is None
+
+    def test_wikidata_alone_still_gets_wikidata_id_from_tmdb(self, monkeypatch):
+        # enrichment.wikidata_facts.wikidata_id has always come from
+        # TMDB's own external_ids, not an independent Wikidata fetch --
+        # requesting only 'wikidata' must still read it off title_enrichment.
+        monkeypatch.setattr("psycopg2.extras.execute_values", fake_execute_values)
+        conn = _sqlite_with_title_enrichment()
+        conn.execute("CREATE TABLE title_wikidata_full_attempts (tconst TEXT, status TEXT, completed_at TEXT)")
+        conn.execute("CREATE TABLE title_wikidata_genres (tconst TEXT, genre_qid TEXT, genre_label TEXT)")
+        conn.execute("CREATE TABLE title_wikidata_themes (tconst TEXT, theme_qid TEXT, theme_label TEXT, source TEXT)")
+        conn.execute("CREATE TABLE title_awards (tconst TEXT, award_qid TEXT, award_label TEXT, result TEXT, ceremony_qid TEXT, ceremony_label TEXT, year TEXT)")
+        conn.execute(
+            "INSERT INTO title_enrichment VALUES ('tt1', 578, NULL, NULL, NULL, NULL, NULL, NULL, "
+            "NULL, NULL, NULL, NULL, NULL, NULL, NULL, '2026-01-01', 'Q1000')"
+        )
+        conn.execute("INSERT INTO title_wikidata_full_attempts VALUES ('tt1', 'full_success_with_data', '2026-01-01')")
+        cur = FakeCursor()
+        report = sync_watched_titles(conn, FakeConn(cur), ["tt1"], sources=("wikidata",))
+        assert set(report) == {"wikidata"}
+        facts_rows = cur.rows_for("wikidata_facts")
+        assert facts_rows == [("tt1", "Q1000", "full_success_with_data", "2026-01-01")]
+        # tmdb_identity itself was never requested, so it's never written.
+        assert cur.rows_for("tmdb_identity") is None
 
 
 class TestReconcileCinemorgue:

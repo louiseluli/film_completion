@@ -253,3 +253,72 @@ def reconcile_all(sconn, pconn, watched: list[str]) -> dict:
         "tmdb": tmdb_report, "wikidata": wikidata_report, "ddd": ddd_report,
         "cinemorgue": cinemorgue_report, "review_scores": len(review_rows),
     }
+
+
+VALID_SOURCES = ("tmdb", "wikidata", "ddd", "cinemorgue", "review_scores")
+
+
+def sync_watched_titles(sconn, pconn, tconsts: list[str], sources: tuple[str, ...] = ("tmdb", "wikidata", "ddd")) -> dict:
+    """Reconciles only the named sources for an explicit, bounded list
+    of tconsts -- the reusable path for a source-specific batch (e.g.
+    "these 9 movies just got a real Wikidata/DDD pass") that must not
+    also touch Cinemorgue/review_scores -- or even TMDB's own tables --
+    when they weren't requested. 'wikidata' needs a wikidata_id, which
+    has always come from TMDB's external_ids rather than an independent
+    Wikidata fetch, but reading it must not silently also write
+    tmdb_identity/tmdb_detail/tmdb_genres/tmdb_keywords as a side
+    effect when 'tmdb' itself wasn't requested -- so this reads
+    wikidata_id directly off SQLite's title_enrichment instead of
+    calling the full reconcile_tmdb when only 'wikidata' is wanted.
+
+    Every reconcile_* call here is scoped to exactly `tconsts` -- never
+    a wider set -- so this can be called repeatedly for small, named
+    batches without ever touching titles outside that batch."""
+    unknown = set(sources) - set(VALID_SOURCES)
+    if unknown:
+        raise ValueError(f"unknown source(s): {sorted(unknown)} -- must be one of {VALID_SOURCES}")
+
+    pcur = pconn.cursor()
+    report = {}
+
+    wikidata_ids_found = {}
+    if "tmdb" in sources:
+        tmdb_report = reconcile_tmdb(sconn, pcur, tconsts)
+        wikidata_ids_found = tmdb_report.pop("wikidata_ids_found")
+        pconn.commit()
+        report["tmdb"] = tmdb_report
+    elif "wikidata" in sources:
+        ph = ",".join("?" * len(tconsts))
+        wdid_rows = sconn.execute(
+            f"SELECT tconst, wikidata_id FROM title_enrichment WHERE tconst IN ({ph}) "
+            "AND wikidata_id IS NOT NULL", tconsts,
+        ).fetchall()
+        wikidata_ids_found = dict(wdid_rows)
+
+    if "wikidata" in sources:
+        report["wikidata"] = reconcile_wikidata(sconn, pcur, tconsts, wikidata_ids_found)
+        pconn.commit()
+
+    if "ddd" in sources:
+        report["ddd"] = reconcile_ddd(sconn, pcur, tconsts)
+        pconn.commit()
+
+    if "cinemorgue" in sources:
+        pcur.execute("SELECT nconst FROM core.persons")
+        core_nconsts = {r[0] for r in pcur.fetchall()}
+        report["cinemorgue"] = reconcile_cinemorgue(sconn, pcur, tconsts, core_nconsts)
+        pconn.commit()
+
+    if "review_scores" in sources:
+        from pipeline.postgres.review_scores import reconcile_review_scores
+        review_rows = reconcile_review_scores(sconn, pcur, tconsts)
+        psycopg2.extras.execute_values(
+            pcur, "INSERT INTO enrichment.review_scores (tconst, source_id, source_name, raw_score, "
+            "normalized_score, review_count, score_type, retrieved_at, provenance_source, normalization_method) "
+            "VALUES %s ON CONFLICT DO NOTHING", review_rows,
+        )
+        pconn.commit()
+        report["review_scores"] = len(review_rows)
+
+    pcur.close()
+    return report
