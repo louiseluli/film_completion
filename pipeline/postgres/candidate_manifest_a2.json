@@ -1,0 +1,5329 @@
+[
+  {
+    "tconst": "tt0004099",
+    "title": "His Majesty, the Scarecrow of Oz",
+    "year": "1914",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by J. Farrell MacDonald, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0531759 listed as director; 575 votes, 5.3 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0004207",
+    "title": "The Last Egyptian",
+    "year": "1914",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by J. Farrell MacDonald, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0531759 listed as director; 29 votes, 5.2 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": "no_match",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata"
+    ]
+  },
+  {
+    "tconst": "tt0004558",
+    "title": "Samson",
+    "year": "1914",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by J. Farrell MacDonald, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0531759 listed as director; 36 votes, 6.3 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0012565",
+    "title": "A Perfect Crime",
+    "year": "1921",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "no_match"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0014358",
+    "title": "The Pilgrim",
+    "year": "1923",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Charles Chaplin, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000122 listed as director; 6150 votes, 7.2 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0014624",
+    "title": "A Woman of Paris: A Drama of Fate",
+    "year": "1923",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Charles Chaplin, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000122 listed as director; 6877 votes, 6.9 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "no_match",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0015770",
+    "title": "Durand of the Bad Lands",
+    "year": "1925",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0015866",
+    "title": "Gold and the Girl",
+    "year": "1925",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0015903",
+    "title": "Hearts and Spurs",
+    "year": "1925",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0016094",
+    "title": "Marriage in Transit",
+    "year": "1925",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0017075",
+    "title": "The Lodger: A Story of the London Fog",
+    "year": "1927",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Alfred Hitchcock, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000033 listed as director; 14867 votes, 7.3 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0017328",
+    "title": "The Road to Glory",
+    "year": "1926",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0017935",
+    "title": "The Girl from Everywhere",
+    "year": "1927",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "no_match"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0018835",
+    "title": "The Divine Sinner",
+    "year": "1928",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "no_match"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0019205",
+    "title": "Ned McCobb's Daughter",
+    "year": "1928",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0019288",
+    "title": "Power",
+    "year": "1928",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "no_match",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0019377",
+    "title": "Show Folks",
+    "year": "1928",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0019690",
+    "title": "Big News",
+    "year": "1929",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0019702",
+    "title": "Blackmail",
+    "year": "1929",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Alfred Hitchcock, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000033 listed as director; 13384 votes, 6.9 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0019983",
+    "title": "High Voltage",
+    "year": "1929",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0020305",
+    "title": "The Racketeer",
+    "year": "1929",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0020649",
+    "title": "The Arizona Kid",
+    "year": "1930",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0020873",
+    "title": "Fast and Loose",
+    "year": "1930",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0021327",
+    "title": "Safety in Numbers",
+    "year": "1930",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0021759",
+    "title": "A Connecticut Yankee",
+    "year": "1931",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q4656074: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0021988",
+    "title": "I Take This Woman",
+    "year": "1931",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0022006",
+    "title": "It Pays to Advertise",
+    "year": "1931",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0022043",
+    "title": "Ladies' Man",
+    "year": "1931",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0022525",
+    "title": "Up Pops the Devil",
+    "year": "1931",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0023277",
+    "title": "No Man of Her Own",
+    "year": "1932",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0023278",
+    "title": "No More Orchids",
+    "year": "1932",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0023279",
+    "title": "No One Man",
+    "year": "1932",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0023322",
+    "title": "The Passionate Plumber",
+    "year": "1932",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q2088887: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0023479",
+    "title": "Sinners in the Sun",
+    "year": "1932",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0023659",
+    "title": "Virtue",
+    "year": "1932",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0023842",
+    "title": "Brief Moment",
+    "year": "1933",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0023973",
+    "title": "The Eagle and the Hawk",
+    "year": "1933",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0024041",
+    "title": "From Hell to Heaven",
+    "year": "1933",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0024631",
+    "title": "Supernatural",
+    "year": "1933",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0024771",
+    "title": "White Woman",
+    "year": "1933",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0024800",
+    "title": "Zoo in Budapest",
+    "year": "1933",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Rowland V. Lee, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0498174 listed as director; 541 votes, 6.7 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0024903",
+    "title": "Bolero",
+    "year": "1934",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0025163",
+    "title": "The Gay Bride",
+    "year": "1934",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0025164",
+    "title": "The Gay Divorcee",
+    "year": "1934",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q947098: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0025366",
+    "title": "Lady by Choice",
+    "year": "1934",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0025580",
+    "title": "Now and Forever",
+    "year": "1934",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0025965",
+    "title": "We're Not Dressing",
+    "year": "1934",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0026956",
+    "title": "Rumba",
+    "year": "1935",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0029058",
+    "title": "It's Love I'm After",
+    "year": "1937",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q2481740: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "no_match"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0029171",
+    "title": "A Night of Terror",
+    "year": "1937",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Rowland V. Lee, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0498174 listed as director; 756 votes, 6.5 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "no_match",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0029626",
+    "title": "Swing High, Swing Low",
+    "year": "1937",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0029675",
+    "title": "The Toast of New York",
+    "year": "1937",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Rowland V. Lee, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0498174 listed as director; 1285 votes, 6.3 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0029940",
+    "title": "Boy Meets Girl",
+    "year": "1938",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q4952101: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0030685",
+    "title": "The Road to Reno",
+    "year": "1938",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q3989049: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0031602",
+    "title": "Made for Each Other",
+    "year": "1939",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0032049",
+    "title": "Tower of London",
+    "year": "1939",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Rowland V. Lee, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0498174 listed as director; 2420 votes, 6.6 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0033076",
+    "title": "The Son of Monte Cristo",
+    "year": "1940",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Rowland V. Lee, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0498174 listed as director; 957 votes, 6.2 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0033150",
+    "title": "They Knew What They Wanted",
+    "year": "1940",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0033221",
+    "title": "Vigil in the Night",
+    "year": "1940",
+    "buckets": [
+      "carole_lombard_filmography"
+    ],
+    "selection_reasons": [
+      "Carole Lombard acting credit (IMDb title.principals.tsv.gz)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0033792",
+    "title": "Kisses for Breakfast",
+    "year": "1941",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q16252271: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0037017",
+    "title": "Lifeboat",
+    "year": "1944",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Alfred Hitchcock, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000033 listed as director; 33374 votes, 7.6 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0037576",
+    "title": "Captain Kidd",
+    "year": "1945",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Rowland V. Lee, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0498174 listed as director; 2396 votes, 6.3 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0039631",
+    "title": "Monsieur Verdoux",
+    "year": "1947",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Charles Chaplin, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000122 listed as director; 20468 votes, 7.8 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0040261",
+    "title": "Daffy Dilly",
+    "year": "1948",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q5208327: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0040599",
+    "title": "Miss Tatlock's Millions",
+    "year": "1948",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q3790598: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0040984",
+    "title": "You Were Never Duckier",
+    "year": "1948",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q8057590: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0041259",
+    "title": "A Connecticut Yankee in King Arthur's Court",
+    "year": "1949",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q2155090: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0043327",
+    "title": "Behave Yourself!",
+    "year": "1951",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q4880680: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0044596",
+    "title": "I'll Get You",
+    "year": "1952",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Peter Graham Scott, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0779670 listed as director; 511 votes, 5.5 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "no_match",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0044916",
+    "title": "Monkey Business",
+    "year": "1952",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q545725: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0045897",
+    "title": "I Confess",
+    "year": "1953",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Alfred Hitchcock, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000033 listed as director; 25110 votes, 7.2 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0046876",
+    "title": "Creature from the Black Lagoon",
+    "year": "1954",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Jack Arnold, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000791 listed as director; 38111 votes, 6.9 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0047577",
+    "title": "This Island Earth",
+    "year": "1955",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Jack Arnold, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000791 listed as director; 11361 votes, 5.9 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "no_match",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0048554",
+    "title": "Revenge of the Creature",
+    "year": "1955",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Jack Arnold, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000791 listed as director; 7675 votes, 5.6 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0048696",
+    "title": "Tarantula",
+    "year": "1955",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Jack Arnold, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000791 listed as director; 11797 votes, 6.4 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0049964",
+    "title": "World Without End",
+    "year": "1956",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1164095: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0050096",
+    "title": "Account Rendered",
+    "year": "1957",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Peter Graham Scott, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0779670 listed as director; 427 votes, 6.1 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0050243",
+    "title": "The Chaplin Revue",
+    "year": "1959",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Charles Chaplin, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000122 listed as director; 1725 votes, 7.7 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0050598",
+    "title": "A King in New York",
+    "year": "1957",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Charles Chaplin, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000122 listed as director; 9728 votes, 7.0 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0052002",
+    "title": "No Name on the Bullet",
+    "year": "1959",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Jack Arnold, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000791 listed as director; 3483 votes, 7.2 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0052545",
+    "title": "Alias Jesse James",
+    "year": "1959",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1090022: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "no_match"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0053084",
+    "title": "The Mouse That Roared",
+    "year": "1959",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Jack Arnold, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000791 listed as director; 10128 votes, 6.9 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0053895",
+    "title": "The Headless Ghost",
+    "year": "1959",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Peter Graham Scott, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0779670 listed as director; 514 votes, 4.2 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0054387",
+    "title": "The Time Machine",
+    "year": "1960",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1217787: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0054473",
+    "title": "Who Was That Lady?",
+    "year": "1960",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q2322404: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0056869",
+    "title": "The Birds",
+    "year": "1963",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Alfred Hitchcock, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000033 listed as director; 218588 votes, 7.6 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0056870",
+    "title": "Bitter Harvest",
+    "year": "1963",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Peter Graham Scott, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0779670 listed as director; 350 votes, 6.2 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0056960",
+    "title": "The Cracksman",
+    "year": "1963",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Peter Graham Scott, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0779670 listed as director; 257 votes, 5.9 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0057055",
+    "title": "Father Came Too!",
+    "year": "1964",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Peter Graham Scott, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0779670 listed as director; 371 votes, 6.2 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0057193",
+    "title": "It's a Mad, Mad, Mad, Mad World",
+    "year": "1963",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1306890: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0058153",
+    "title": "Good Neighbor Sam",
+    "year": "1964",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1380367: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0058315",
+    "title": "Bao lian deng",
+    "year": "1964",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Chia-Hsiang Wu, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0156927 listed as director; 22 votes, 7.0 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0061523",
+    "title": "A Countess from Hong Kong",
+    "year": "1967",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Charles Chaplin, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000122 listed as director; 7672 votes, 6.1 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "no_match"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0062759",
+    "title": "The Diamond Arm",
+    "year": "1969",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1999930: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0063105",
+    "title": "Golden Swallow",
+    "year": "1968",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Cheh Chang, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0151653 listed as director; 974 votes, 6.7 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "matched"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0064265",
+    "title": "Return of the One-Armed Swordsman",
+    "year": "1969",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Cheh Chang, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0151653 listed as director; 1622 votes, 7.2 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0066808",
+    "title": "Bananas",
+    "year": "1971",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q806092: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0067589",
+    "title": "Plaza Suite",
+    "year": "1971",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q3280692: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0068310",
+    "title": "The Boxer from Shantung",
+    "year": "1972",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Cheh Chang, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0151653 listed as director; 1744 votes, 7.0 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0069518",
+    "title": "Triple Irons",
+    "year": "1971",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Cheh Chang, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0151653 listed as director; 1911 votes, 7.2 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "no_match",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0069881",
+    "title": "Dynasty of Blood",
+    "year": "1973",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Cheh Chang, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0151653 listed as director; 919 votes, 6.8 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "no_match",
+      "cinemorgue_attempt_status": "matched"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0070047",
+    "title": "The Exorcist",
+    "year": "1973",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 494718 votes, 8.1 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "matched"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0070297",
+    "title": "The Legend of the 7 Golden Vampires",
+    "year": "1974",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Cheh Chang, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0151653 listed as director; 5479 votes, 5.8 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0071514",
+    "title": "For Pete's Sake",
+    "year": "1974",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q2064242: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0073008",
+    "title": "The Fortune",
+    "year": "1975",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1961880: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0074512",
+    "title": "Family Plot",
+    "year": "1976",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Alfred Hitchcock, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0000033 listed as director; 26730 votes, 6.8 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0074747",
+    "title": "The Killer Meteors",
+    "year": "1976",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Wei Lo, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0516344 listed as director; 1280 votes, 4.9 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0075439",
+    "title": "New Fist of Fury",
+    "year": "1976",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Wei Lo, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0516344 listed as director; 2039 votes, 5.5 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0076227",
+    "title": "To Kill with Intrigue",
+    "year": "1977",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Wei Lo, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0516344 listed as director; 1532 votes, 5.3 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0077541",
+    "title": "Magnificent Bodyguards",
+    "year": "1978",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Wei Lo, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0516344 listed as director; 1061 votes, 5.5 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "no_match",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0077651",
+    "title": "Halloween",
+    "year": "1978",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 336459 votes, 7.7 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0078128",
+    "title": "Spiritual Kung Fu",
+    "year": "1978",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Wei Lo, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0516344 listed as director; 2780 votes, 5.8 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0078401",
+    "title": "The Time Machine",
+    "year": "1978",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q7769319: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0078723",
+    "title": "1941",
+    "year": "1979",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q207482: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0079367",
+    "title": "The Jerk",
+    "year": "1979",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1808437: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0079484",
+    "title": "Dragon Fist",
+    "year": "1979",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Wei Lo, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0516344 listed as director; 3150 votes, 6.0 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0080025",
+    "title": "Time After Time",
+    "year": "1979",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1430511: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0080062",
+    "title": "Unidentified Flying Oddball",
+    "year": "1979",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1795954: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "no_match",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0080736",
+    "title": "The Final Countdown",
+    "year": "1980",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q503033: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0081633",
+    "title": "Time Bandits",
+    "year": "1981",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1426318: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0082763",
+    "title": "Modern Problems",
+    "year": "1981",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q627568: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0086491",
+    "title": "Twilight Zone: The Movie",
+    "year": "1983",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1330737: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0086625",
+    "title": "Young Warriors",
+    "year": "1983",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Deran Sarafian, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0764776 listed as director; 645 votes, 4.7 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0087800",
+    "title": "A Nightmare on Elm Street",
+    "year": "1984",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 288690 votes, 7.4 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "matched"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0087815",
+    "title": "Not for Publication",
+    "year": "1984",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q7062299: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "no_match"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0087910",
+    "title": "The Philadelphia Experiment",
+    "year": "1984",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1170100: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0089652",
+    "title": "My Science Project",
+    "year": "1985",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1475607: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0090192",
+    "title": "Trancers",
+    "year": "1984",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q2448717: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0090605",
+    "title": "Aliens",
+    "year": "1986",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 835121 votes, 8.4 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0091059",
+    "title": "Flight of the Navigator",
+    "year": "1986",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1193503: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0091738",
+    "title": "Peggy Sue Got Married",
+    "year": "1986",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q903257: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0092007",
+    "title": "Star Trek IV: The Voyage Home",
+    "year": "1986",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q471842: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0092530",
+    "title": "Alien Predator",
+    "year": "1986",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Deran Sarafian, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0764776 listed as director; 1493 votes, 3.9 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0094797",
+    "title": "Q909126",
+    "year": "1988",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q909126: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0096928",
+    "title": "Bill & Ted's Excellent Adventure",
+    "year": "1989",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q795042: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0098480",
+    "title": "Time Trackers",
+    "year": "1989",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q66689303: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0098482",
+    "title": "To Die For",
+    "year": "1988",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Deran Sarafian, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0764776 listed as director; 655 votes, 4.7 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0099088",
+    "title": "Back to the Future Part III",
+    "year": "1990",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q230552: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0101452",
+    "title": "Bill & Ted's Bogus Journey",
+    "year": "1991",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q795040: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0102603",
+    "title": "Oscar",
+    "year": "1991",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q302682: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0103116",
+    "title": "Trancers II",
+    "year": "1991",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q3997419: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0103644",
+    "title": "Alien\u00b3",
+    "year": "1992",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 350173 votes, 6.4 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0103874",
+    "title": "Dracula",
+    "year": "1992",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 266710 votes, 7.4 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0104376",
+    "title": "The Gun in Betty Lou's Handbag",
+    "year": "1992",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q7738521: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0105632",
+    "title": "Trancers III",
+    "year": "1992",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q3795228: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0106220",
+    "title": "Addams Family Values",
+    "year": "1993",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Barry Sonnenfeld, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0001756 listed as director; 122687 votes, 6.9 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0106308",
+    "title": "Army of Darkness",
+    "year": "1992",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q471992: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0106941",
+    "title": "For Love or Money",
+    "year": "1993",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Barry Sonnenfeld, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0001756 listed as director; 16535 votes, 6.2 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0108308",
+    "title": "Teenage Mutant Ninja Turtles III",
+    "year": "1993",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1463466: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "matched"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0109959",
+    "title": "Gunmen",
+    "year": "1993",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Deran Sarafian, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0764776 listed as director; 4025 votes, 5.3 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0110074",
+    "title": "The Hudsucker Proxy",
+    "year": "1994",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q313998: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0110148",
+    "title": "Interview with the Vampire",
+    "year": "1994",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 373956 votes, 7.5 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0110622",
+    "title": "Naked Gun 33\u2153: The Final Insult",
+    "year": "1994",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q385309: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "no_match",
+      "cinemorgue_attempt_status": "matched"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0110999",
+    "title": "The Road Killers",
+    "year": "1994",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Deran Sarafian, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0764776 listed as director; 1887 votes, 5.1 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0111280",
+    "title": "Star Trek Generations",
+    "year": "1994",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q723679: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0111400",
+    "title": "Terminal Velocity",
+    "year": "1994",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Deran Sarafian, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0764776 listed as director; 15474 votes, 5.5 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0113161",
+    "title": "Get Shorty",
+    "year": "1995",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Barry Sonnenfeld, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0001756 listed as director; 96705 votes, 6.9 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0113538",
+    "title": "A Kid in King Arthur's Court",
+    "year": "1995",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q947262: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0114429",
+    "title": "Shirli-Myrli",
+    "year": "1995",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1626592: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "no_match",
+      "cinemorgue_attempt_status": "no_match"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0114694",
+    "title": "Tommy Boy",
+    "year": "1995",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q644041: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0115697",
+    "title": "Black Sheep",
+    "year": "1996",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q880549: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0116367",
+    "title": "From Dusk Till Dawn",
+    "year": "1996",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 367063 votes, 7.2 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0117731",
+    "title": "Star Trek: First Contact",
+    "year": "1996",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q221236: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0118583",
+    "title": "Alien: Resurrection",
+    "year": "1997",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 290312 votes, 6.2 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "matched"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0118836",
+    "title": "Chairman of the Board",
+    "year": "1997",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q5068089: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0119214",
+    "title": "Gone Fishin'",
+    "year": "1997",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1192024: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "no_match"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0120184",
+    "title": "Sphere",
+    "year": "1998",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q744500: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "matched"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0120373",
+    "title": "Trial and Error",
+    "year": "1997",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q963283: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0120611",
+    "title": "Blade",
+    "year": "1998",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 327629 votes, 7.1 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0120738",
+    "title": "Lost in Space",
+    "year": "1998",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q502908: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0120804",
+    "title": "Resident Evil",
+    "year": "2002",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 307412 votes, 6.6 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0120838",
+    "title": "Sour Grapes",
+    "year": "1998",
+    "buckets": [
+      "screwball_comedy_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced screwball comedy classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1677306: wdt:P136 (genre) = wd:Q248583 (screwball comedy film)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0123755",
+    "title": "Cube",
+    "year": "1997",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 260170 votes, 7.1 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0127624",
+    "title": "A Kid in Aladdin's Palace",
+    "year": "1997",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q3793918: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0129119",
+    "title": "The Golden Age of Comedy",
+    "year": "1957",
+    "buckets": [
+      "carole_lombard_documentary"
+    ],
+    "selection_reasons": [
+      "Documentary/retrospective about Carole Lombard"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0133152",
+    "title": "Planet of the Apes",
+    "year": "2001",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q469624: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0134847",
+    "title": "Pitch Black",
+    "year": "2000",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 262742 votes, 7.0 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0176892",
+    "title": "A Knight in Camelot",
+    "year": "1998",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q637769: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0185937",
+    "title": "The Blair Witch Project",
+    "year": "1999",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 313327 votes, 6.5 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0186016",
+    "title": "Da xia fu chou ji",
+    "year": "1967",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Chia-Hsiang Wu, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0156927 listed as director; 29 votes, 6.7 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0186712",
+    "title": "Ye gu niang",
+    "year": "1966",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Chia-Hsiang Wu, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0156927 listed as director; 19 votes, 7.6 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0187738",
+    "title": "Blade II",
+    "year": "2002",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 251034 votes, 6.7 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0192494",
+    "title": "Qian mian da dao",
+    "year": "1968",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Chia-Hsiang Wu, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0156927 listed as director; 28 votes, 6.7 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0213322",
+    "title": "Tomorrow I'll Wake Up and Scald Myself with Tea",
+    "year": "1977",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q2659490: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "no_match"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0219854",
+    "title": "Disney's The Kid",
+    "year": "2000",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q280186: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "no_match"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0246464",
+    "title": "Big Trouble",
+    "year": "2002",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Barry Sonnenfeld, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0001756 listed as director; 22895 votes, 6.4 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0265087",
+    "title": "Black Knight",
+    "year": "2001",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q1468455: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0268695",
+    "title": "The Time Machine",
+    "year": "2002",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q499633: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "matched"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0293092",
+    "title": "Dexter's Laboratory: Ego Trip",
+    "year": "1999",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q5804816: wdt:P136 (genre) = wd:Q104765957 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0346484",
+    "title": "The Price of Love",
+    "year": "1970",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Chia-Hsiang Wu, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0156927 listed as director; 24 votes, 6.6 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": "no_match",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "wikidata"
+    ]
+  },
+  {
+    "tconst": "tt0349683",
+    "title": "King Arthur",
+    "year": "2004",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Antoine Fuqua, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0298807 listed as director; 182207 votes, 6.3 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0363547",
+    "title": "Dawn of the Dead",
+    "year": "2004",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 286904 votes, 7.2 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0365748",
+    "title": "Shaun of the Dead",
+    "year": "2004",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 635191 votes, 7.8 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0372213",
+    "title": "Clark Gable and Carole Lombard",
+    "year": "2003",
+    "buckets": [
+      "carole_lombard_documentary"
+    ],
+    "selection_reasons": [
+      "Documentary/retrospective about Carole Lombard"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": "no_match",
+      "cinemorgue_attempt_status": "no_match"
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata"
+    ]
+  },
+  {
+    "tconst": "tt0408236",
+    "title": "Sweeney Todd: The Demon Barber of Fleet Street",
+    "year": "2007",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 404940 votes, 7.3 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "matched"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0430162",
+    "title": "Pen huo mei ren yu",
+    "year": "1970",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Chia-Hsiang Wu, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0156927 listed as director; 36 votes, 6.2 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0435625",
+    "title": "The Descent",
+    "year": "2005",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 269852 votes, 7.2 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0449089",
+    "title": "RV",
+    "year": "2006",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Barry Sonnenfeld, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0001756 listed as director; 66885 votes, 5.6 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0461193",
+    "title": "Dear Mr. Gable",
+    "year": "1968",
+    "buckets": [
+      "carole_lombard_documentary"
+    ],
+    "selection_reasons": [
+      "Documentary/retrospective about Carole Lombard"
+    ],
+    "supporting_evidence": [
+      "IMDb title.principals.tsv.gz: nconst=nm0001479 (Carole Lombard, 1908-1942, confirmed via name.basics birth/death years) credited as actress"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0463854",
+    "title": "28 Weeks Later",
+    "year": "2007",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 357138 votes, 6.8 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt0480249",
+    "title": "I Am Legend",
+    "year": "2007",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 870129 votes, 7.2 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0816711",
+    "title": "World War Z",
+    "year": "2013",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 776657 votes, 7.0 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt0822854",
+    "title": "Shooter",
+    "year": "2007",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Antoine Fuqua, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0298807 listed as director; 373910 votes, 7.2 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt1060277",
+    "title": "Cloverfield",
+    "year": "2008",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 441687 votes, 7.0 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt1077258",
+    "title": "Planet Terror",
+    "year": "2007",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 232239 votes, 7.0 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt1077368",
+    "title": "Dark Shadows",
+    "year": "2012",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 293098 votes, 6.2 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "matched"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt10954984",
+    "title": "Nope",
+    "year": "2022",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 312127 votes, 6.8 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt1139797",
+    "title": "Let the Right One In",
+    "year": "2008",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 238787 votes, 7.8 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt1156398",
+    "title": "Zombieland",
+    "year": "2009",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 662598 votes, 7.5 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt1179904",
+    "title": "Paranormal Activity",
+    "year": "2007",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 270620 votes, 6.3 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "matched"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt1179933",
+    "title": "10 Cloverfield Lane",
+    "year": "2016",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 381450 votes, 7.2 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt11866324",
+    "title": "Prey",
+    "year": "2022",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 268433 votes, 7.1 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt1312221",
+    "title": "Frankenstein",
+    "year": "2025",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 266078 votes, 7.4 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt15791034",
+    "title": "Barbarian",
+    "year": "2022",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 254659 votes, 7.0 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt1588173",
+    "title": "Warm Bodies",
+    "year": "2013",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 254019 votes, 6.8 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt1667308",
+    "title": "Sugar Bandits",
+    "year": null,
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Stefano Sollima, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm1356588 listed as director; 0 votes, None avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt1798684",
+    "title": "Southpaw",
+    "year": "2015",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Antoine Fuqua, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0298807 listed as director; 276182 votes, 7.3 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt18412256",
+    "title": "Alien: Romulus",
+    "year": "2024",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 281040 votes, 7.1 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt1893195",
+    "title": "A.C.A.B. - All Cops Are Bastards",
+    "year": "2012",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Stefano Sollima, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm1356588 listed as director; 8638 votes, 6.6 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt22001304",
+    "title": "Adagio",
+    "year": "2023",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Stefano Sollima, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm1356588 listed as director; 3324 votes, 6.6 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt2302755",
+    "title": "Olympus Has Fallen",
+    "year": "2013",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Antoine Fuqua, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0298807 listed as director; 305404 votes, 6.5 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt2316204",
+    "title": "Alien: Covenant",
+    "year": "2017",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 342057 votes, 6.4 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt2404435",
+    "title": "The Magnificent Seven",
+    "year": "2016",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Antoine Fuqua, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0298807 listed as director; 244078 votes, 6.9 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt31193180",
+    "title": "Sinners",
+    "year": "2025",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 398801 votes, 7.5 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt32094399",
+    "title": "Gods Unknown",
+    "year": null,
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Stefano Sollima, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm1356588 listed as director; 0 votes, None avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt4025514",
+    "title": "Suburra",
+    "year": "2015",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Stefano Sollima, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm1356588 listed as director; 23060 votes, 7.4 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt4383594",
+    "title": "Nine Lives",
+    "year": "2016",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Barry Sonnenfeld, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0001756 listed as director; 25641 votes, 5.3 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt4972582",
+    "title": "Split",
+    "year": "2016",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 615549 votes, 7.3 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt5040012",
+    "title": "Nosferatu",
+    "year": "2024",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 259236 votes, 7.1 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt5052474",
+    "title": "Sicario: Day of the Soldado",
+    "year": "2018",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Stefano Sollima, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm1356588 listed as director; 188928 votes, 7.1 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": "matched"
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt5442430",
+    "title": "Life",
+    "year": "2017",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 275119 votes, 6.6 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt5606664",
+    "title": "Doctor Sleep",
+    "year": "2019",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 242664 votes, 7.3 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt6253322",
+    "title": "Q4110373",
+    "year": "2006",
+    "buckets": [
+      "time_travel_sourced"
+    ],
+    "selection_reasons": [
+      "Wikidata-sourced time travel classification (not inferred from broad genre)"
+    ],
+    "supporting_evidence": [
+      "Wikidata Q4110373: wdt:P136 (genre) = wd:Q182154 (time travel film/time travel)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": false,
+      "wikidata_id_known": false,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "tmdb",
+      "wikidata",
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt6823368",
+    "title": "Glass",
+    "year": "2019",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 301758 votes, 6.6 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt7984734",
+    "title": "The Lighthouse",
+    "year": "2019",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 298101 votes, 7.4 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt8228288",
+    "title": "The Platform",
+    "year": "2019",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 320527 votes, 7.0 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": null,
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": [
+      "ddd"
+    ]
+  },
+  {
+    "tconst": "tt9421570",
+    "title": "The Guilty",
+    "year": "2021",
+    "buckets": [
+      "shortlist_anchor_relation"
+    ],
+    "selection_reasons": [
+      "Directed by Antoine Fuqua, who directs a shortlist anchor film"
+    ],
+    "supporting_evidence": [
+      "IMDb title.crew.tsv.gz: nconst=nm0298807 listed as director; 172371 votes, 6.3 avg rating"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  },
+  {
+    "tconst": "tt9764362",
+    "title": "The Menu",
+    "year": "2022",
+    "buckets": [
+      "horror_for_survival_review"
+    ],
+    "selection_reasons": [
+      "Horror genre, reserved for future protagonist/ending-survival review (Checkpoint C)"
+    ],
+    "supporting_evidence": [
+      "IMDb title.basics genres field contains 'Horror'; 489268 votes, 7.2 avg rating (>=20,000 votes threshold)"
+    ],
+    "cache_availability": {
+      "tmdb_detail_cached": true,
+      "wikidata_id_known": true,
+      "ddd_attempt_status": "matched",
+      "cinemorgue_attempt_status": null
+    },
+    "planned_source_work": []
+  }
+]
