@@ -338,7 +338,8 @@ async function renderObservationsForSlot(tconst, slotId) {
   if (!data.observations.length) { el.innerHTML = ''; return; }
   el.innerHTML = data.observations.map(o => {
     const who = o.nconst
-      ? (o.actor_name || o.nconst) + (o.character_name ? ' as ' + o.character_name : '')
+      ? `<a href="#" style="color:var(--accent)" onclick="renderActorPage('${o.nconst}'); return false;">${o.actor_name || o.nconst}</a>`
+        + (o.character_name ? ' as ' + o.character_name : '')
       : `${o.unresolved_actor_name} (unresolved -- for review)`;
     const outcomeText = o.outcome ? OUTCOME_LABELS[o.outcome] : 'no outcome set';
     let badge = '';
@@ -515,6 +516,40 @@ async function renderStandaloneFilm(tconst) {
   block.innerHTML = html;
   wireReactionBlock(block, tconst);
   await renderObservationsForSlot(tconst, slot);
+}
+
+async function renderActorPage(nconst) {
+  const container = document.getElementById('standalone-films');
+  const block = document.createElement('div');
+  block.className = 'anchor-block';
+  block.innerHTML = `<div class="loading">Loading actor...</div>`;
+  container.prepend(block);
+
+  const res = await fetch(`/api/person/${nconst}`);
+  if (!res.ok) { block.innerHTML = '<div class="meta">Could not load this person.</div>'; return; }
+  const d = await res.json();
+
+  let html = `<h2>${d.primary_name}${d.birth_year ? ` (${d.birth_year}${d.death_year ? '-' + d.death_year : ''})` : ''}</h2>`;
+  html += `<div class="pool-note">Actor page -- every manual observation entered about this person, across all their films.</div>`;
+  if (!d.observations.length) {
+    html += `<div class="meta">No observations recorded for this person yet.</div>`;
+  } else {
+    html += `<div class="obs-list">` + d.observations.map(o => {
+      const outcomeText = o.outcome ? OUTCOME_LABELS[o.outcome] : 'no outcome set';
+      let badge = '';
+      if (o.effective) {
+        if (o.effective.state === 'conflict') badge = `<span class="badge conflict">conflicts with Cinemorgue (${o.effective.cinemorgue_outcome})</span>`;
+        else if (o.effective.state === 'agreement') badge = `<span class="badge agreement">agrees with Cinemorgue</span>`;
+        else if (o.effective.state === 'manual_marked_unclear') badge = `<span class="badge unclear">marked unclear</span>`;
+      }
+      return `<div class="obs-item">
+        <div class="obs-head"><span><strong>${o.film_title} (${o.film_year || '?'}):</strong> ${o.character_name || ''} -- ${outcomeText} ${badge}</span></div>
+        ${o.note ? `<div>${o.note}</div>` : ''}
+      </div>`;
+    }).join('') + `</div>`;
+  }
+  html += `<button class="secondary" style="margin-top:10px" onclick="this.closest('.anchor-block').remove()">Close</button>`;
+  block.innerHTML = html;
 }
 
 document.getElementById('find-film-btn').addEventListener('click', async () => {

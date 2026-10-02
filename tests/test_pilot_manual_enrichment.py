@@ -3,6 +3,7 @@ import pytest
 from pilot.manual_enrichment import (
     edit_observation,
     get_current_observations,
+    get_current_observations_for_actor,
     get_unresolved_mentions_for_title,
     save_observation,
     search_actors,
@@ -160,6 +161,21 @@ class TestManualEnrichment:
             cur.execute("DELETE FROM cinemorgue.title_matches WHERE source_page_id=%s", (page_id,))
             cur.execute("DELETE FROM cinemorgue.source_pages WHERE id=%s", (page_id,))
             cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id='pytest-manual-fk-rerun'")
+            pg_conn.commit()
+
+    def test_actor_page_shows_observations_across_different_films(self, pg_conn, fixture_user):
+        # nm9000002 is cast in both tt9000001 and tt9000002 (seed fixture).
+        cur = pg_conn.cursor()
+        obs1 = save_observation(cur, fixture_user, "tt9000001", nconst="nm9000002", outcome="dies")
+        obs2 = save_observation(cur, fixture_user, "tt9000002", nconst="nm9000002", outcome="survives")
+        try:
+            actor_obs = get_current_observations_for_actor(cur, "nm9000002")
+            ids = {o["observation_id"] for o in actor_obs}
+            assert {obs1, obs2} <= ids
+            tconsts = {o["tconst"] for o in actor_obs if o["observation_id"] in (obs1, obs2)}
+            assert tconsts == {"tt9000001", "tt9000002"}
+        finally:
+            cur.execute("DELETE FROM personal.manual_death_observations WHERE observation_id IN (%s, %s)", (obs1, obs2))
             pg_conn.commit()
 
     def test_get_unresolved_mentions_returns_original_text(self, pg_conn):

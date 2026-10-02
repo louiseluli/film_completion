@@ -24,6 +24,7 @@ from pilot.explain import explanation_text, shared_features
 from pilot.manual_enrichment import (
     edit_observation,
     get_current_observations,
+    get_current_observations_for_actor,
     get_unresolved_mentions_for_title,
     save_observation,
     search_actors,
@@ -339,3 +340,31 @@ def api_undo_observation(observation_id: int):
         )
         tconst = cur.fetchone()[0]
         return {"observations": get_current_observations(cur, tconst)}
+
+
+@app.get("/api/person/{nconst}")
+def api_person(nconst: str):
+    """The actor page: this person's observations across every film
+    they've been given one for, each with the film title/year for
+    context and the same effective-outcome combination used on the
+    film page. IMDb-canonical identity only -- 404s for anything not
+    already a real core.persons row."""
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT primary_name, birth_year, death_year FROM core.persons WHERE nconst=%s", (nconst,))
+        row = cur.fetchone()
+        if row is None:
+            raise HTTPException(404, f"Unknown person {nconst}")
+        primary_name, birth_year, death_year = row
+
+        observations = get_current_observations_for_actor(cur, nconst)
+        for obs in observations:
+            cur.execute("SELECT primary_title, start_year FROM core.titles WHERE tconst=%s", (obs["tconst"],))
+            t = cur.fetchone()
+            obs["film_title"], obs["film_year"] = (t[0], t[1]) if t else (obs["tconst"], None)
+            obs["effective"] = effective_outcome_for_pair(cur, obs["tconst"], nconst)
+
+        return {
+            "nconst": nconst, "primary_name": primary_name, "birth_year": birth_year, "death_year": death_year,
+            "observations": observations,
+        }

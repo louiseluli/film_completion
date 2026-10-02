@@ -147,27 +147,53 @@ def undo_observation(cur, observation_id: int) -> int:
     return new_id
 
 
+_OBSERVATION_COLUMNS = [
+    "observation_id", "tconst", "nconst", "unresolved_actor_name", "character_name", "outcome",
+    "narrative_detail", "note", "scene_timestamp", "source_link", "action",
+    "resolves_unresolved_mention_id", "created_at", "user_id",
+]
+
+
+def _reduce_to_current(rows: list[tuple], all_supersedes: set[int]) -> list[dict]:
+    by_id = {r[0]: dict(zip(_OBSERVATION_COLUMNS, r, strict=True)) for r in rows}
+    current = [obs for oid, obs in by_id.items() if oid not in all_supersedes]
+    return [obs for obs in current if obs["action"] != "undo"]
+
+
 def get_current_observations(cur, tconst: str) -> list[dict]:
     """Every distinct observation LINEAGE for this title, each reduced
     to its current (latest, non-superseded) state. An 'undo' lineage is
     excluded entirely -- it reads as if the observation were never
     made, not as a visible row with a cleared outcome."""
     cur.execute(
-        "SELECT observation_id, nconst, unresolved_actor_name, character_name, outcome, narrative_detail, "
-        "note, scene_timestamp, source_link, action, resolves_unresolved_mention_id, created_at, user_id "
-        "FROM personal.manual_death_observations WHERE tconst = %s ORDER BY created_at", (tconst,),
+        "SELECT observation_id, tconst, nconst, unresolved_actor_name, character_name, outcome, "
+        "narrative_detail, note, scene_timestamp, source_link, action, resolves_unresolved_mention_id, "
+        "created_at, user_id FROM personal.manual_death_observations WHERE tconst = %s ORDER BY created_at",
+        (tconst,),
     )
     rows = cur.fetchall()
-    columns = ["observation_id", "nconst", "unresolved_actor_name", "character_name", "outcome",
-               "narrative_detail", "note", "scene_timestamp", "source_link", "action",
-               "resolves_unresolved_mention_id", "created_at", "user_id"]
-    by_id = {r[0]: dict(zip(columns, r, strict=True)) for r in rows}
-
     cur.execute(
         "SELECT supersedes_observation_id FROM personal.manual_death_observations "
         "WHERE tconst = %s AND supersedes_observation_id IS NOT NULL", (tconst,),
     )
     superseded_ids = {r[0] for r in cur.fetchall()}
+    return _reduce_to_current(rows, superseded_ids)
 
-    current = [obs for oid, obs in by_id.items() if oid not in superseded_ids]
-    return [obs for obs in current if obs["action"] != "undo"]
+
+def get_current_observations_for_actor(cur, nconst: str) -> list[dict]:
+    """Every current observation about this actor, across ALL films --
+    the actor-page view. Same reduction rule as get_current_observations,
+    just keyed by nconst instead of tconst."""
+    cur.execute(
+        "SELECT observation_id, tconst, nconst, unresolved_actor_name, character_name, outcome, "
+        "narrative_detail, note, scene_timestamp, source_link, action, resolves_unresolved_mention_id, "
+        "created_at, user_id FROM personal.manual_death_observations WHERE nconst = %s ORDER BY created_at",
+        (nconst,),
+    )
+    rows = cur.fetchall()
+    cur.execute(
+        "SELECT supersedes_observation_id FROM personal.manual_death_observations "
+        "WHERE nconst = %s AND supersedes_observation_id IS NOT NULL", (nconst,),
+    )
+    superseded_ids = {r[0] for r in cur.fetchall()}
+    return _reduce_to_current(rows, superseded_ids)
