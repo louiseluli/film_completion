@@ -452,3 +452,176 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
         "unresolved_mentions_recorded": len(unresolved_mentions),
         "unresolved_title_mentions_recorded": len(unresolved_title_mentions),
     }
+
+
+def populate_title_page_claims_for_titles(conn, tconsts: list[str]) -> dict:
+    """Bounded counterpart to populate_claims: re-derives outcome_claims/
+    death_events from ONLY the title pages belonging to an explicit
+    tconst list -- never the snapshot-wide delete-and-recompute
+    populate_claims performs. For a title whose own page is already
+    matched (coverage_state='processing_incomplete' -- the title-page
+    cast list has some newly-resolvable actor names now that
+    cinemorgue_person_import.import_and_confirm_needs_review_persons
+    has run), this is the targeted way to re-check just that page's
+    cast against the now-larger core.persons, without touching any
+    other title's claims, any person-page-sourced claims, or the
+    broader ~46,000-row needs_review backlog.
+
+    Deliberately does NOT touch person-page claims at all -- a title in
+    this coverage_state already has its own matched title page as the
+    authoritative source; reprocessing the whole person-claims pipeline
+    too would be the "global repopulation" this function exists to
+    avoid. If a person page ALSO independently claims one of these
+    titles, that claim is untouched here and remains whatever it
+    already was.
+
+    Ends by recomputing cinemorgue.title_snapshot_attempts for exactly
+    these tconsts, so a title whose cast is now fully resolved actually
+    flips to 'matched_checked'."""
+    from pipeline.postgres.cinemorgue_title_attempts import populate_title_snapshot_attempts
+
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT sp.id FROM cinemorgue.source_pages sp "
+        "JOIN cinemorgue.title_matches tm ON tm.source_page_id = sp.id "
+        "WHERE tm.tconst = ANY(%s) AND tm.match_status = 'matched' AND sp.page_type = 'title'",
+        (tconsts,),
+    )
+    page_ids = [r[0] for r in cur.fetchall()]
+
+    cur.execute(
+        "DELETE FROM cinemorgue.death_event_sources WHERE claim_id IN "
+        "(SELECT claim_id FROM cinemorgue.outcome_claims WHERE source_page_id = ANY(%s))", (page_ids,),
+    )
+    cur.execute(
+        "DELETE FROM cinemorgue.death_events WHERE claim_id IN "
+        "(SELECT claim_id FROM cinemorgue.outcome_claims WHERE source_page_id = ANY(%s))", (page_ids,),
+    )
+    cur.execute("DELETE FROM cinemorgue.outcome_claims WHERE source_page_id = ANY(%s)", (page_ids,))
+    cur.execute("DELETE FROM cinemorgue.page_categories WHERE source_page_id = ANY(%s)", (page_ids,))
+    cur.execute("DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id = ANY(%s)", (page_ids,))
+    conn.commit()
+
+    # Read-only lookup, not a recompute: every already-resolved person
+    # page in the whole snapshot, so resolve_actor_name's first tier
+    # (reuse a mentioned actor's own person-page identity) still works
+    # exactly as it does in the unscoped path. Nothing here is written.
+    cur.execute(
+        "SELECT sp.page_title, pm.nconst FROM cinemorgue.person_matches pm "
+        "JOIN cinemorgue.source_pages sp ON sp.id = pm.source_page_id "
+        "WHERE pm.match_status = 'matched'",
+    )
+    resolved_person_pages = dict(cur.fetchall())
+
+    cur.execute(
+        "SELECT sp.id, tm.tconst, sp.raw_wikitext FROM cinemorgue.source_pages sp "
+        "JOIN cinemorgue.title_matches tm ON tm.source_page_id = sp.id "
+        "WHERE sp.id = ANY(%s)", (page_ids,),
+    )
+    title_rows = cur.fetchall()
+
+    resolved_claims = []
+    unresolved_actor_count = 0
+    unresolved_mentions = []
+    for page_id, tconst, wikitext in title_rows:
+        _store_categories(cur, page_id, wikitext)
+        for claim in parse_title_page(wikitext or ""):
+            actor_name = claim.counterpart_title_or_actor
+            nconst = resolve_actor_name(cur, actor_name, resolved_person_pages, tconst) if actor_name else None
+            if nconst is None:
+                unresolved_actor_count += 1
+                if actor_name:
+                    unresolved_mentions.append((page_id, actor_name, claim.character_name))
+                continue
+            resolved_claims.append((page_id, nconst, tconst, claim))
+    if unresolved_mentions:
+        cur.executemany(
+            "INSERT INTO cinemorgue.unresolved_mentions (source_page_id, mentioned_name, character_name) "
+            "VALUES (%s, %s, %s)", unresolved_mentions,
+        )
+    conn.commit()
+
+    pair_claims = {}
+    for page_id, nconst, tconst, claim in resolved_claims:
+        status = "disputed" if claim.needs_manual_review else "unverified"
+        cur.execute(
+            "INSERT INTO cinemorgue.outcome_claims (source_page_id, nconst, tconst, character_name, "
+            "outcome_claimed, original_text_excerpt, manual_verification_status) VALUES "
+            "(%s, %s, %s, %s, %s, %s, %s) RETURNING claim_id",
+            (page_id, nconst, tconst, claim.character_name, claim.outcome_claimed,
+             claim.original_text_excerpt, status),
+        )
+        claim_id = cur.fetchone()[0]
+        pair_claims.setdefault((nconst, tconst), []).append((claim_id, claim))
+    conn.commit()
+
+    event_count = 0
+    for (nconst, tconst), pair_members in pair_claims.items():
+        clusters = _cluster_claims_by_character(pair_members)
+        composite_clusters = [
+            m for m in clusters
+            if any(c.character_name and "/" in c.character_name for _cid, c in m)
+        ]
+        resolved_clusters = [m for m in clusters if m not in composite_clusters]
+
+        pair_events = []
+        for members in resolved_clusters:
+            depicting = [(cid, c) for cid, c in members if c.death_depiction is not None]
+            if not depicting:
+                continue
+            primary_id, primary = max(depicting, key=lambda pair: len(pair[1].original_text_excerpt))
+            detailed_outcomes = {c.canonical_outcome for _cid, c in members if c.has_details} - {"unresolved", "not_applicable"}
+            canonical_outcomes = detailed_outcomes or (
+                {c.canonical_outcome for _cid, c in members} - {"unresolved", "not_applicable"}
+            )
+            disputed = len(canonical_outcomes) > 1 or any(c.needs_manual_review for _cid, c in members)
+            certainty = "disputed" if disputed else primary.certainty
+            cur.execute(
+                "INSERT INTO cinemorgue.death_events (claim_id, nconst, tconst, character_name, "
+                "death_description, presentation, certainty, finality, appearance_status, medium, "
+                "event_scope, method_raw, method_normalized, death_depiction, canonical_outcome, "
+                "scope_evidence) VALUES "
+                "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING event_id",
+                (primary_id, nconst, tconst, primary.character_name, primary.original_text_excerpt,
+                 primary.presentation, certainty, primary.finality, primary.appearance_status, primary.medium,
+                 primary.event_scope, primary.original_text_excerpt, primary.method_normalized,
+                 primary.death_depiction, primary.canonical_outcome, primary.scope_evidence),
+            )
+            event_id = cur.fetchone()[0]
+            cur.executemany(
+                "INSERT INTO cinemorgue.death_event_sources (event_id, claim_id) VALUES (%s, %s) "
+                "ON CONFLICT DO NOTHING", [(event_id, cid) for cid, _c in members],
+            )
+            pair_events.append((primary.character_name, event_id))
+            event_count += 1
+
+        for members in composite_clusters:
+            composite_name = next((c.character_name for _cid, c in members if c.character_name), None)
+            sub_names = [s.strip() for s in (composite_name or "").split("/") if s.strip()]
+            linked_event_ids = {
+                event_id for sub in sub_names for char_name, event_id in pair_events
+                if _character_names_match(sub, char_name)
+            }
+            if linked_event_ids:
+                cur.executemany(
+                    "INSERT INTO cinemorgue.death_event_sources (event_id, claim_id) VALUES (%s, %s) "
+                    "ON CONFLICT DO NOTHING",
+                    [(eid, cid) for eid in linked_event_ids for cid, _c in members],
+                )
+            else:
+                cur.executemany(
+                    "UPDATE cinemorgue.outcome_claims SET manual_verification_status='disputed' "
+                    "WHERE claim_id = %s AND manual_verification_status != 'disputed'",
+                    [(cid,) for cid, _c in members],
+                )
+    conn.commit()
+
+    populate_title_snapshot_attempts(conn, tconsts)
+    conn.commit()
+
+    return {
+        "titles_in_scope": len(tconsts), "title_pages_processed": len(page_ids),
+        "claims_inserted": len(resolved_claims), "death_events_inserted": event_count,
+        "title_claims_unresolved_actor": unresolved_actor_count,
+        "unresolved_mentions_recorded": len(unresolved_mentions),
+    }
