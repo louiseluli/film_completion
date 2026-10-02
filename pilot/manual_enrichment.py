@@ -89,13 +89,14 @@ def save_observation(
     if narrative_detail is not None and narrative_detail not in NARRATIVE_DETAILS:
         raise ValueError(f"narrative_detail must be one of {NARRATIVE_DETAILS} or None, got {narrative_detail!r}")
 
+    action = "edit" if supersedes_observation_id is not None else "create"
     cur.execute(
         "INSERT INTO personal.manual_death_observations "
         "(user_id, tconst, nconst, unresolved_actor_name, character_name, outcome, narrative_detail, "
         "note, scene_timestamp, source_link, action, resolves_unresolved_mention_id, supersedes_observation_id) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'create', %s, %s) RETURNING observation_id",
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING observation_id",
         (user_id, tconst, nconst, unresolved_actor_name, character_name, outcome, narrative_detail,
-         note, scene_timestamp, source_link, resolves_unresolved_mention_id, supersedes_observation_id),
+         note, scene_timestamp, source_link, action, resolves_unresolved_mention_id, supersedes_observation_id),
     )
     observation_id = cur.fetchone()[0]
     cur.connection.commit()

@@ -81,6 +81,7 @@ class TestManualEnrichment:
         # character_name wasn't touched by the edit -- must carry over
         # from the original, not silently reset to NULL.
         assert edited["character_name"] == "Fixture Role"
+        assert edited["action"] == "edit"
 
     def test_undo_removes_the_lineage_from_current_observations(self, pg_conn, fixture_user):
         cur = pg_conn.cursor()

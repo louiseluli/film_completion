@@ -1,8 +1,10 @@
 """Read-only recommendation pilot -- a completely separate FastAPI app
 from server.py, on its own port, talking directly to film_completion_v2
 via the `film_completion_app` role. Never imports recommender.py or
-server.py. The only write path is personal.watch_reactions, through
-pilot/reactions.py's wrapper over the existing, already-tested store.
+server.py. Write paths: personal.watch_reactions (via pilot/reactions.py)
+and personal.manual_death_observations (via pilot/manual_enrichment.py)
+-- both pre-existing/dedicated stores, never death_content_vector or
+any other feature/recommendation input.
 
 Run with: uvicorn pilot.app:app --port 8100
 """
@@ -17,8 +19,17 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from pilot.dedup import exclude_anchor_and_duplicate_titles
+from pilot.effective_outcome import effective_outcome_for_pair
 from pilot.explain import explanation_text, shared_features
-from pilot.reactions import LABEL_TO_FEELING, get_reaction, save_reaction
+from pilot.manual_enrichment import (
+    edit_observation,
+    get_current_observations,
+    get_unresolved_mentions_for_title,
+    save_observation,
+    search_actors,
+    undo_observation,
+)
+from pilot.reactions import LABEL_TO_FEELING, PILOT_USER_ID, get_reaction, save_reaction
 from pilot.shortlist import select_shortlist
 from pilot.similarity import SimilarityEngine
 
@@ -217,3 +228,110 @@ def api_save_reaction(tconst: str, body: ReactionIn):
         except LookupError as e:
             raise HTTPException(404, str(e))
         return {"reaction": get_reaction(cur, tconst)}
+
+
+@app.get("/api/search/titles")
+def api_search_titles(q: str, limit: int = 20):
+    """Find any watched title by name -- the manual death/survival
+    editor (and anything else that needs a specific film) must not be
+    limited to whatever the current shortlist/recommendation view
+    happens to be showing; all 2,358 watched titles are reachable."""
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT tconst, primary_title, start_year FROM core.titles "
+            "WHERE primary_title ILIKE %s ORDER BY start_year LIMIT %s",
+            (f"%{q}%", limit),
+        )
+        return {"results": [{"tconst": t, "primary_title": p, "start_year": y} for t, p, y in cur.fetchall()]}
+
+
+@app.get("/api/title/{tconst}/actors")
+def api_search_actors(tconst: str, q: str = ""):
+    with get_conn() as conn:
+        cur = conn.cursor()
+        return {"results": search_actors(cur, q, tconst=tconst)}
+
+
+@app.get("/api/title/{tconst}/unresolved-mentions")
+def api_unresolved_mentions(tconst: str):
+    with get_conn() as conn:
+        cur = conn.cursor()
+        return {"mentions": get_unresolved_mentions_for_title(cur, tconst)}
+
+
+@app.get("/api/title/{tconst}/observations")
+def api_get_observations(tconst: str):
+    """Current manual observations for this title, each with its
+    effective-outcome combination against any settled Cinemorgue
+    evidence for the same actor -- so the UI can show a conflict badge
+    without a second round trip."""
+    with get_conn() as conn:
+        cur = conn.cursor()
+        observations = get_current_observations(cur, tconst)
+        for obs in observations:
+            if obs["nconst"]:
+                obs["effective"] = effective_outcome_for_pair(cur, tconst, obs["nconst"])
+            else:
+                obs["effective"] = None
+        return {"observations": observations}
+
+
+class ObservationIn(BaseModel):
+    nconst: str | None = None
+    unresolved_actor_name: str | None = None
+    character_name: str | None = None
+    outcome: str | None = None
+    narrative_detail: str | None = None
+    note: str | None = None
+    scene_timestamp: str | None = None
+    source_link: str | None = None
+    resolves_unresolved_mention_id: int | None = None
+
+
+@app.post("/api/title/{tconst}/observations")
+def api_save_observation(tconst: str, body: ObservationIn):
+    with get_conn() as conn:
+        cur = conn.cursor()
+        try:
+            observation_id = save_observation(
+                cur, PILOT_USER_ID, tconst, nconst=body.nconst,
+                unresolved_actor_name=body.unresolved_actor_name, character_name=body.character_name,
+                outcome=body.outcome, narrative_detail=body.narrative_detail, note=body.note,
+                scene_timestamp=body.scene_timestamp, source_link=body.source_link,
+                resolves_unresolved_mention_id=body.resolves_unresolved_mention_id,
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"observation_id": observation_id, "observations": get_current_observations(cur, tconst)}
+
+
+@app.put("/api/observations/{observation_id}")
+def api_edit_observation(observation_id: int, body: ObservationIn):
+    with get_conn() as conn:
+        cur = conn.cursor()
+        fields = {k: v for k, v in body.model_dump().items() if v is not None}
+        try:
+            new_id = edit_observation(cur, observation_id, **fields)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        cur.execute("SELECT tconst FROM personal.manual_death_observations WHERE observation_id=%s", (new_id,))
+        tconst = cur.fetchone()[0]
+        return {"observation_id": new_id, "observations": get_current_observations(cur, tconst)}
+
+
+@app.post("/api/observations/{observation_id}/undo")
+def api_undo_observation(observation_id: int):
+    with get_conn() as conn:
+        cur = conn.cursor()
+        try:
+            undo_observation(cur, observation_id)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        cur.execute(
+            "SELECT tconst FROM personal.manual_death_observations WHERE observation_id=%s", (observation_id,),
+        )
+        tconst = cur.fetchone()[0]
+        return {"observations": get_current_observations(cur, tconst)}
