@@ -111,6 +111,57 @@ class TestManualEnrichment:
             first_cast_idx = cast_flags.index(True)
             assert all(cast_flags[:first_cast_idx + 1]) or first_cast_idx == 0
 
+    def test_observation_survives_a_reconciliation_rerun_that_clears_its_mention(self, pg_conn, fixture_user):
+        # Real bug: resolves_unresolved_mention_id originally had the
+        # default ON DELETE NO ACTION. populate_title_page_claims_for_titles
+        # (and the unscoped populate_claims) DELETE and recompute
+        # unresolved_mentions for a title every time they run -- once a
+        # manual observation referenced one of those rows, that DELETE
+        # would be REJECTED with a foreign key violation, breaking
+        # reconciliation for the title entirely. Fixed to ON DELETE SET
+        # NULL (migration 040): the observation survives, only its link
+        # to that specific mention is cleared.
+        cur = pg_conn.cursor()
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES ('pytest-manual-fk-rerun', 'x.xml', 'deadbeef', 'https://example.com', now())",
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES ('pytest-manual-fk-rerun', 't1', 'Fixture Page', "
+            "'title', 0, 'x', 'x') RETURNING id",
+        )
+        page_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO cinemorgue.title_matches (source_page_id, tconst, match_status, normalized_title, "
+            "normalized_year, match_method, confidence) VALUES (%s, %s, 'matched', 'x', 2000, 'title_year_exact', 0.9)",
+            (page_id, TCONST),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.unresolved_mentions (source_page_id, mentioned_name, character_name) "
+            "VALUES (%s, 'Rerun Test Actor', 'A Role') RETURNING id", (page_id,),
+        )
+        mention_id = cur.fetchone()[0]
+        pg_conn.commit()
+        try:
+            obs_id = save_observation(
+                cur, fixture_user, TCONST, nconst="nm9000001", outcome="unclear",
+                resolves_unresolved_mention_id=mention_id,
+            )
+            # Simulate what a reconciliation re-run's DELETE actually does.
+            cur.execute("DELETE FROM cinemorgue.unresolved_mentions WHERE id=%s", (mention_id,))
+            pg_conn.commit()
+
+            current = get_current_observations(cur, TCONST)
+            matching = next(o for o in current if o["observation_id"] == obs_id)
+            assert matching["outcome"] == "unclear"
+            assert matching["resolves_unresolved_mention_id"] is None
+        finally:
+            cur.execute("DELETE FROM cinemorgue.title_matches WHERE source_page_id=%s", (page_id,))
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE id=%s", (page_id,))
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id='pytest-manual-fk-rerun'")
+            pg_conn.commit()
+
     def test_get_unresolved_mentions_returns_original_text(self, pg_conn):
         cur = pg_conn.cursor()
         cur.execute(
