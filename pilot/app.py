@@ -272,8 +272,12 @@ def api_get_observations(tconst: str):
         for obs in observations:
             if obs["nconst"]:
                 obs["effective"] = effective_outcome_for_pair(cur, tconst, obs["nconst"])
+                cur.execute("SELECT primary_name FROM core.persons WHERE nconst=%s", (obs["nconst"],))
+                row = cur.fetchone()
+                obs["actor_name"] = row[0] if row else obs["nconst"]
             else:
                 obs["effective"] = None
+                obs["actor_name"] = None
         return {"observations": observations}
 
 
