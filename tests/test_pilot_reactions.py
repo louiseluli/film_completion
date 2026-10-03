@@ -83,3 +83,20 @@ class TestPilotReactions:
                 save_reaction(cur, tconst, "sort_of_liked_it", None)
         finally:
             self._cleanup(cur, tconst, user_id)
+
+    def test_get_reaction_for_unwatched_title_returns_none_not_an_exception(self, pg_conn):
+        # Regression: a real production 500 was found live after checkpoint
+        # A2 imported genuine unwatched candidates -- the pilot UI renders
+        # a reaction widget for every result card regardless of watched
+        # status, and GET /api/reaction/{tconst} crashed with an unhandled
+        # LookupError for any of them (tt9000001 here has no watch_sessions
+        # row at all in the seed fixture, exactly like a real candidate).
+        cur = pg_conn.cursor()
+        assert get_reaction(cur, "tt9000001") is None
+
+    def test_save_reaction_for_unwatched_title_still_raises(self, pg_conn):
+        # The write path must stay strict: you cannot record a reaction to
+        # a film you have not watched. Only the read path was relaxed.
+        cur = pg_conn.cursor()
+        with pytest.raises(LookupError, match="not a watched title"):
+            save_reaction(cur, "tt9000001", "liked_it", None)

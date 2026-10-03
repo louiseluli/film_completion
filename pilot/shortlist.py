@@ -20,9 +20,20 @@ def _coverage_level(available_components: int, total_components: int) -> str:
 
 
 def build_candidate_pool(cur, build_id: str) -> list[dict]:
-    """Every watched title with at least imdb_genre_vector and
+    """Every WATCHED title with at least imdb_genre_vector and
     quality_vector available -- the floor for a recommendation that
-    can say anything meaningful about shared genre or reception."""
+    can say anything meaningful about shared genre or reception.
+    Shortlist anchors are picks FROM what you've already watched, so
+    this must stay ledger-scoped even though core.titles now also
+    contains checkpoint A2's unwatched candidates (confirmed live: this
+    query's pre-A2 'FROM core.titles' with no watched filter started
+    surfacing unwatched candidates as shortlist anchors the moment
+    candidates were imported -- the exact bug class the A2 correction
+    flagged for watched_membership.py, which this module had not yet
+    been updated to match)."""
+    from pilot.watched_membership import get_watched_tconsts
+
+    watched = get_watched_tconsts(cur)
     cur.execute(
         "SELECT t.tconst, t.primary_title, t.start_year "
         "FROM core.titles t "
@@ -30,7 +41,8 @@ def build_candidate_pool(cur, build_id: str) -> list[dict]:
         "  AND g.component = 'imdb_genre_vector' AND g.available = true "
         "JOIN features.coverage_masks q ON q.tconst = t.tconst AND q.build_id = %s "
         "  AND q.component = 'quality_vector' AND q.available = true "
-        "ORDER BY t.tconst", (build_id, build_id),
+        "WHERE t.tconst = ANY(%s) "
+        "ORDER BY t.tconst", (build_id, build_id, list(watched)),
     )
     rows = cur.fetchall()
     tconsts = [r[0] for r in rows]

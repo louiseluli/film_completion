@@ -22,19 +22,27 @@ LABEL_TO_FEELING = {
 FEELING_TO_LABEL = {v: k for k, v in LABEL_TO_FEELING.items()}
 
 
-def _session_id_for(cur, tconst: str) -> int:
+def _session_id_for(cur, tconst: str) -> int | None:
+    """None (not an exception) for a title with no watch session --
+    since checkpoint A2, a rendered title is not guaranteed to be
+    watched (unwatched candidates are real, legitimate titles the UI
+    displays), and "no session" is simply the correct, expected state
+    for one of those, not an error. save_reaction still treats it as a
+    hard failure (see below) -- you cannot save a reaction to a film
+    you have not watched -- only the READ path treats it as "no
+    reaction, honestly, because there is nothing to react to yet"."""
     cur.execute(
         "SELECT session_id FROM personal.watch_sessions WHERE user_id = %s AND tconst = %s "
         "ORDER BY session_id LIMIT 1", (PILOT_USER_ID, tconst),
     )
     row = cur.fetchone()
-    if row is None:
-        raise LookupError(f"No watch_sessions row for {tconst} -- not a watched title.")
-    return row[0]
+    return row[0] if row else None
 
 
 def get_reaction(cur, tconst: str) -> dict | None:
     session_id = _session_id_for(cur, tconst)
+    if session_id is None:
+        return None
     current = get_current_reaction(cur.connection, session_id)
     if current is None or current.get("overall_feeling") is None:
         return None
@@ -54,6 +62,8 @@ def save_reaction(cur, tconst: str, label: str | None, note: str | None) -> int:
         raise ValueError(f"Unknown reaction label {label!r}; must be one of {sorted(LABEL_TO_FEELING)} or None")
     feeling = LABEL_TO_FEELING.get(label) if label else None
     session_id = _session_id_for(cur, tconst)
+    if session_id is None:
+        raise LookupError(f"No watch_sessions row for {tconst} -- not a watched title, cannot record a reaction.")
     current = get_current_reaction(cur.connection, session_id)
     if current is not None:
         return correct_reaction(
