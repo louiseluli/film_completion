@@ -18,6 +18,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from pilot.characteristic_search import CharacteristicSearchError, SOURCED_SUBTYPES, search_titles
 from pilot.effective_outcome import effective_outcome_for_pair
 from pilot.manual_enrichment import (
     edit_observation,
@@ -33,7 +34,7 @@ from pilot.recommendation_service import get_recommendations
 from pilot.shortlist import select_shortlist
 from pilot.watched_membership import ALL, UNWATCHED, VALID_STATUSES, WATCHED
 
-app = FastAPI(title="Film Completion -- Recommendation Pilot (read-only, watched-only)")
+app = FastAPI(title="Film Completion -- Recommendation Pilot (read-only)")
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 
@@ -263,6 +264,48 @@ def api_search_titles(q: str, limit: int = 20):
             (f"%{q}%", limit),
         )
         return {"results": [{"tconst": t, "primary_title": p, "start_year": y} for t, p, y in cur.fetchall()]}
+
+
+@app.get("/api/search/persons")
+def api_search_persons(q: str, limit: int = 20):
+    """Broad core.persons name search, reused for characteristic
+    search's person filter -- a name (e.g. "Carole Lombard") must be
+    resolved to a real nconst before it can be used as a filter."""
+    with get_conn() as conn:
+        cur = conn.cursor()
+        return {"results": search_actors(cur, q, limit=limit)}
+
+
+@app.get("/api/characteristic-search/subtypes")
+def api_characteristic_search_subtypes():
+    """The sourced-subtype registry, for the UI to render as visible,
+    editable filter options -- never a hardcoded, uneditable list
+    baked into the frontend."""
+    return {"subtypes": [{"key": k, **v} for k, v in SOURCED_SUBTYPES.items()]}
+
+
+@app.get("/api/characteristic-search")
+def api_characteristic_search(
+    person_nconst: str | None = None, person_roles: str | None = None,
+    imdb_genres: str | None = None, sourced_subtypes: str | None = None,
+    decade: int | None = None, language: str | None = None,
+    status: str = ALL, limit: int = 50,
+):
+    with get_conn() as conn:
+        cur = conn.cursor()
+        try:
+            result = search_titles(
+                cur, person_nconst=person_nconst,
+                person_roles=person_roles.split(",") if person_roles else None,
+                imdb_genres=imdb_genres.split(",") if imdb_genres else None,
+                sourced_subtypes=sourced_subtypes.split(",") if sourced_subtypes else None,
+                decade=decade, language=language, status=status, limit=limit,
+            )
+        except CharacteristicSearchError as e:
+            raise HTTPException(400, str(e))
+        for r in result["results"]:
+            r["display"] = title_display(cur, r["tconst"])
+        return result
 
 
 @app.get("/api/title/{tconst}/actors")

@@ -60,6 +60,13 @@
   .find-results .result-row { background: var(--panel2); border: 1px solid var(--border); border-radius: 6px;
                                 padding: 6px 10px; font-size: 0.83rem; cursor: pointer; }
   .find-results .result-row:hover { border-color: var(--accent); }
+  .search-filters { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+  .filter-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .filter-row label { font-size: 0.8rem; color: var(--muted); min-width: 90px; }
+  .filter-row input[type=text], .filter-row input[type=number], .filter-row select {
+    background: var(--panel); border: 1px solid var(--border); color: var(--text);
+    border-radius: 6px; padding: 6px 9px; font-size: 0.83rem;
+  }
   .obs-editor { background: #1a1e2a; border: 1px solid var(--border); border-radius: 8px; padding: 10px;
                 margin-top: 8px; display: none; }
   .obs-editor.open { display: block; }
@@ -114,6 +121,50 @@
     <button id="find-film-btn">Search</button>
   </div>
   <div id="find-film-results" class="find-results"></div>
+</div>
+
+<div class="section">
+  <h2>Characteristic search (checkpoint B)</h2>
+  <div class="pool-note">Finds titles by a concrete, checkable characteristic -- never a similarity ranking. Every result shows exactly which filter(s) it matched and why. Subtype/theme filters require real Wikidata evidence (wdt:P136) -- a title is never included just for having the broad "Comedy" or "Sci-Fi" IMDb genre. Filters combine with AND.</div>
+
+  <div class="search-filters">
+    <div class="filter-row">
+      <label>Person</label>
+      <input type="text" id="cs-person-input" placeholder="e.g. Carole Lombard">
+      <button class="secondary" id="cs-person-search-btn">Find</button>
+      <select id="cs-person-select"><option value="">(none selected)</option></select>
+      <select id="cs-person-roles" multiple size="3">
+        <option value="actor">actor</option>
+        <option value="actress">actress</option>
+        <option value="director">director</option>
+        <option value="writer">writer</option>
+        <option value="producer">producer</option>
+      </select>
+    </div>
+    <div class="filter-row">
+      <label>Sourced subtype/theme</label>
+      <span id="cs-subtypes"></span>
+    </div>
+    <div class="filter-row">
+      <label>IMDb genre</label>
+      <input type="text" id="cs-genre-input" placeholder="e.g. Comedy (comma-separated for more than one)">
+    </div>
+    <div class="filter-row">
+      <label>Decade</label>
+      <input type="number" id="cs-decade-input" placeholder="e.g. 1930" step="10">
+      <label>Language</label>
+      <input type="text" id="cs-language-input" placeholder="e.g. en" style="width:60px">
+    </div>
+    <div class="filter-row" role="radiogroup" aria-label="Characteristic search pool">
+      <label class="pick"><input type="radio" name="cs-status" value="all" checked> All</label>
+      <label class="pick"><input type="radio" name="cs-status" value="unwatched"> Unwatched</label>
+      <label class="pick"><input type="radio" name="cs-status" value="watched"> Watched</label>
+    </div>
+    <button id="cs-search-btn">Search</button>
+    <button class="secondary" id="cs-preset-screwball-lombard">Preset: screwball comedy + Carole Lombard</button>
+    <button class="secondary" id="cs-preset-time-travel">Preset: time travel</button>
+  </div>
+  <div id="cs-results"></div>
 </div>
 
 <div class="section">
@@ -612,6 +663,105 @@ document.getElementById('find-film-btn').addEventListener('click', async () => {
 });
 document.getElementById('find-film-input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') document.getElementById('find-film-btn').click();
+});
+
+// ── Characteristic search (checkpoint B) ──────────────────────────────
+let csSubtypes = [];
+(async () => {
+  const res = await fetch('/api/characteristic-search/subtypes');
+  const data = await res.json();
+  csSubtypes = data.subtypes;
+  const el = document.getElementById('cs-subtypes');
+  el.innerHTML = csSubtypes.map(s =>
+    `<label class="pick"><input type="checkbox" class="cs-subtype-box" value="${s.key}"> ${s.label}</label>`
+  ).join(' ');
+})();
+
+document.getElementById('cs-person-search-btn').addEventListener('click', async () => {
+  const q = document.getElementById('cs-person-input').value.trim();
+  if (!q) return;
+  const res = await fetch(`/api/search/persons?q=${encodeURIComponent(q)}`);
+  const data = await res.json();
+  const sel = document.getElementById('cs-person-select');
+  sel.innerHTML = '<option value="">(none selected)</option>' + data.results.map(p =>
+    `<option value="${p.nconst}">${p.primary_name}${p.birth_year ? ' (b. ' + p.birth_year + ')' : ''}</option>`
+  ).join('');
+});
+
+async function runCharacteristicSearch(overrides) {
+  const params = new URLSearchParams();
+  const personNconst = (overrides && overrides.personNconst) ?? document.getElementById('cs-person-select').value;
+  if (personNconst) params.set('person_nconst', personNconst);
+
+  const roleSelect = document.getElementById('cs-person-roles');
+  const roles = (overrides && overrides.personRoles) ?? Array.from(roleSelect.selectedOptions).map(o => o.value);
+  if (roles.length) params.set('person_roles', roles.join(','));
+
+  const genreInput = document.getElementById('cs-genre-input').value.trim();
+  const genres = (overrides && overrides.imdbGenres) ?? (genreInput ? genreInput.split(',').map(g => g.trim()) : []);
+  if (genres.length) params.set('imdb_genres', genres.join(','));
+
+  const subtypes = (overrides && overrides.sourcedSubtypes) ??
+    Array.from(document.querySelectorAll('.cs-subtype-box:checked')).map(b => b.value);
+  if (subtypes.length) params.set('sourced_subtypes', subtypes.join(','));
+
+  const decade = document.getElementById('cs-decade-input').value.trim();
+  if (decade) params.set('decade', decade);
+  const language = document.getElementById('cs-language-input').value.trim();
+  if (language) params.set('language', language);
+
+  const status = (overrides && overrides.status) ??
+    document.querySelector('input[name="cs-status"]:checked').value;
+  params.set('status', status);
+
+  const el = document.getElementById('cs-results');
+  el.innerHTML = '<div class="loading">Searching...</div>';
+  const res = await fetch(`/api/characteristic-search?${params.toString()}`);
+  if (!res.ok) {
+    const err = await res.json();
+    el.innerHTML = `<div class="death-box">${err.detail}</div>`;
+    return;
+  }
+  const data = await res.json();
+  if (!data.results.length) {
+    el.innerHTML = `<div class="meta">No matches (${data.total_matched} total matched before the display limit).</div>`;
+    return;
+  }
+  el.innerHTML = `<div class="pool-note">${data.total_matched} matched, showing ${data.returned}, pool: ${data.status}</div>`
+    + data.results.map(r => `
+      <div class="rec-card">
+        <div class="rec-head"><strong onclick="renderStandaloneFilm('${r.tconst}')" style="cursor:pointer">${r.primary_title} (${r.start_year || '?'})${unreleasedBadge(r.display)}</strong></div>
+        <div class="explain">Matched because: ${r.match_reasons.join('; ')}</div>
+      </div>
+    `).join('');
+}
+
+document.getElementById('cs-search-btn').addEventListener('click', () => runCharacteristicSearch());
+
+document.getElementById('cs-preset-screwball-lombard').addEventListener('click', async () => {
+  // Resolve Carole Lombard's real nconst (nm0001479) via the same
+  // person-search path a user would use -- never hardcoded blindly
+  // without the lookup step being visible/editable too.
+  const res = await fetch('/api/search/persons?q=Carole Lombard');
+  const data = await res.json();
+  const lombard = data.results.find(p => p.birth_year === 1908) || data.results[0];
+  if (lombard) {
+    document.getElementById('cs-person-input').value = 'Carole Lombard';
+    const sel = document.getElementById('cs-person-select');
+    sel.innerHTML = data.results.map(p => `<option value="${p.nconst}">${p.primary_name}${p.birth_year ? ' (b. ' + p.birth_year + ')' : ''}</option>`).join('');
+    sel.value = lombard.nconst;
+  }
+  document.querySelectorAll('.cs-subtype-box').forEach(b => { b.checked = (b.value === 'screwball_comedy'); });
+  Array.from(document.getElementById('cs-person-roles').options).forEach(o => { o.selected = (o.value === 'actress'); });
+  await runCharacteristicSearch({
+    personNconst: lombard ? lombard.nconst : null, personRoles: ['actress'],
+    sourcedSubtypes: ['screwball_comedy'], status: 'all',
+  });
+});
+
+document.getElementById('cs-preset-time-travel').addEventListener('click', async () => {
+  document.querySelectorAll('.cs-subtype-box').forEach(b => { b.checked = (b.value === 'time_travel'); });
+  await runCharacteristicSearch({ sourcedSubtypes: ['time_travel'], personNconst: '', personRoles: [], imdbGenres: [], status: 'all' });
 });
 
 document.getElementById('show-recs').addEventListener('click', async () => {

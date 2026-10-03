@@ -1,0 +1,167 @@
+"""Checkpoint B: characteristic search over the current bounded
+catalog (watched + checkpoint A2 candidates) -- find titles by actor/
+director identity, IMDb core genre, a sourced extended subtype/theme,
+year/decade, and language, filtered by watched status. Deliberately
+NOT a similarity ranking: every result carries the concrete, checkable
+reason it matched EACH requested filter, independent of any score.
+
+SOURCED_SUBTYPES is the one place a subtype/theme claim is allowed to
+narrow a search -- each entry is a Wikidata genre QID (wdt:P136), the
+same evidence checkpoint A2's candidate manifest used to find these
+titles in the first place. A title never qualifies for a subtype
+filter from its broad IMDb genre alone (e.g. "Comedy" does not imply
+"screwball comedy"; "Sci-Fi" does not imply "time travel") -- only a
+real Wikidata genre claim does.
+"""
+from __future__ import annotations
+
+from pilot.watched_membership import ALL, VALID_STATUSES, filter_tconsts_by_status
+
+SOURCED_SUBTYPES = {
+    "screwball_comedy": {
+        "label": "Screwball comedy",
+        "wikidata_genre_qids": ["Q248583"],
+    },
+    "time_travel": {
+        "label": "Time travel",
+        "wikidata_genre_qids": ["Q104765957", "Q182154"],
+    },
+}
+
+PRINCIPAL_CATEGORIES = {"actor", "actress", "director", "producer", "writer", "self", "archive_footage"}
+CREW_ROLES = {"director", "writer"}
+
+
+class CharacteristicSearchError(ValueError):
+    pass
+
+
+def _person_match(cur, nconst: str, roles: list[str] | None) -> tuple[set[str], list[dict]]:
+    """Returns (matching tconsts, per-tconst evidence). Distinguishes
+    the role actually credited -- e.g. 'Carole Lombard as actress' is a
+    different claim from 'Carole Lombard as director', and a caller can
+    ask for one specifically rather than getting every credit type
+    merged together."""
+    wanted_principal = {r for r in (roles or PRINCIPAL_CATEGORIES) if r in PRINCIPAL_CATEGORIES}
+    wanted_crew = {r for r in (roles or CREW_ROLES) if r in CREW_ROLES}
+
+    evidence: dict[str, list[str]] = {}
+    if wanted_principal:
+        cur.execute(
+            "SELECT tconst, category FROM core.title_principals WHERE nconst = %s AND category = ANY(%s)",
+            (nconst, sorted(wanted_principal)),
+        )
+        for t, category in cur.fetchall():
+            evidence.setdefault(t, []).append(f"credited as {category} (IMDb title.principals)")
+    if wanted_crew:
+        cur.execute(
+            "SELECT tconst, role FROM core.title_crew_members WHERE nconst = %s AND role = ANY(%s)",
+            (nconst, sorted(wanted_crew)),
+        )
+        for t, role in cur.fetchall():
+            evidence.setdefault(t, []).append(f"credited as {role} (IMDb title.crew)")
+    return set(evidence), evidence
+
+
+def _subtype_match(cur, subtype_keys: list[str]) -> tuple[set[str], dict[str, list[str]]]:
+    all_qids = []
+    for key in subtype_keys:
+        if key not in SOURCED_SUBTYPES:
+            raise CharacteristicSearchError(f"Unknown sourced subtype {key!r}; must be one of {sorted(SOURCED_SUBTYPES)}")
+        all_qids.extend(SOURCED_SUBTYPES[key]["wikidata_genre_qids"])
+    cur.execute(
+        "SELECT tconst, genre_qid, genre_label FROM enrichment.wikidata_genres WHERE genre_qid = ANY(%s)",
+        (all_qids,),
+    )
+    evidence: dict[str, list[str]] = {}
+    for t, qid, label in cur.fetchall():
+        evidence.setdefault(t, []).append(f"Wikidata-sourced {label} (wdt:P136=wd:{qid})")
+    return set(evidence), evidence
+
+
+def _genre_match(cur, genres: list[str]) -> tuple[set[str], dict[str, list[str]]]:
+    cur.execute(
+        "SELECT tconst, genre FROM core.title_genres_imdb WHERE genre = ANY(%s)", (genres,),
+    )
+    evidence: dict[str, list[str]] = {}
+    for t, g in cur.fetchall():
+        evidence.setdefault(t, []).append(f"IMDb genre: {g}")
+    return set(evidence), evidence
+
+
+def _decade_match(cur, decade: int) -> tuple[set[str], dict[str, list[str]]]:
+    cur.execute(
+        "SELECT tconst, start_year FROM core.titles WHERE start_year >= %s AND start_year < %s",
+        (decade, decade + 10),
+    )
+    evidence: dict[str, list[str]] = {}
+    for t, year in cur.fetchall():
+        evidence.setdefault(t, []).append(f"From the {decade}s (start_year={year})")
+    return set(evidence), evidence
+
+
+def _language_match(cur, language: str) -> tuple[set[str], dict[str, list[str]]]:
+    cur.execute(
+        "SELECT tconst, original_language FROM enrichment.tmdb_detail WHERE original_language = %s", (language,),
+    )
+    evidence: dict[str, list[str]] = {}
+    for t, lang in cur.fetchall():
+        evidence.setdefault(t, []).append(f"Original language: {lang}")
+    return set(evidence), evidence
+
+
+def search_titles(
+    cur, *,
+    person_nconst: str | None = None, person_roles: list[str] | None = None,
+    imdb_genres: list[str] | None = None, sourced_subtypes: list[str] | None = None,
+    decade: int | None = None, language: str | None = None,
+    status: str = ALL, limit: int = 50,
+) -> dict:
+    if status not in VALID_STATUSES:
+        raise CharacteristicSearchError(f"status must be one of {VALID_STATUSES}, got {status!r}")
+    if not any([person_nconst, imdb_genres, sourced_subtypes, decade, language]):
+        raise CharacteristicSearchError("at least one filter is required -- a filterless search would return the whole catalog")
+
+    candidate: set[str] | None = None
+    evidence_by_filter: list[dict[str, list[str]]] = []
+
+    def apply(matched: set[str], ev: dict[str, list[str]]):
+        nonlocal candidate
+        candidate = matched if candidate is None else candidate & matched
+        evidence_by_filter.append(ev)
+
+    if person_nconst:
+        apply(*_person_match(cur, person_nconst, person_roles))
+    if imdb_genres:
+        apply(*_genre_match(cur, imdb_genres))
+    if sourced_subtypes:
+        apply(*_subtype_match(cur, sourced_subtypes))
+    if decade is not None:
+        apply(*_decade_match(cur, decade))
+    if language:
+        apply(*_language_match(cur, language))
+
+    candidate = candidate or set()
+    status_filtered = sorted(filter_tconsts_by_status(cur, list(candidate), status))
+    total_matched = len(status_filtered)
+    page = status_filtered[:limit]
+
+    results = []
+    if page:
+        cur.execute(
+            "SELECT tconst, primary_title, start_year, title_type FROM core.titles WHERE tconst = ANY(%s)",
+            (page,),
+        )
+        display = {t: (title, year, ttype) for t, title, year, ttype in cur.fetchall()}
+        for t in page:
+            title, year, ttype = display.get(t, (None, None, None))
+            match_reasons = [r for ev in evidence_by_filter for r in ev.get(t, [])]
+            results.append({
+                "tconst": t, "primary_title": title, "start_year": year, "title_type": ttype,
+                "match_reasons": match_reasons,
+            })
+
+    return {
+        "status": status, "total_matched": total_matched, "returned": len(results),
+        "results": results,
+    }
