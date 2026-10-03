@@ -101,11 +101,28 @@ def title_display(cur, tconst: str) -> dict:
     )
     death_mask = cur.fetchone()
 
+    # release_status (migration 042): TMDB's own field verbatim, or
+    # None meaning "not yet checked" -- never inferred from other
+    # fields being null. A confirmed real case: tt32094399 ("Gods
+    # Unknown") and tt1667308 ("Sugar Bandits") both have null
+    # start_year/runtime and zero votes everywhere, which looked
+    # identical to "a real but obscure released film" before this
+    # field existed -- they are in fact Canceled and Planned.
+    cur.execute("SELECT release_status FROM enrichment.tmdb_detail WHERE tconst=%s", (tconst,))
+    rs_row = cur.fetchone()
+    release_status = rs_row[0] if rs_row else None
+
+    from pilot.watched_membership import get_watched_tconsts
+    is_watched = tconst in get_watched_tconsts(cur)
+
     return {
         "tconst": tconst, "primary_title": primary_title, "start_year": start_year,
         "runtime_minutes": runtime_minutes, "title_type": title_type,
         "imdb_genres": imdb_genres, "directors": directors,
         "extended_genres": extended_genres, "themes": themes,
+        "is_watched": is_watched,
+        "release_status": release_status,
+        "is_confirmed_unreleased": release_status is not None and release_status != "Released",
         "cinemorgue": {
             "status": cinemorgue_status,
             "death_data_available": bool(death_mask and death_mask[0]),
@@ -234,9 +251,10 @@ def api_search_titles(q: str, limit: int = 20):
     status or the Candidate pool selector -- the manual death/survival
     editor (and anything else that needs a specific film) must not be
     limited to whatever the current shortlist/recommendation view
-    happens to be showing. Today core.titles is exactly the watched
-    cohort; once checkpoint A2 imports unwatched candidates they
-    become searchable here too, with no code change needed."""
+    happens to be showing. Since checkpoint A2, core.titles holds both
+    the watched cohort and imported unwatched candidates; this search
+    has always covered the whole table, so no code change was needed
+    when that stopped being watched-only."""
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute(

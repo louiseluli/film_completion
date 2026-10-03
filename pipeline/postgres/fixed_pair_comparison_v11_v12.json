@@ -1,0 +1,446 @@
+[
+  {
+    "pair": "Camille / Jezebel",
+    "a": "tt0028683",
+    "b": "tt0030287",
+    "old_build": "pg_watched_v11_a2_candidates_20261003",
+    "new_build": "pg_watched_v12_ddd_mood_fix_20261003",
+    "old_score": 0.43141847384745385,
+    "new_score": 0.3686232662231983,
+    "score_delta": -0.06279520762425556,
+    "old_n_components": 10,
+    "new_n_components": 9,
+    "component_deltas": {
+      "imdb_genre_vector": {
+        "old": 0.9999999999999998,
+        "new": 0.9999999999999998,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "extended_genre_vector": {
+        "old": 0.8944271909999159,
+        "new": 0.8944271909999159,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "combined_text_embedding": {
+        "old": 0.4231822050088688,
+        "new": 0.4231822050088688,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "enrichment_keyword_vector": {
+        "old": 0.0,
+        "new": 0.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "language_vector": {
+        "old": 1.0,
+        "new": 1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "country_vector": {
+        "old": 1.0,
+        "new": 1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "era_vector": {
+        "old": 1.0,
+        "new": 1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "mood_content_vector": {
+        "old": 0.9965753424657534,
+        "new": null,
+        "delta": null,
+        "availability_changed": true
+      },
+      "quality_vector": {
+        "old": -0.9999999999999998,
+        "new": -0.9999999999999998,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "metadata_vector": {
+        "old": -1.0,
+        "new": -1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      }
+    }
+  },
+  {
+    "pair": "Camille / Imitation of Life (1934)",
+    "a": "tt0028683",
+    "b": "tt0025301",
+    "old_build": "pg_watched_v11_a2_candidates_20261003",
+    "new_build": "pg_watched_v12_ddd_mood_fix_20261003",
+    "old_score": 0.40312639870115163,
+    "new_score": 0.34061228470599797,
+    "score_delta": -0.06251411399515366,
+    "old_n_components": 10,
+    "new_n_components": 9,
+    "component_deltas": {
+      "imdb_genre_vector": {
+        "old": 0.8164965809277259,
+        "new": 0.8164965809277259,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "extended_genre_vector": {
+        "old": 0.8944271909999159,
+        "new": 0.8944271909999159,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "combined_text_embedding": {
+        "old": 0.35458679042634017,
+        "new": 0.35458679042634017,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "enrichment_keyword_vector": {
+        "old": 0.0,
+        "new": 0.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "language_vector": {
+        "old": 1.0,
+        "new": 1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "country_vector": {
+        "old": 1.0,
+        "new": 1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "era_vector": {
+        "old": 1.0,
+        "new": 1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "mood_content_vector": {
+        "old": 0.9657534246575342,
+        "new": null,
+        "delta": null,
+        "availability_changed": true
+      },
+      "quality_vector": {
+        "old": -1.0000000000000002,
+        "new": -1.0000000000000002,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "metadata_vector": {
+        "old": -1.0,
+        "new": -1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      }
+    }
+  },
+  {
+    "pair": "The Gold Rush / Foreign Correspondent",
+    "a": "tt0015864",
+    "b": "tt0032484",
+    "old_build": "pg_watched_v11_a2_candidates_20261003",
+    "new_build": "pg_watched_v12_ddd_mood_fix_20261003",
+    "old_score": 0.14279116908658823,
+    "new_score": 0.15094015232491037,
+    "score_delta": 0.008148983238322138,
+    "old_n_components": 10,
+    "new_n_components": 10,
+    "component_deltas": {
+      "imdb_genre_vector": {
+        "old": 0.33333333333333337,
+        "new": 0.33333333333333337,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "extended_genre_vector": {
+        "old": 0.0,
+        "new": 0.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "combined_text_embedding": {
+        "old": 0.10256922511245774,
+        "new": 0.10256922511245774,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "enrichment_keyword_vector": {
+        "old": 0.16666666666666669,
+        "new": 0.16666666666666669,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "language_vector": {
+        "old": 1.0,
+        "new": 1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "country_vector": {
+        "old": 1.0,
+        "new": 1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "era_vector": {
+        "old": 0.0,
+        "new": 0.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "mood_content_vector": {
+        "old": 0.8253424657534246,
+        "new": 0.906832298136646,
+        "delta": 0.08148983238322138,
+        "availability_changed": false
+      },
+      "quality_vector": {
+        "old": -1.0000000000000002,
+        "new": -1.0000000000000002,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "metadata_vector": {
+        "old": -1.0,
+        "new": -1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      }
+    }
+  },
+  {
+    "pair": "The Incredible Shrinking Man / Men in Black II",
+    "a": "tt0050539",
+    "b": "tt0120912",
+    "old_build": "pg_watched_v11_a2_candidates_20261003",
+    "new_build": "pg_watched_v12_ddd_mood_fix_20261003",
+    "old_score": 0.15188312483198518,
+    "new_score": 0.15427160393279307,
+    "score_delta": 0.0023884791008078887,
+    "old_n_components": 10,
+    "new_n_components": 10,
+    "component_deltas": {
+      "imdb_genre_vector": {
+        "old": 0.33333333333333337,
+        "new": 0.33333333333333337,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "extended_genre_vector": {
+        "old": 0.23904572186687872,
+        "new": 0.23904572186687872,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "combined_text_embedding": {
+        "old": 0.169054932845667,
+        "new": 0.169054932845667,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "enrichment_keyword_vector": {
+        "old": 0.0,
+        "new": 0.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "language_vector": {
+        "old": 1.0,
+        "new": 1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "country_vector": {
+        "old": 1.0,
+        "new": 1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "era_vector": {
+        "old": 0.0,
+        "new": 0.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "mood_content_vector": {
+        "old": 0.7773972602739726,
+        "new": 0.8012820512820513,
+        "delta": 0.02388479100807872,
+        "availability_changed": false
+      },
+      "quality_vector": {
+        "old": -0.9999999999999998,
+        "new": -0.9999999999999998,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "metadata_vector": {
+        "old": -1.0,
+        "new": -1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      }
+    }
+  },
+  {
+    "pair": "Men in Black II / The Equalizer",
+    "a": "tt0120912",
+    "b": "tt0455944",
+    "old_build": "pg_watched_v11_a2_candidates_20261003",
+    "new_build": "pg_watched_v12_ddd_mood_fix_20261003",
+    "old_score": 0.1690970308084207,
+    "new_score": 0.1695314730784794,
+    "score_delta": 0.0004344422700587047,
+    "old_n_components": 10,
+    "new_n_components": 10,
+    "component_deltas": {
+      "imdb_genre_vector": {
+        "old": 0.33333333333333337,
+        "new": 0.33333333333333337,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "extended_genre_vector": {
+        "old": 0.2857142857142857,
+        "new": 0.2857142857142857,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "combined_text_embedding": {
+        "old": 0.270552826022889,
+        "new": 0.270552826022889,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "enrichment_keyword_vector": {
+        "old": 0.0,
+        "new": 0.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "language_vector": {
+        "old": 1.0,
+        "new": 1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "country_vector": {
+        "old": 1.0,
+        "new": 1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "era_vector": {
+        "old": 0.0,
+        "new": 0.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "mood_content_vector": {
+        "old": 0.8013698630136986,
+        "new": 0.8057142857142857,
+        "delta": 0.004344422700587103,
+        "availability_changed": false
+      },
+      "quality_vector": {
+        "old": -0.9999999999999998,
+        "new": -0.9999999999999998,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "metadata_vector": {
+        "old": -1.0,
+        "new": -1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      }
+    }
+  },
+  {
+    "pair": "Imitation of Life (1934) / Imitation of Life (1959)",
+    "a": "tt0025301",
+    "b": "tt0052918",
+    "old_build": "pg_watched_v11_a2_candidates_20261003",
+    "new_build": "pg_watched_v12_ddd_mood_fix_20261003",
+    "old_score": 0.247450629661572,
+    "new_score": 0.2892695033297607,
+    "score_delta": 0.041818873668188705,
+    "old_n_components": 10,
+    "new_n_components": 10,
+    "component_deltas": {
+      "imdb_genre_vector": {
+        "old": 0.5773502691896258,
+        "new": 0.5773502691896258,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "extended_genre_vector": {
+        "old": 1.0,
+        "new": 1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "combined_text_embedding": {
+        "old": 0.5375669863302033,
+        "new": 0.5375669863302033,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "enrichment_keyword_vector": {
+        "old": 0.0,
+        "new": 0.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "language_vector": {
+        "old": 1.0,
+        "new": 1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "country_vector": {
+        "old": 1.0,
+        "new": 1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "era_vector": {
+        "old": 0.0,
+        "new": 0.0,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "mood_content_vector": {
+        "old": 0.3595890410958904,
+        "new": 0.7777777777777778,
+        "delta": 0.4181887366818874,
+        "availability_changed": false
+      },
+      "quality_vector": {
+        "old": -0.9999999999999998,
+        "new": -0.9999999999999998,
+        "delta": 0.0,
+        "availability_changed": false
+      },
+      "metadata_vector": {
+        "old": -1.0,
+        "new": -1.0,
+        "delta": 0.0,
+        "availability_changed": false
+      }
+    }
+  }
+]

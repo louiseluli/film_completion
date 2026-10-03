@@ -108,7 +108,7 @@
 
 <div class="section">
   <h2>Find a film</h2>
-  <div class="pool-note">Searches every title in the database (today, that's the full watched cohort; once unwatched candidates are imported they're searchable here too) -- independent of the Candidate pool selector above. Use this to open any film's page, e.g. to add or correct death/survival information.</div>
+  <div class="pool-note">Searches every title in the database -- both watched films and imported unwatched candidates -- independent of the Candidate pool selector above. Use this to open any film's page, e.g. to add or correct death/survival information. A reaction can only be recorded for a film with a watch-ledger entry; an unwatched result opens normally but shows that state instead of reaction controls.</div>
   <div class="find-film">
     <input type="text" id="find-film-input" placeholder="Search by title...">
     <button id="find-film-btn">Search</button>
@@ -435,7 +435,17 @@ async function saveReaction(tconst, label, note) {
   });
 }
 
-function renderReactionBlock(tconst, current) {
+function renderReactionBlock(tconst, current, isWatched) {
+  // Checkpoint A2 correction: a reaction is only meaningful for a film
+  // you've actually watched -- the backend already refuses to save one
+  // otherwise (and never silently creates a watch-ledger entry to make
+  // the save succeed). The UI now matches that instead of showing
+  // controls that error out on first use.
+  if (!isWatched) {
+    return `<div class="reactions" data-tconst="${tconst}">`
+      + `<span class="meta">Not yet watched -- no watch-ledger entry, so there's nothing to react to yet. `
+      + `(There's no in-app "mark as watched" action yet; watched status comes from the personal watch-history import.)</span></div>`;
+  }
   const labels = [['loved_it','Loved it'],['liked_it','Liked it'],['mixed','Mixed'],['didnt_like_it',"Didn't like it"]];
   const activeLabel = current ? current.label : null;
   const noteVal = current && current.note ? current.note : '';
@@ -449,9 +459,15 @@ function renderReactionBlock(tconst, current) {
   return html;
 }
 
+function unreleasedBadge(d) {
+  return d.is_confirmed_unreleased
+    ? ` <span class="tag" style="color:#ff9d4d;border-color:#ff9d4d">UNRELEASED (${d.release_status})</span>` : '';
+}
+
 function wireReactionBlock(container, tconst) {
   const block = container.querySelector(`.reactions[data-tconst="${tconst}"]`);
   const noteInput = block.querySelector('.rxn-note');
+  if (!noteInput) return; // unwatched -- nothing to wire, no controls were rendered
   block.querySelectorAll('.rxn-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
       block.querySelectorAll('.rxn-btn').forEach(b => b.classList.remove('active'));
@@ -483,14 +499,14 @@ async function renderAnchor(tconst) {
   const anchorReaction = await getReaction(tconst);
 
   const anchorSlot = nextSlotId();
-  let html = `<h2>${anchor.primary_title} (${anchor.start_year || '?'})</h2>`;
+  let html = `<h2>${anchor.primary_title} (${anchor.start_year || '?'})${unreleasedBadge(anchor)}</h2>`;
   html += `<div class="meta">IMDb genres: ${anchor.imdb_genres.join(', ') || 'none recorded'} -- `
         + `Directors: ${anchor.directors.map(d=>d.name).join(', ') || 'unknown'}</div>`;
   html += `<div class="meta">Extended: ${anchor.extended_genres.map(g=>`<span class="tag src-${g.source}">${g.label} (${g.source})</span>`).join(' ')} `
         + `${anchor.themes.map(t=>`<span class="tag src-wikidata">${t.label} (theme)</span>`).join(' ')}</div>`;
   html += renderCinemorgue(tconst, anchor.cinemorgue, anchorSlot);
   html += `<div style="margin-top:8px"><strong>Your reaction to this film:</strong></div>`;
-  html += renderReactionBlock(tconst, anchorReaction.reaction);
+  html += renderReactionBlock(tconst, anchorReaction.reaction, anchor.is_watched);
   html += `<div class="pool-note" style="margin-top:10px"><strong>Pool: ${data.status}</strong> -- ${data.candidate_pool_size} eligible candidate(s), build <code>${data.build_id}</code>. ${data.candidate_pool_note}</div>`;
   if (data.empty) {
     block.innerHTML = html + `<div class="death-box" style="margin-top:10px">${data.empty_reason}</div>`;
@@ -505,13 +521,13 @@ async function renderAnchor(tconst) {
     const slot = nextSlotId();
     recSlots.push(slot);
     html += `<div class="rec-card">`;
-    html += `<div class="rec-head"><strong>${d.primary_title} (${d.start_year || '?'})</strong><span class="score">score ${r.score.toFixed(3)} (${r.n_components_used} components)</span></div>`;
+    html += `<div class="rec-head"><strong>${d.primary_title} (${d.start_year || '?'})${unreleasedBadge(d)}</strong><span class="score">score ${r.score.toFixed(3)} (${r.n_components_used} components)</span></div>`;
     html += `<div class="meta">IMDb genres: ${d.imdb_genres.join(', ') || 'none'} -- Directors: ${d.directors.map(x=>x.name).join(', ') || 'unknown'}</div>`;
     html += `<div class="explain">${r.explanation}</div>`;
     html += renderCinemorgue(r.tconst, d.cinemorgue, slot);
     html += `<details><summary>Component contributions &amp; coverage</summary>${renderContribTable(r.component_breakdown)}</details>`;
     html += `<div style="margin-top:6px"><strong>Your reaction:</strong></div>`;
-    html += renderReactionBlock(r.tconst, (await getReaction(r.tconst)).reaction);
+    html += renderReactionBlock(r.tconst, (await getReaction(r.tconst)).reaction, d.is_watched);
     html += `</div>`;
   }
   html += `</div>`;
@@ -536,14 +552,14 @@ async function renderStandaloneFilm(tconst) {
   const reaction = await getReaction(tconst);
   const slot = nextSlotId();
 
-  let html = `<h2>${d.primary_title} (${d.start_year || '?'})</h2>`;
+  let html = `<h2>${d.primary_title} (${d.start_year || '?'})${unreleasedBadge(d)}</h2>`;
   html += `<div class="meta">IMDb genres: ${d.imdb_genres.join(', ') || 'none recorded'} -- `
         + `Directors: ${d.directors.map(x=>x.name).join(', ') || 'unknown'}</div>`;
   html += `<div class="meta">Extended: ${d.extended_genres.map(g=>`<span class="tag src-${g.source}">${g.label} (${g.source})</span>`).join(' ')} `
         + `${d.themes.map(t=>`<span class="tag src-wikidata">${t.label} (theme)</span>`).join(' ')}</div>`;
   html += renderCinemorgue(tconst, d.cinemorgue, slot);
   html += `<div style="margin-top:8px"><strong>Your reaction to this film:</strong></div>`;
-  html += renderReactionBlock(tconst, reaction.reaction);
+  html += renderReactionBlock(tconst, reaction.reaction, d.is_watched);
   html += `<button class="secondary" style="margin-top:10px" onclick="this.closest('.anchor-block').remove()">Close</button>`;
   block.innerHTML = html;
   wireReactionBlock(block, tconst);
