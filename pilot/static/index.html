@@ -125,6 +125,16 @@
 </div>
 
 <div class="section">
+  <h2>Add a watch entry (checkpoint C1)</h2>
+  <div class="pool-note">Accepts an IMDb URL or a bare tconst (e.g. tt1234567). Resolves and shows the film first -- nothing is saved until you confirm. A new, not-yet-catalogued title is imported from the pinned IMDb snapshot if possible; if it genuinely isn't in that snapshot, it's queued for the next refresh instead of being saved as a guess. This never touches CSV-imported history and supports rewatches (adding an already-watched title again records a new session).</div>
+  <div class="find-film">
+    <input type="text" id="watch-entry-input" placeholder="IMDb URL or tconst...">
+    <button id="watch-entry-resolve-btn">Resolve</button>
+  </div>
+  <div id="watch-entry-preview"></div>
+</div>
+
+<div class="section">
   <h2>Characteristic search (checkpoint B)</h2>
   <div class="pool-note">Finds titles by a concrete, checkable characteristic -- never a similarity ranking. Every result shows exactly which filter(s) it matched and why. Subtype/theme filters require real Wikidata evidence (wdt:P136) -- a title is never included just for having the broad "Comedy" or "Sci-Fi" IMDb genre. Filters combine with AND.
   <strong>Coverage note:</strong> this searches only the currently imported catalog and whatever classifications have actually been documented for it. A subtype, credit, or genre that doesn't appear here may genuinely be absent, or may simply never have been checked/imported yet -- absence from a result is unknown coverage, not proof the film lacks that characteristic.</div>
@@ -157,6 +167,10 @@
       <label>Language</label>
       <input type="text" id="cs-language-input" placeholder="e.g. en" style="width:60px">
     </div>
+    <div class="filter-row">
+      <label class="pick"><input type="checkbox" id="cs-ending-survives-box"> Protagonists survive the ending (strict -- checkpoint C2)</label>
+    </div>
+    <div class="pool-note" style="margin:0">Strict default: requires a protagonist set reviewed as complete, at least one identified protagonist, explicit undisputed alive-at-ending evidence for every one of them. Missing death info, an empty Cinemorgue page, billing order, and a bare protagonist label are never enough on their own -- those titles show as unresolved possibilities instead of confirmed matches.</div>
     <div class="filter-row" role="radiogroup" aria-label="Characteristic search pool">
       <label class="pick"><input type="radio" name="cs-status" value="all" checked> All</label>
       <label class="pick"><input type="radio" name="cs-status" value="unwatched"> Unwatched</label>
@@ -165,6 +179,7 @@
     <button id="cs-search-btn">Search</button>
     <button class="secondary" id="cs-preset-screwball-lombard">Preset: screwball comedy + Carole Lombard (documented matches in this catalog, not her full filmography)</button>
     <button class="secondary" id="cs-preset-time-travel">Preset: time travel</button>
+    <button class="secondary" id="cs-preset-horror-survives">Preset: Horror + protagonists survive</button>
   </div>
   <div id="cs-results"></div>
 </div>
@@ -265,7 +280,128 @@ function renderCinemorgue(tconst, cm, slotId) {
   html += `</div>`;
   html += `<div class="obs-editor" id="obs-editor-${slotId}"></div>`;
   html += `<div class="obs-list" id="obs-list-${slotId}"></div>`;
+  html += `<div class="cinemorgue" style="margin-top:6px">`
+        + `<button class="secondary reveal-btn" onclick="toggleCharacterEditor('${tconst}', '${slotId}')">Characters &amp; ending survival (checkpoint C1/C2)</button>`
+        + `</div>`;
+  html += `<div class="char-editor" id="char-editor-${slotId}" style="display:none"></div>`;
   return html;
+}
+
+const ENDING_STATE_LABELS = { alive: 'Alive', dead: 'Dead', unclear: 'Unclear', not_reviewed: 'Not reviewed yet' };
+const NARRATIVE_ROLE_LABELS = { protagonist: 'Protagonist', supporting: 'Supporting', unresolved: 'Unresolved' };
+
+async function toggleCharacterEditor(tconst, slotId) {
+  const el = document.getElementById(`char-editor-${slotId}`);
+  if (el.style.display === 'block') { el.style.display = 'none'; return; }
+  el.style.display = 'block';
+  await renderCharacterEditor(tconst, slotId);
+}
+
+async function renderCharacterEditor(tconst, slotId) {
+  const el = document.getElementById(`char-editor-${slotId}`);
+  const res = await fetch(`/api/title/${tconst}/characters`);
+  const data = await res.json();
+  const review = data.protagonist_set_review;
+
+  let html = `<div class="row" style="margin-bottom:8px">`
+    + `<label><input type="checkbox" id="protag-review-${slotId}" ${review && review.is_complete ? 'checked' : ''}> `
+    + `Protagonist set reviewed as complete (identifying one protagonist alone never implies this)</label></div>`;
+
+  html += data.characters.map(c => {
+    const portrayedBy = c.portrayals.map(p => p.actor_name + (p.is_resolved ? '' : ' (unresolved)')).join(', ') || 'no portrayal linked yet';
+    const a = c.current_assessment;
+    const advId = `char-adv-${slotId}-${c.character_id}`;
+    return `<div class="obs-item">
+      <div class="obs-head"><strong>${c.name}</strong><span class="meta">played by ${portrayedBy}</span></div>
+      ${a ? `<div class="meta">Current: ${NARRATIVE_ROLE_LABELS[a.narrative_role]||a.narrative_role} -- ${ENDING_STATE_LABELS[a.ending_state]||a.ending_state}${a.review_status==='disputed'?' <span class="badge conflict">disputed</span>':''}</div>` : '<div class="meta">Not yet assessed.</div>'}
+      <div class="row">
+        <select id="role-${slotId}-${c.character_id}">
+          ${['protagonist','supporting','unresolved'].map(r => `<option value="${r}" ${a && a.narrative_role===r?'selected':''}>${NARRATIVE_ROLE_LABELS[r]}</option>`).join('')}
+        </select>
+        <select id="ending-${slotId}-${c.character_id}">
+          ${['alive','dead','unclear','not_reviewed'].map(s => `<option value="${s}" ${a && a.ending_state===s?'selected':''}>${ENDING_STATE_LABELS[s]}</option>`).join('')}
+        </select>
+        <button class="secondary" style="padding:2px 8px;font-size:0.72rem" onclick="document.getElementById('${advId}').open = !document.getElementById('${advId}').open">Advanced</button>
+        <button style="padding:4px 10px;font-size:0.78rem" onclick="submitAssessment('${tconst}','${slotId}',${c.character_id},${a ? a.assessment_id : 'null'})">Save</button>
+      </div>
+      <details id="${advId}">
+        <summary style="display:none"></summary>
+        <div class="row">
+          <input type="text" id="evidence-${slotId}-${c.character_id}" placeholder="Evidence (what happens on screen)" value="${a && a.evidence ? a.evidence.replace(/"/g,'&quot;') : ''}" style="min-width:260px">
+          <input type="text" id="source-${slotId}-${c.character_id}" placeholder="Source" value="${a && a.source ? a.source.replace(/"/g,'&quot;') : ''}">
+          <select id="reviewstatus-${slotId}-${c.character_id}">
+            ${['unreviewed','reviewed','disputed'].map(s => `<option value="${s}" ${a && a.review_status===s?'selected':''}>${s}</option>`).join('')}
+          </select>
+        </div>
+      </details>
+    </div>`;
+  }).join('') || '<div class="meta">No characters added yet.</div>';
+
+  html += `<div class="row" style="margin-top:8px">
+    <input type="text" id="new-char-name-${slotId}" placeholder="Character name">
+    <input type="text" id="new-char-actor-q-${slotId}" placeholder="Search actor...">
+    <button class="secondary" onclick="searchCharacterActor('${tconst}','${slotId}')">Find</button>
+    <select id="new-char-actor-${slotId}"><option value="">(no portrayal yet)</option></select>
+    <button onclick="addCharacter('${tconst}','${slotId}')">Add character</button>
+  </div>`;
+  html += `<div class="meta" id="char-editor-msg-${slotId}"></div>`;
+
+  el.innerHTML = html;
+  document.getElementById(`protag-review-${slotId}`).addEventListener('change', async (e) => {
+    await fetch(`/api/title/${tconst}/protagonist-review`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({is_complete: e.target.checked}),
+    });
+  });
+}
+
+async function searchCharacterActor(tconst, slotId) {
+  const q = document.getElementById(`new-char-actor-q-${slotId}`).value.trim();
+  if (!q) return;
+  const res = await fetch(`/api/title/${tconst}/actors?q=${encodeURIComponent(q)}`);
+  const data = await res.json();
+  const sel = document.getElementById(`new-char-actor-${slotId}`);
+  sel.innerHTML = '<option value="">(no portrayal yet)</option>' + data.results.map(p =>
+    `<option value="${p.nconst}">${p.primary_name}${p.is_cast_member ? ' (' + p.category + ')' : ''}</option>`
+  ).join('');
+}
+
+async function addCharacter(tconst, slotId) {
+  const name = document.getElementById(`new-char-name-${slotId}`).value.trim();
+  const msgEl = document.getElementById(`char-editor-msg-${slotId}`);
+  if (!name) { msgEl.textContent = 'Character name is required.'; return; }
+  const res = await fetch(`/api/title/${tconst}/characters`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name}),
+  });
+  const data = await res.json();
+  const actorNconst = document.getElementById(`new-char-actor-${slotId}`).value;
+  if (actorNconst) {
+    await fetch(`/api/characters/${data.character_id}/portrayals`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({nconst: actorNconst}),
+    });
+  }
+  await renderCharacterEditor(tconst, slotId);
+}
+
+async function submitAssessment(tconst, slotId, characterId, supersedesId) {
+  const role = document.getElementById(`role-${slotId}-${characterId}`).value;
+  const ending = document.getElementById(`ending-${slotId}-${characterId}`).value;
+  const evidence = document.getElementById(`evidence-${slotId}-${characterId}`).value || null;
+  const source = document.getElementById(`source-${slotId}-${characterId}`).value || null;
+  const reviewStatus = document.getElementById(`reviewstatus-${slotId}-${characterId}`).value;
+  const res = await fetch(`/api/characters/${characterId}/assessments`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      narrative_role: role, ending_state: ending, evidence, source,
+      review_status: reviewStatus, supersedes_assessment_id: supersedesId,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    document.getElementById(`char-editor-msg-${slotId}`).textContent = err.detail;
+    return;
+  }
+  await renderCharacterEditor(tconst, slotId);
 }
 
 const OUTCOME_LABELS = { dies: 'Dies', survives: 'Survives', unclear: 'Unclear' };
@@ -497,8 +633,9 @@ function renderReactionBlock(tconst, current, isWatched) {
   // controls that error out on first use.
   if (!isWatched) {
     return `<div class="reactions" data-tconst="${tconst}">`
-      + `<span class="meta">Not yet watched -- no watch-ledger entry, so there's nothing to react to yet. `
-      + `(There's no in-app "mark as watched" action yet; watched status comes from the personal watch-history import.)</span></div>`;
+      + `<span class="meta">Not yet watched -- no watch-ledger entry, so there's nothing to react to yet.</span> `
+      + `<button class="secondary add-watch-entry-btn" data-tconst="${tconst}">Add to watch history</button>`
+      + `<span class="meta add-watch-entry-result" data-tconst="${tconst}"></span></div>`;
   }
   const labels = [['loved_it','Loved it'],['liked_it','Liked it'],['mixed','Mixed'],['didnt_like_it',"Didn't like it"]];
   const activeLabel = current ? current.label : null;
@@ -521,7 +658,26 @@ function unreleasedBadge(d) {
 function wireReactionBlock(container, tconst) {
   const block = container.querySelector(`.reactions[data-tconst="${tconst}"]`);
   const noteInput = block.querySelector('.rxn-note');
-  if (!noteInput) return; // unwatched -- nothing to wire, no controls were rendered
+  if (!noteInput) {
+    // Unwatched state -- wire the "Add to watch history" button
+    // instead (adds directly from the card, skipping the resolve
+    // step above since the tconst is already known).
+    const addBtn = block.querySelector('.add-watch-entry-btn');
+    if (addBtn) {
+      addBtn.addEventListener('click', async () => {
+        const resultEl = block.querySelector('.add-watch-entry-result');
+        addBtn.disabled = true;
+        const res = await fetch('/api/watch-entry/confirm', {
+          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({tconst}),
+        });
+        const data = await res.json();
+        if (!res.ok) { resultEl.textContent = ` ${data.detail}`; addBtn.disabled = false; return; }
+        resultEl.textContent = ' Added to watch history -- refresh recommendations to see it move to Watched.';
+        addBtn.remove();
+      });
+    }
+    return;
+  }
   block.querySelectorAll('.rxn-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
       block.querySelectorAll('.rxn-btn').forEach(b => b.classList.remove('active'));
@@ -632,7 +788,30 @@ async function renderActorPage(nconst) {
   const d = await res.json();
 
   let html = `<h2>${d.primary_name}${d.birth_year ? ` (${d.birth_year}${d.death_year ? '-' + d.death_year : ''})` : ''}</h2>`;
-  html += `<div class="pool-note">Actor page -- every manual observation entered about this person, across all their films.</div>`;
+
+  // Checkpoint C3: character-level roles, kept visibly separate from
+  // the manual_death_observations list below. "No documented
+  // information" (current_assessment is null) is never rendered as
+  // survival -- the Vincent Price use case needs every one of his
+  // characters' deaths/survivals distinguishable from the ones nobody
+  // has looked at yet.
+  html += `<div class="pool-note">Character roles (checkpoint C1/C2) -- every character this person is linked to via a resolved portrayal.</div>`;
+  if (!d.character_roles.length) {
+    html += `<div class="meta">No character portrayals linked for this person yet.</div>`;
+  } else {
+    html += `<div class="obs-list">` + d.character_roles.map(r => {
+      const a = r.current_assessment;
+      const status = a
+        ? `${NARRATIVE_ROLE_LABELS[a.narrative_role]||a.narrative_role} -- ${ENDING_STATE_LABELS[a.ending_state]||a.ending_state}${a.review_status==='disputed'?' <span class="badge conflict">disputed</span>':''}`
+        : `<span class="meta">not yet assessed -- no documented information (not survival)</span>`;
+      return `<div class="obs-item">
+        <div class="obs-head"><span><strong>${r.title} (${r.start_year || '?'}):</strong> ${r.character_name} -- ${status}</span></div>
+        ${a && a.evidence ? `<div>${a.evidence}</div>` : ''}
+      </div>`;
+    }).join('') + `</div>`;
+  }
+
+  html += `<div class="pool-note" style="margin-top:10px">Manual observations -- every entry recorded about this person, across all their films.</div>`;
   if (!d.observations.length) {
     html += `<div class="meta">No observations recorded for this person yet.</div>`;
   } else {
@@ -666,6 +845,38 @@ document.getElementById('find-film-btn').addEventListener('click', async () => {
 });
 document.getElementById('find-film-input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') document.getElementById('find-film-btn').click();
+});
+
+// ── Watch entry (checkpoint C1) ────────────────────────────────────────
+document.getElementById('watch-entry-resolve-btn').addEventListener('click', async () => {
+  const input = document.getElementById('watch-entry-input').value.trim();
+  const el = document.getElementById('watch-entry-preview');
+  if (!input) return;
+  el.innerHTML = '<div class="loading">Resolving...</div>';
+  const res = await fetch('/api/watch-entry/resolve', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({input}),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    el.innerHTML = `<div class="death-box">${data.detail}</div>`;
+    return;
+  }
+  const d = data.display;
+  el.innerHTML = `
+    <div class="rec-card">
+      <div class="rec-head"><strong>${d.primary_title} (${d.start_year || '?'})${unreleasedBadge(d)}</strong></div>
+      <div class="meta">IMDb genres: ${d.imdb_genres.join(', ') || 'none recorded'} -- Directors: ${d.directors.map(x=>x.name).join(', ') || 'unknown'}</div>
+      <div class="meta">${d.is_watched ? 'Already has a watch-ledger entry (this will add ANOTHER session -- a rewatch).' : 'Not yet watched.'}</div>
+      <button id="watch-entry-confirm-btn">Confirm -- add to watch history</button>
+    </div>`;
+  document.getElementById('watch-entry-confirm-btn').addEventListener('click', async () => {
+    const confirmRes = await fetch('/api/watch-entry/confirm', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({tconst: data.tconst}),
+    });
+    const confirmData = await confirmRes.json();
+    if (!confirmRes.ok) { el.innerHTML = `<div class="death-box">${confirmData.detail}</div>`; return; }
+    el.innerHTML = `<div class="pool-note">Saved: ${confirmData.display.primary_title} is now in your watch history (session ${confirmData.session.session_id}).</div>`;
+  });
 });
 
 // ── Characteristic search (checkpoint B) ──────────────────────────────
@@ -713,6 +924,9 @@ async function runCharacteristicSearch(overrides) {
   const language = document.getElementById('cs-language-input').value.trim();
   if (language) params.set('language', language);
 
+  const endingSurvives = (overrides && overrides.endingSurvives) ?? document.getElementById('cs-ending-survives-box').checked;
+  if (endingSurvives) params.set('ending_survives', 'true');
+
   const status = (overrides && overrides.status) ??
     document.querySelector('input[name="cs-status"]:checked').value;
   params.set('status', status);
@@ -726,17 +940,27 @@ async function runCharacteristicSearch(overrides) {
     return;
   }
   const data = await res.json();
-  if (!data.results.length) {
-    el.innerHTML = `<div class="meta">No matches (${data.total_matched} total matched before the display limit).</div>`;
-    return;
-  }
-  el.innerHTML = `<div class="pool-note">${data.total_matched} matched, showing ${data.returned}, pool: ${data.status}. ${data.coverage_caveat}</div>`
-    + data.results.map(r => `
+
+  const renderCard = (r) => `
       <div class="rec-card">
         <div class="rec-head"><strong onclick="renderStandaloneFilm('${r.tconst}')" style="cursor:pointer">${r.primary_title} (${r.start_year || '?'})${unreleasedBadge(r.display)}</strong></div>
         <div class="explain">Matched because: ${r.match_reasons.join('; ')}</div>
-      </div>
-    `).join('');
+      </div>`;
+
+  let html = `<div class="pool-note">${data.total_matched} matched, showing ${data.returned}, pool: ${data.status}. ${data.coverage_caveat}</div>`;
+  if (!data.results.length) {
+    html += `<div class="meta">No confirmed matches (seeding only evidence-supported facts can honestly produce zero -- this is not an error).</div>`;
+  } else {
+    html += data.results.map(renderCard).join('');
+  }
+  if ('unresolved_possibilities' in data) {
+    html += `<h3 style="margin-top:16px">Unresolved possibilities (${data.unresolved_possibilities_total} total)</h3>`;
+    html += `<div class="pool-note">These matched every other filter but the survival evidence is incomplete, missing, or disputed -- not a confirmed match, and not a confirmed non-match either.</div>`;
+    html += data.unresolved_possibilities.length
+      ? data.unresolved_possibilities.map(renderCard).join('')
+      : '<div class="meta">None.</div>';
+  }
+  el.innerHTML = html;
 }
 
 document.getElementById('cs-search-btn').addEventListener('click', () => runCharacteristicSearch());
@@ -765,6 +989,15 @@ document.getElementById('cs-preset-screwball-lombard').addEventListener('click',
 document.getElementById('cs-preset-time-travel').addEventListener('click', async () => {
   document.querySelectorAll('.cs-subtype-box').forEach(b => { b.checked = (b.value === 'time_travel'); });
   await runCharacteristicSearch({ sourcedSubtypes: ['time_travel'], personNconst: '', personRoles: [], imdbGenres: [], status: 'all' });
+});
+
+document.getElementById('cs-preset-horror-survives').addEventListener('click', async () => {
+  document.getElementById('cs-genre-input').value = 'Horror';
+  document.getElementById('cs-ending-survives-box').checked = true;
+  document.querySelectorAll('.cs-subtype-box').forEach(b => { b.checked = false; });
+  await runCharacteristicSearch({
+    imdbGenres: ['Horror'], endingSurvives: true, sourcedSubtypes: [], personNconst: '', personRoles: [], status: 'all',
+  });
 });
 
 document.getElementById('show-recs').addEventListener('click', async () => {
