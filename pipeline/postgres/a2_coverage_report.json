@@ -1,0 +1,69 @@
+{
+  "watched": {
+    "count": 2358,
+    "sources": {
+      "tmdb": {
+        "detail_complete": 2340,
+        "needs_reevaluation": 18
+      },
+      "wikidata": {
+        "full_success_empty": 40,
+        "full_success_with_data": 2269,
+        "not_applicable": 49,
+        "not_attempted": 0
+      },
+      "ddd": {
+        "no_match": 116,
+        "matched": 2242,
+        "not_attempted": 0
+      }
+    },
+    "cinemorgue": {
+      "complete": 544,
+      "incomplete_unresolved_people": 588,
+      "manual_review": 34,
+      "page_matched_no_death_information": 22,
+      "source_absent": 1170,
+      "not_checked_no_attempt_record": 0
+    }
+  },
+  "candidates": {
+    "count": 233,
+    "sources": {
+      "tmdb": {
+        "detail_complete": 231,
+        "no_match": 2
+      },
+      "wikidata": {
+        "full_success_empty": 1,
+        "full_success_with_data": 223,
+        "not_applicable": 9,
+        "not_attempted": 0
+      },
+      "ddd": {
+        "no_match": 28,
+        "matched": 205,
+        "not_attempted": 0
+      }
+    },
+    "cinemorgue": {
+      "complete": 27,
+      "incomplete_unresolved_people": 77,
+      "page_matched_no_death_information": 1,
+      "source_absent": 128,
+      "not_checked_no_attempt_record": 0
+    }
+  },
+  "cache_vs_postgres_discrepancies": {
+    "watched": {
+      "tmdb_in_sqlite_cache_not_in_postgres": [],
+      "wikidata_in_sqlite_cache_not_in_postgres": [],
+      "ddd_in_sqlite_cache_not_in_postgres": []
+    },
+    "candidates": {
+      "tmdb_in_sqlite_cache_not_in_postgres": [],
+      "wikidata_in_sqlite_cache_not_in_postgres": [],
+      "ddd_in_sqlite_cache_not_in_postgres": []
+    }
+  }
+}
