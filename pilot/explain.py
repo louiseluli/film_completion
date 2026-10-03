@@ -206,7 +206,27 @@ def build_explanation(cur, anchor_tconst: str, candidate_tconst: str, component_
         explanation = "No single component drove this ranking strongly -- an overall profile match."
     if supporting_context:
         explanation += " " + "; ".join(supporting_context) + "."
-    explanation += f" ({n} of {total} components available for this pair.)"
+
+    # Coverage note: states the redistribution MECHANISM (each available
+    # component's weight grows to fill the gap left by unavailable ones,
+    # per pilot.similarity.overall_similarity's equal-weighting rule) --
+    # never a derived confidence percentage, and never a reason to hide
+    # or exclude a sparse-coverage result. A real example that prompted
+    # this: a 4-of-11-component pair and a 10-of-11-component pair can
+    # show similar overall scores, but the 4-component one is built from
+    # substantially less evidence, which the bare score alone doesn't
+    # convey -- the component_breakdown table has the per-component
+    # numbers; this sentence states what that table implies in words.
+    if n == total:
+        explanation += f" ({n} of {total} components available for this pair.)"
+    elif n > 0:
+        explanation += (
+            f" ({n} of {total} components available for this pair -- each available component's "
+            f"weight is increased to fill the gap, so this reflects less total evidence than a pair "
+            f"with fuller coverage, not necessarily a weaker match.)"
+        )
+    else:
+        explanation += f" (0 of {total} components available for this pair.)"
 
     return {
         "explanation": explanation,
@@ -216,5 +236,6 @@ def build_explanation(cur, anchor_tconst: str, candidate_tconst: str, component_
         ],
         "supporting_context": supporting_context,
         "component_breakdown": breakdown,
+        "coverage": {"n_available": n, "n_total": total},
         "shared": shared,
     }

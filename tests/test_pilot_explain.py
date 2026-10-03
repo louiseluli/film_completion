@@ -145,6 +145,37 @@ class TestSharedFeatures:
         finally:
             self._cleanup(cur)
 
+    def test_sparse_coverage_explains_weight_redistribution_not_a_confidence_score(self, pg_conn):
+        # Real example that prompted this: The Last Egyptian scored 0.732
+        # from only 4 of 11 components, each getting 25% weight instead
+        # of ~9% -- the bare score doesn't convey that it's built from
+        # much less evidence than a full-coverage pair. The fix states
+        # the mechanism in words; it must never invent a percentage
+        # confidence figure, and full coverage must not get the same note.
+        cur = pg_conn.cursor()
+        self._seed(cur)
+        try:
+            sparse = {
+                "imdb_genre_vector": 0.33, "extended_genre_vector": None, "theme_vector": None,
+                "combined_text_embedding": None, "enrichment_keyword_vector": None,
+                "language_vector": None, "country_vector": None, "era_vector": 1.0,
+                "mood_content_vector": None, "quality_vector": 0.63, "metadata_vector": 0.96,
+            }
+            result = build_explanation(cur, ANCHOR, CANDIDATE, sparse)
+            assert "4 of 11 components available" in result["explanation"]
+            assert "weight is increased to fill the gap" in result["explanation"]
+            assert result["coverage"] == {"n_available": 4, "n_total": 11}
+            # No fabricated confidence percentage anywhere in the text.
+            import re
+            assert not re.search(r"\d+%\s*confiden", result["explanation"], re.IGNORECASE)
+
+            full = {c: 0.5 for c in sparse}
+            full_result = build_explanation(cur, ANCHOR, CANDIDATE, full)
+            assert "weight is increased" not in full_result["explanation"]
+            assert "11 of 11 components available for this pair.)" in full_result["explanation"]
+        finally:
+            self._cleanup(cur)
+
     def test_contributions_reconstruct_overall_score(self, pg_conn):
         from pilot.similarity import overall_similarity
 
