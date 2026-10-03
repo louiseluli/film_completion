@@ -24,7 +24,13 @@
       "manual_review": 34,
       "page_matched_no_death_information": 22,
       "source_absent": 1170,
-      "not_checked_no_attempt_record": 0
+      "not_checked_no_attempt_record": 0,
+      "raw_coverage_state_film_vs_actor_page": {
+        "source_absent": 1170,
+        "matched_checked": 584,
+        "person_claims_only": 141,
+        "processing_incomplete": 463
+      }
     }
   },
   "candidates": {
@@ -51,7 +57,13 @@
       "incomplete_unresolved_people": 77,
       "page_matched_no_death_information": 1,
       "source_absent": 128,
-      "not_checked_no_attempt_record": 0
+      "not_checked_no_attempt_record": 0,
+      "raw_coverage_state_film_vs_actor_page": {
+        "source_absent": 128,
+        "matched_checked": 28,
+        "processing_incomplete": 64,
+        "candidate_unresolved": 13
+      }
     }
   },
   "cache_vs_postgres_discrepancies": {

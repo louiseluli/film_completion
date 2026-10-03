@@ -85,6 +85,23 @@ def _tmdb_wikidata_ddd_counts(cur, tconsts: list[str]) -> dict:
     return out
 
 
+def _cinemorgue_film_vs_actor_page_breakdown(cur, tconsts: list[str]) -> dict:
+    """Splits the raw cinemorgue.title_snapshot_attempts.coverage_state
+    (not the collapsed six-state view) specifically to separate
+    film-page-sourced incompleteness (processing_incomplete -- the
+    title's OWN page was matched but not fully processed) from
+    actor-page-sourced evidence with no film-page match at all
+    (person_claims_only -- the title's own page was never matched, but
+    a cast member's PERSON page mentions it by name). A matched film
+    page or a parsed actor-page claim establishes coverage for exactly
+    what it covers, never the other."""
+    cur.execute(
+        "SELECT coverage_state, COUNT(*) FROM cinemorgue.title_snapshot_attempts WHERE tconst = ANY(%s) GROUP BY 1",
+        (tconsts,),
+    )
+    return dict(cur.fetchall())
+
+
 def _cinemorgue_counts(cur, tconsts: list[str]) -> dict:
     """The six-state canonical vocabulary (reporting.title_cinemorgue_status,
     migration 031) -- never a raw matched/unmatched boolean. A matched
@@ -101,6 +118,7 @@ def _cinemorgue_counts(cur, tconsts: list[str]) -> dict:
     )
     found["not_checked_no_attempt_record"] = cur.fetchone()[0]
     assert sum(found.values()) == len(tconsts), "cinemorgue buckets must be mutually exclusive and exhaustive"
+    found["raw_coverage_state_film_vs_actor_page"] = _cinemorgue_film_vs_actor_page_breakdown(cur, tconsts)
     return found
 
 
