@@ -1,0 +1,691 @@
+{
+  "fetched_at": "2026-10-03T06:28:07.463952+00:00",
+  "endpoint": "https://query.wikidata.org/sparql",
+  "response": {
+    "head": {
+      "vars": [
+        "film",
+        "filmLabel",
+        "imdbId"
+      ]
+    },
+    "results": {
+      "bindings": [
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q2088887"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0023322"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "The Passionate Plumber"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q947098"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0025164"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "The Gay Divorcee"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q375578"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0027884"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Libeled Lady"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q2481740"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0029058"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "It's Love I'm After"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q2249058"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0029695"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "True Confession"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q4952101"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0029940"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Boy Meets Girl"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q179743"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0029947"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Bringing Up Baby"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q3989049"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0030685"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "The Road to Reno"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q7855794"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0033190"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Turnabout"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q11644533"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0033596"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "The Feminine Touch"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q16252271"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0033792"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Kisses for Breakfast"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q318651"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0033922"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Mr. & Mrs. Smith"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q5208327"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0040261"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Daffy Dilly"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q3790598"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0040599"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Miss Tatlock's Millions"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q8057590"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0040984"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "You Were Never Duckier"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q4880680"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0043327"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Behave Yourself!"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q2319600"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0043792"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "The Mating Season"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q545725"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0044916"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Monkey Business"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1090022"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0052545"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Alias Jesse James"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q190086"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0053291"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Some Like It Hot"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q2322404"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0054473"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Who Was That Lady?"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1306890"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0057193"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "It's a Mad, Mad, Mad, Mad World"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1380367"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0058153"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Good Neighbor Sam"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1999930"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0062759"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "The Diamond Arm"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q806092"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0066808"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Bananas"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q3280692"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0067589"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Plaza Suite"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q2064242"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0071514"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "For Pete's Sake"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1961880"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0073008"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "The Fortune"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q207482"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0078723"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "1941"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1808437"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0079367"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "The Jerk"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q627568"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0082763"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Modern Problems"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q7062299"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0087815"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Not for Publication"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q909126"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0094797"
+          },
+          "filmLabel": {
+            "type": "literal",
+            "value": "Q909126"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q302682"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0102603"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Oscar"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q7738521"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0104376"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "The Gun in Betty Lou's Handbag"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q483852"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0107614"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Mrs. Doubtfire"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q313998"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0110074"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "The Hudsucker Proxy"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q385309"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0110622"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Naked Gun 33\u2153: The Final Insult"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1626592"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0114429"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Shirli-Myrli"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q644041"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0114694"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Tommy Boy"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q880549"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0115697"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Black Sheep"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q5068089"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0118836"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Chairman of the Board"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1192024"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0119214"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Gone Fishin'"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q963283"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0120373"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Trial and Error"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1677306"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0120838"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Sour Grapes"
+          }
+        }
+      ]
+    }
+  }
+}

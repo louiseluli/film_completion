@@ -1,0 +1,31 @@
+{
+  "fetched_at": "2026-10-03T06:28:21.858257+00:00",
+  "endpoint": "https://query.wikidata.org/sparql",
+  "response": {
+    "head": {
+      "vars": [
+        "film",
+        "filmLabel",
+        "imdbId"
+      ]
+    },
+    "results": {
+      "bindings": [
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q4110373"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt6253322"
+          },
+          "filmLabel": {
+            "type": "literal",
+            "value": "Q4110373"
+          }
+        }
+      ]
+    }
+  }
+}

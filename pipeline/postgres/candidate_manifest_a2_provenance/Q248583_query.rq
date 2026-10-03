@@ -1,0 +1,10 @@
+
+    SELECT ?film ?filmLabel ?imdbId WHERE {
+      ?film wdt:P136 wd:Q248583 .
+      ?film wdt:P31/wdt:P279* wd:Q11424 .
+      ?film wdt:P345 ?imdbId .
+      SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+    }
+    ORDER BY ?imdbId
+    LIMIT 45
+    

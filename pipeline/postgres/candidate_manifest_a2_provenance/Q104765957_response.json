@@ -1,0 +1,692 @@
+{
+  "fetched_at": "2026-10-03T06:28:20.226870+00:00",
+  "endpoint": "https://query.wikidata.org/sparql",
+  "response": {
+    "head": {
+      "vars": [
+        "film",
+        "filmLabel",
+        "imdbId"
+      ]
+    },
+    "results": {
+      "bindings": [
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q4656074"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0021759"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "A Connecticut Yankee"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1334550"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0035423"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Kate & Leopold"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q2155090"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0041259"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "A Connecticut Yankee in King Arthur's Court"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1164095"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0049964"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "World Without End"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1217787"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0054387"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "The Time Machine"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q7769319"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0078401"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "The Time Machine"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1430511"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0080025"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Time After Time"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1795954"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0080062"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Unidentified Flying Oddball"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q503033"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0080736"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "The Final Countdown"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1305728"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0081534"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Somewhere in Time"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1426318"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0081633"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Time Bandits"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1330737"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0086491"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Twilight Zone: The Movie"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1170100"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0087910"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "The Philadelphia Experiment"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q162255"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0088247"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "The Terminator"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q91540"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0088763"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Back to the Future"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1475607"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0089652"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "My Science Project"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q2448717"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0090192"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Trancers"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1193503"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0091059"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Flight of the Navigator"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q903257"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0091738"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Peggy Sue Got Married"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q471842"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0092007"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Star Trek IV: The Voyage Home"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q109331"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0096874"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Back to the Future Part II"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q795042"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0096928"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Bill & Ted's Excellent Adventure"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q66689303"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0098480"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Time Trackers"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q230552"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0099088"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Back to the Future Part III"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q795040"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0101452"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Bill & Ted's Bogus Journey"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q170564"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0103064"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Terminator 2: Judgment Day"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q3997419"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0103116"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Trancers II"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q3795228"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0105632"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Trancers III"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q471992"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0106308"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Army of Darkness"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1463466"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0108308"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Teenage Mutant Ninja Turtles III"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q723679"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0111280"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Star Trek Generations"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q240849"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0111438"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Timecop"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q947262"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0113538"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "A Kid in King Arthur's Court"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q221236"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0117731"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Star Trek: First Contact"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q744500"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0120184"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Sphere"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q502908"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0120738"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Lost in Space"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q3793918"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0127624"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "A Kid in Aladdin's Palace"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q469624"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0133152"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Planet of the Apes"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q637769"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0176892"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "A Knight in Camelot"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q29054009"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0181852"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Terminator 3: Rise of the Machines"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q2659490"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0213322"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Tomorrow I'll Wake Up and Scald Myself with Tea"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q280186"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0219854"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Disney's The Kid"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q1468455"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0265087"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Black Knight"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q499633"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0268695"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "The Time Machine"
+          }
+        },
+        {
+          "film": {
+            "type": "uri",
+            "value": "http://www.wikidata.org/entity/Q5804816"
+          },
+          "imdbId": {
+            "type": "literal",
+            "value": "tt0293092"
+          },
+          "filmLabel": {
+            "xml:lang": "en",
+            "type": "literal",
+            "value": "Dexter's Laboratory: Ego Trip"
+          }
+        }
+      ]
+    }
+  }
+}
