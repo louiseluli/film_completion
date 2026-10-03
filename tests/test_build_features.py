@@ -1,4 +1,5 @@
 from pipeline.postgres.build_features import (
+    MOOD_UNANSWERED_SENTINEL,
     build_death_content_vector,
     build_metadata_vector,
     build_mood_content_vector,
@@ -40,15 +41,30 @@ class TestBuildMoodContentVector:
         vec = build_mood_content_vector(idx, {"death": "yes", "violence": "no"})
         assert vec == [1.0, 0.0]
 
-    def test_uncovered_topic_defaults_to_half(self):
+    def test_uncovered_topic_is_the_unanswered_sentinel_not_a_neutral_half(self):
+        # Corrected behavior: a topic the page never covered must never
+        # look like real evidence of "half agreement" -- it's marked
+        # with a sentinel a comparison function can detect and exclude,
+        # not blended in as a value that could cosine-match another
+        # title's equally-uncovered topic.
         idx = {"death": 0, "violence": 1}
         vec = build_mood_content_vector(idx, {"death": "yes"})
-        assert vec == [1.0, 0.5]
+        assert vec == [1.0, MOOD_UNANSWERED_SENTINEL]
 
-    def test_unclear_and_unknown_both_map_to_half(self):
+    def test_unclear_and_unknown_both_map_to_the_unanswered_sentinel(self):
+        # Neither is binary yes/no evidence -- both collapse to the same
+        # "not usable" sentinel as a topic with no row at all. Only
+        # explicit "yes"/"no" answers are preserved as real evidence.
         idx = {"a": 0, "b": 1}
         vec = build_mood_content_vector(idx, {"a": "unclear", "b": "unknown"})
-        assert vec == [0.5, 0.5]
+        assert vec == [MOOD_UNANSWERED_SENTINEL, MOOD_UNANSWERED_SENTINEL]
+
+    def test_explicit_no_is_distinguishable_from_unanswered(self):
+        idx = {"death": 0, "violence": 1}
+        vec = build_mood_content_vector(idx, {"death": "no"})
+        assert vec[0] == 0.0
+        assert vec[0] != MOOD_UNANSWERED_SENTINEL
+        assert vec[1] == MOOD_UNANSWERED_SENTINEL
 
 
 class TestBuildDeathContentVector:

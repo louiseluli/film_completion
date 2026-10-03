@@ -1,8 +1,10 @@
 import pytest
 
 from pilot.similarity import (
+    MOOD_UNANSWERED_SENTINEL,
     compute_standardization_stats,
     cosine_similarity,
+    joint_observed_similarity,
     overall_similarity,
     pairwise_component_score,
     standardize,
@@ -79,3 +81,70 @@ def test_vote_count_scale_does_not_dominate_after_standardization():
     sim_close_rating = cosine_similarity(anchor, close_rating_far_votes)
     sim_far_rating = cosine_similarity(anchor, far_rating_close_votes)
     assert sim_close_rating > sim_far_rating
+
+
+U = MOOD_UNANSWERED_SENTINEL
+
+
+class TestJointObservedSimilarityMoodFix:
+    """Regression coverage for the confirmed v10/v11 bug: padding every
+    DDD topic a title wasn't asked about with a shared neutral filler
+    value manufactured agreement between films with zero real overlap,
+    and widening the global DDD topic vocabulary (which happens every
+    time newly-imported titles are enriched) silently changed existing
+    pairs' mood similarity with no new information about either film."""
+
+    def test_sentinel_constant_matches_the_writer_module(self):
+        # The sentinel is duplicated (not imported) between the
+        # Postgres-side writer and the pilot's read-only comparator by
+        # design (see pilot.similarity's module docstring) -- this test
+        # is what keeps the two from silently drifting apart.
+        from pipeline.postgres.build_features import MOOD_UNANSWERED_SENTINEL as writer_sentinel
+        assert writer_sentinel == MOOD_UNANSWERED_SENTINEL
+
+    def test_adding_entirely_unanswered_topics_leaves_existing_pair_score_unchanged(self):
+        # The exact bug: two films' real, jointly-answered topics are
+        # unchanged, but the global vocabulary grows (e.g. new titles
+        # introduce topics neither of these two was ever asked about).
+        before = joint_observed_similarity([1.0, 0.0], [1.0, 1.0])
+        after = joint_observed_similarity([1.0, 0.0, U, U], [1.0, 1.0, U, U])
+        assert before == after
+
+    def test_two_profiles_with_no_usable_shared_answers_are_unavailable(self):
+        # Film A was only asked about topic 0; film B was only asked
+        # about topic 1. Zero jointly-observed evidence -- must be
+        # unavailable, never a fabricated positive similarity from the
+        # shared sentinel padding.
+        assert joint_observed_similarity([1.0, U], [U, 1.0]) is None
+
+    def test_explicit_negative_answers_are_evidence_not_erased_like_cosine_would(self):
+        # Both films explicitly say "no" to the same topic -- real,
+        # meaningful agreement. A plain cosine would score this (0,0)
+        # pair as contributing nothing (0*0=0 to both the dot product
+        # and each magnitude), making two otherwise-identical "both no"
+        # profiles look undefined/zero instead of a perfect match.
+        assert joint_observed_similarity([0.0], [0.0]) == 1.0
+
+    def test_genuine_disagreement_lowers_similarity(self):
+        # One real yes/no agreement, one real disagreement -- must land
+        # strictly between a perfect match and a perfect mismatch, not
+        # be swallowed by the sentinel-exclusion logic.
+        assert joint_observed_similarity([1.0, 0.0], [1.0, 1.0]) == pytest.approx(0.5)
+        assert joint_observed_similarity([1.0, 1.0], [1.0, 1.0]) == 1.0
+        assert joint_observed_similarity([1.0, 1.0], [0.0, 0.0]) == 0.0
+
+    def test_unanswered_dimension_excluded_even_when_the_other_side_answered(self):
+        # Film A answered "no" to topic 0; film B never covered topic 0
+        # at all -- this single dimension must be excluded from the
+        # comparison entirely (not treated as a disagreement, and not
+        # treated as agreement), rather than counted either way.
+        assert joint_observed_similarity([0.0, 1.0], [U, 1.0]) == 1.0
+
+    def test_pairwise_component_score_routes_mood_through_joint_observed(self):
+        assert pairwise_component_score("mood_content_vector", [1.0, U], [U, 1.0]) is None
+        assert pairwise_component_score("mood_content_vector", [1.0, 0.0], [1.0, 1.0]) == pytest.approx(0.5)
+
+    def test_other_components_still_use_plain_cosine_unaffected(self):
+        # Scoped correction: only mood_content_vector's comparison
+        # changed. No other component's weighting or formula moved.
+        assert pairwise_component_score("imdb_genre_vector", [1.0, 0.0], [1.0, 0.0]) == 1.0

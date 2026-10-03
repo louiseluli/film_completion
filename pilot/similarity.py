@@ -86,14 +86,67 @@ def standardize(vec: list[float], means: list[float], stds: list[float]) -> list
     return [(v - m) / s for v, m, s in zip(vec, means, stds, strict=True)]
 
 
+# Must exactly match pipeline.postgres.build_features.MOOD_UNANSWERED_SENTINEL
+# -- the value that writer uses to mark a DDD topic with no usable
+# yes/no answer for one title (never covered, or an explicit
+# "unknown"/"unclear" DDD response). Duplicated here (not imported)
+# because pilot/ is deliberately decoupled from pipeline/postgres/'s
+# SQLite-facing build code and only ever reads the already-persisted
+# Postgres vectors; test_pilot_similarity.py pins both modules'
+# constants equal so the two can never silently drift apart.
+MOOD_UNANSWERED_SENTINEL = -1.0
+
+
+def joint_observed_similarity(a: list[float], b: list[float], sentinel: float = MOOD_UNANSWERED_SENTINEL) -> float | None:
+    """Agreement rate over dimensions where BOTH vectors have a real
+    (non-sentinel) value -- the fix for a confirmed bug (live in the
+    v10/v11 comparison): padding every unanswered topic with the SAME
+    neutral filler value and taking a plain cosine manufactures
+    agreement from shared ignorance, not shared evidence. Two films
+    that were each asked about entirely different, disjoint DDD topics
+    must never show high mood similarity just because they share a
+    filler value at every uncovered dimension.
+
+    Deliberately an agreement rate (fraction of jointly-answered topics
+    where both titles gave the SAME answer), not a plain cosine:
+    mood_content_vector's values are the binary pair {0.0, 1.0} ("no"/
+    "yes"), and cosine similarity is structurally biased toward matches
+    on 1.0 -- two films that both say "no" to a topic (0.0, 0.0)
+    contribute 0*0=0 to cosine's numerator AND to each vector's
+    magnitude, the same as if neither had an opinion at all, silently
+    erasing exactly the explicit-negative agreement this correction is
+    required to preserve as real evidence. An agreement rate treats a
+    shared "no" and a shared "yes" identically as a real match, and a
+    yes/no mismatch identically as a real disagreement, regardless of
+    which value either answer happens to be.
+
+    Returns None -- unavailable, not a fabricated 0.0 or any other
+    number -- when the two titles share zero jointly-answered topics.
+    This is the "no usable shared evidence" case the correction
+    requires: distinct from genuine disagreement (which DOES produce a
+    real, low-but-defined similarity over whatever topics both titles
+    answered, even if their answers differ)."""
+    joint = [(x, y) for x, y in zip(a, b, strict=True) if x != sentinel and y != sentinel]
+    if not joint:
+        return None
+    agreements = sum(1 for x, y in joint if x == y)
+    return agreements / len(joint)
+
+
 def pairwise_component_score(
     component: str, anchor_vec: list[float] | None, candidate_vec: list[float] | None,
 ) -> float | None:
     """None whenever the component isn't available for BOTH titles --
     the caller must never treat None as 0.0 (that would make "we don't
-    know" look like "definitely dissimilar")."""
+    know" look like "definitely dissimilar"). mood_content_vector gets
+    its own joint-observed comparison (see joint_observed_similarity)
+    instead of plain cosine, since its stored vector mixes real yes/no
+    evidence with an explicit "unanswered" sentinel that must never be
+    treated as a comparable value."""
     if anchor_vec is None or candidate_vec is None:
         return None
+    if component == "mood_content_vector":
+        return joint_observed_similarity(anchor_vec, candidate_vec)
     return cosine_similarity(anchor_vec, candidate_vec)
 
 

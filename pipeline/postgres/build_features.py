@@ -34,13 +34,47 @@ def build_vocab_index(values: list) -> dict[object, int]:
     return {v: i for i, v in enumerate(sorted(values, key=str))}
 
 
+MOOD_UNANSWERED_SENTINEL = -1.0
+MOOD_USABLE_SCORES = {"yes": 1.0, "no": 0.0}
+
+
 def build_mood_content_vector(topic_idx: dict[str, int], results_by_topic: dict[str, str]) -> list[float]:
-    """DDD mood/content vector for a matched title: 0.5 default for any
-    topic the page didn't cover, overridden per topic actually present."""
-    result_score = {"yes": 1.0, "no": 0.0, "unknown": 0.5, "unclear": 0.5}
-    vec = [0.5] * len(topic_idx)
+    """DDD mood/content vector for a matched title.
+
+    Corrected from the original "0.5 default for any uncovered topic"
+    scheme: confirmed live (v10/v11 fixed-pair comparison) that padding
+    every title's uncovered topics with the SAME neutral value
+    manufactures agreement between two films that simply weren't asked
+    about the same things -- adding 91 brand-new DDD topics shifted
+    every pair's mood similarity even though neither film's own real
+    answers changed at all.
+
+    Only "yes" (1.0) and "no" (0.0) are usable evidence -- an explicit
+    negative answer is real, meaningful signal, kept distinct from "we
+    don't know." Three other states collapse to the SAME
+    MOOD_UNANSWERED_SENTINEL (-1.0), because none of them is binary
+    yes/no evidence this correction is scoped to compare:
+      - the topic has no row at all for this title (DDD's page never
+        covered it)
+      - the topic's row says "unknown" (DDD itself could not determine
+        an answer)
+      - the topic's row says "unclear" (DDD found conflicting/ambiguous
+        signal)
+    A future change could score "unknown"/"unclear" differently from
+    "never covered" -- not done here, to keep this correction scoped
+    to the one confirmed bug (manufactured agreement from padding).
+
+    The sentinel is deliberately not a valid cosine-similarity input
+    value (-1.0 can't arise from any real topic score) so a comparison
+    function can reliably detect and exclude it -- see
+    pilot.similarity.joint_observed_similarity, which computes
+    similarity only over topics where BOTH titles in a pair have a
+    real (non-sentinel) value, returning unavailable (None) rather than
+    a fabricated score when no such topic exists for a given pair."""
+    vec = [MOOD_UNANSWERED_SENTINEL] * len(topic_idx)
     for topic, result in results_by_topic.items():
-        vec[topic_idx[topic]] = result_score.get(result, 0.5)
+        if result in MOOD_USABLE_SCORES:
+            vec[topic_idx[topic]] = MOOD_USABLE_SCORES[result]
     return vec
 
 
