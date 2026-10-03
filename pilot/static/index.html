@@ -111,6 +111,7 @@
     <label class="pick"><input type="radio" name="pool-status" value="watched"> Watched</label>
     <label class="pick"><input type="radio" name="pool-status" value="all"> All</label>
   </div>
+  <label class="pick" style="margin-top:6px"><input type="checkbox" id="include-unreleased-box"> Include Planned/Canceled projects (each still labeled with its real status, excluded by default)</label>
 </div>
 
 <div class="section">
@@ -125,7 +126,8 @@
 
 <div class="section">
   <h2>Characteristic search (checkpoint B)</h2>
-  <div class="pool-note">Finds titles by a concrete, checkable characteristic -- never a similarity ranking. Every result shows exactly which filter(s) it matched and why. Subtype/theme filters require real Wikidata evidence (wdt:P136) -- a title is never included just for having the broad "Comedy" or "Sci-Fi" IMDb genre. Filters combine with AND.</div>
+  <div class="pool-note">Finds titles by a concrete, checkable characteristic -- never a similarity ranking. Every result shows exactly which filter(s) it matched and why. Subtype/theme filters require real Wikidata evidence (wdt:P136) -- a title is never included just for having the broad "Comedy" or "Sci-Fi" IMDb genre. Filters combine with AND.
+  <strong>Coverage note:</strong> this searches only the currently imported catalog and whatever classifications have actually been documented for it. A subtype, credit, or genre that doesn't appear here may genuinely be absent, or may simply never have been checked/imported yet -- absence from a result is unknown coverage, not proof the film lacks that characteristic.</div>
 
   <div class="search-filters">
     <div class="filter-row">
@@ -161,7 +163,7 @@
       <label class="pick"><input type="radio" name="cs-status" value="watched"> Watched</label>
     </div>
     <button id="cs-search-btn">Search</button>
-    <button class="secondary" id="cs-preset-screwball-lombard">Preset: screwball comedy + Carole Lombard</button>
+    <button class="secondary" id="cs-preset-screwball-lombard">Preset: screwball comedy + Carole Lombard (documented matches in this catalog, not her full filmography)</button>
     <button class="secondary" id="cs-preset-time-travel">Preset: time travel</button>
   </div>
   <div id="cs-results"></div>
@@ -189,7 +191,8 @@
 </template>
 
 <script>
-const state = { shortlist: null, selected: new Set(), reactions: {}, poolStatus: 'unwatched' };
+const state = { shortlist: null, selected: new Set(), reactions: {}, poolStatus: 'unwatched', includeUnreleased: false };
+document.getElementById('include-unreleased-box').addEventListener('change', (e) => { state.includeUnreleased = e.target.checked; });
 
 const POOL_BANNER_TEXT = {
   unwatched: 'Candidate pool: Unwatched. Recommendations below are films you have NOT watched, ranked by similarity to each anchor.',
@@ -544,7 +547,7 @@ async function renderAnchor(tconst) {
   block.innerHTML = `<div class="loading">Loading recommendations for ${tconst}...</div>`;
   container.appendChild(block);
 
-  const res = await fetch(`/api/recommendations/${tconst}?top_n=10&status=${state.poolStatus}`);
+  const res = await fetch(`/api/recommendations/${tconst}?top_n=10&status=${state.poolStatus}&include_unreleased=${state.includeUnreleased}`);
   const data = await res.json();
   const anchor = data.anchor;
   const anchorReaction = await getReaction(tconst);
@@ -727,7 +730,7 @@ async function runCharacteristicSearch(overrides) {
     el.innerHTML = `<div class="meta">No matches (${data.total_matched} total matched before the display limit).</div>`;
     return;
   }
-  el.innerHTML = `<div class="pool-note">${data.total_matched} matched, showing ${data.returned}, pool: ${data.status}</div>`
+  el.innerHTML = `<div class="pool-note">${data.total_matched} matched, showing ${data.returned}, pool: ${data.status}. ${data.coverage_caveat}</div>`
     + data.results.map(r => `
       <div class="rec-card">
         <div class="rec-head"><strong onclick="renderStandaloneFilm('${r.tconst}')" style="cursor:pointer">${r.primary_title} (${r.start_year || '?'})${unreleasedBadge(r.display)}</strong></div>

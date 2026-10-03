@@ -180,7 +180,7 @@ def api_title_deaths(tconst: str):
 
 
 @app.get("/api/recommendations/{tconst}")
-def api_recommendations(tconst: str, top_n: int = 10, status: str = UNWATCHED):
+def api_recommendations(tconst: str, top_n: int = 10, status: str = UNWATCHED, include_unreleased: bool = False):
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute("SELECT 1 FROM core.titles WHERE tconst=%s", (tconst,))
@@ -188,7 +188,9 @@ def api_recommendations(tconst: str, top_n: int = 10, status: str = UNWATCHED):
             raise HTTPException(404, f"{tconst} is not a known title.")
 
         try:
-            service_result = get_recommendations(cur, tconst, status=status, top_n=top_n)
+            service_result = get_recommendations(
+                cur, tconst, status=status, top_n=top_n, include_unreleased=include_unreleased,
+            )
         except ValueError as e:
             raise HTTPException(400, str(e))
 
@@ -209,6 +211,10 @@ def api_recommendations(tconst: str, top_n: int = 10, status: str = UNWATCHED):
             UNWATCHED: "Unwatched candidates: films you haven't watched yet, ranked by similarity to the anchor.",
             ALL: "All candidates (watched + unwatched), ranked by similarity to the anchor.",
         }
+        unreleased_note = (
+            " Includes Planned/Canceled projects (each still labeled with its real status)." if include_unreleased
+            else " Confirmed Planned/Canceled projects are excluded by default."
+        )
         return {
             "anchor": title_display(cur, tconst),
             "status": service_result["status"],
@@ -216,7 +222,8 @@ def api_recommendations(tconst: str, top_n: int = 10, status: str = UNWATCHED):
             "empty": service_result["empty"],
             "empty_reason": service_result["empty_reason"],
             "build_id": service_result["build_id"],
-            "candidate_pool_note": pool_notes.get(status, ""),
+            "include_unreleased": include_unreleased,
+            "candidate_pool_note": pool_notes.get(status, "") + unreleased_note,
             "results": results,
         }
 

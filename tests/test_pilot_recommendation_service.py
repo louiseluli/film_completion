@@ -129,3 +129,56 @@ class TestRecommendationService:
                 get_recommendations(cur, "tt9000001", status="kinda-watched")
         finally:
             self._cleanup(cur)
+
+    def test_canceled_and_planned_excluded_by_default(self, pg_conn):
+        # Real bug this is fixed from: tt32094399 ("Gods Unknown",
+        # status=Canceled) surfaced as an ordinary unwatched
+        # recommendation. tt9000002 and tt9000003 would otherwise both
+        # be real matches for tt9000001 -- confirmed unreleased status
+        # on one of them must remove it from the candidate side by
+        # default, without needing a watched-status change at all.
+        cur = pg_conn.cursor()
+        self._seed_build(cur)
+        cur.execute(
+            "INSERT INTO enrichment.tmdb_detail (tconst, release_status) VALUES ('tt9000002', 'Canceled') "
+            "ON CONFLICT (tconst) DO UPDATE SET release_status=EXCLUDED.release_status",
+        )
+        pg_conn.commit()
+        try:
+            result = get_recommendations(cur, "tt9000001", status="all", top_n=10)
+            tconsts = {r["tconst"] for r in result["results"]}
+            assert "tt9000002" not in tconsts
+            assert "tt9000003" in tconsts
+        finally:
+            cur.execute("UPDATE enrichment.tmdb_detail SET release_status=NULL WHERE tconst='tt9000002'")
+            pg_conn.commit()
+            self._cleanup(cur)
+
+    def test_include_unreleased_true_restores_them(self, pg_conn):
+        cur = pg_conn.cursor()
+        self._seed_build(cur)
+        cur.execute(
+            "INSERT INTO enrichment.tmdb_detail (tconst, release_status) VALUES ('tt9000002', 'Planned') "
+            "ON CONFLICT (tconst) DO UPDATE SET release_status=EXCLUDED.release_status",
+        )
+        pg_conn.commit()
+        try:
+            result = get_recommendations(cur, "tt9000001", status="all", top_n=10, include_unreleased=True)
+            tconsts = {r["tconst"] for r in result["results"]}
+            assert "tt9000002" in tconsts
+        finally:
+            cur.execute("UPDATE enrichment.tmdb_detail SET release_status=NULL WHERE tconst='tt9000002'")
+            pg_conn.commit()
+            self._cleanup(cur)
+
+    def test_null_release_status_never_excluded(self, pg_conn):
+        # "Not yet checked" (NULL) must never be treated as confirmed
+        # unreleased -- only an explicit Planned/Canceled value excludes.
+        cur = pg_conn.cursor()
+        self._seed_build(cur)
+        try:
+            result = get_recommendations(cur, "tt9000001", status="all", top_n=10)
+            tconsts = {r["tconst"] for r in result["results"]}
+            assert {"tt9000002", "tt9000003"} <= tconsts
+        finally:
+            self._cleanup(cur)

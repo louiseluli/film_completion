@@ -164,4 +164,10 @@ def search_titles(
     return {
         "status": status, "total_matched": total_matched, "returned": len(results),
         "results": results,
+        "coverage_caveat": (
+            "This search covers only the currently imported catalog and whatever classifications have "
+            "actually been documented for it. A title absent from these results may genuinely lack this "
+            "characteristic, or may simply not have been checked/imported yet -- absence here is unknown "
+            "coverage, never proof of absence."
+        ),
     }

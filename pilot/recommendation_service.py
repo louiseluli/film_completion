@@ -26,13 +26,34 @@ def latest_build_id(cur) -> str:
     return row[0]
 
 
-def get_recommendations(cur, anchor_tconst: str, status: str = UNWATCHED, top_n: int = 10) -> dict:
+# Statuses excluded from ordinary recommendations by default -- only
+# ones TMDB has EXPLICITLY reported, never inferred from a missing
+# year/runtime/votes (that inference is exactly the bug that let
+# tt32094399 "Gods Unknown", status=Canceled, surface as an ordinary
+# unwatched recommendation). A NULL release_status ("not yet checked")
+# is never excluded -- unknown is not the same claim as confirmed
+# unreleased.
+DEFAULT_EXCLUDED_RELEASE_STATUSES = ("Planned", "Canceled")
+
+
+def get_recommendations(
+    cur, anchor_tconst: str, status: str = UNWATCHED, top_n: int = 10, include_unreleased: bool = False,
+) -> dict:
     """Applies the watched-status selector to the candidate pool BEFORE
     ranking -- a candidate excluded by the selector is never scored,
     not merely hidden from the final list. Returns an honest empty
     state (distinct from "scored zero matches") when the selected
     status has no eligible candidates at all, e.g. 'unwatched' before
-    checkpoint A2 has imported anything."""
+    checkpoint A2 has imported anything.
+
+    include_unreleased=False (the default) additionally excludes titles
+    with a confirmed non-released TMDB status (Planned/Canceled) from
+    the CANDIDATE side only -- the anchor itself is never excluded by
+    this, matching the same "selector governs results, not the anchor"
+    rule as watched-status. Passing include_unreleased=True restores
+    them, each still carrying its real release_status so the UI can
+    keep labeling it, never silently presenting it as an ordinary
+    released film."""
     if status not in VALID_STATUSES:
         raise ValueError(f"status must be one of {VALID_STATUSES}, got {status!r}")
 
@@ -45,6 +66,13 @@ def get_recommendations(cur, anchor_tconst: str, status: str = UNWATCHED, top_n:
     # film's neighbors should still work once A2 exists) -- the
     # selector governs what counts as a RESULT, not what the anchor is.
     eligible_candidates = filter_tconsts_by_status(cur, all_tconsts, status)
+    if not include_unreleased:
+        cur.execute(
+            "SELECT tconst FROM enrichment.tmdb_detail WHERE tconst = ANY(%s) AND release_status = ANY(%s)",
+            (list(eligible_candidates), list(DEFAULT_EXCLUDED_RELEASE_STATUSES)),
+        )
+        unreleased = {r[0] for r in cur.fetchall()}
+        eligible_candidates = [t for t in eligible_candidates if t not in unreleased]
     candidate_pool_size = len(eligible_candidates)
 
     if anchor_tconst not in all_tconsts:
