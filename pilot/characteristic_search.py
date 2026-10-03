@@ -5,6 +5,16 @@ year/decade, and language, filtered by watched status. Deliberately
 NOT a similarity ranking: every result carries the concrete, checkable
 reason it matched EACH requested filter, independent of any score.
 
+Checkpoint C2 adds ending_survives -- "all protagonists demonstrably
+survive the canonical ending," evaluated by pilot.survival_evidence and
+combinable with every other filter here (e.g. Horror + ending_survives).
+It is deliberately strict and three-valued in effect: a title is either
+a confirmed match (results), an open question (unresolved_possibilities,
+only present when ending_survives is set), or silently absent because
+it fails some OTHER filter entirely. Ending/death evidence never
+affects any similarity score -- this module and the recommendation
+service are structurally separate.
+
 SOURCED_SUBTYPES is the one place a subtype/theme claim is allowed to
 narrow a search -- each entry is a Wikidata genre QID (wdt:P136), the
 same evidence checkpoint A2's candidate manifest used to find these
@@ -15,6 +25,7 @@ real Wikidata genre claim does.
 """
 from __future__ import annotations
 
+from pilot.survival_evidence import filter_protagonists_survive
 from pilot.watched_membership import ALL, VALID_STATUSES, filter_tconsts_by_status
 
 SOURCED_SUBTYPES = {
@@ -114,12 +125,12 @@ def search_titles(
     cur, *,
     person_nconst: str | None = None, person_roles: list[str] | None = None,
     imdb_genres: list[str] | None = None, sourced_subtypes: list[str] | None = None,
-    decade: int | None = None, language: str | None = None,
+    decade: int | None = None, language: str | None = None, ending_survives: bool = False,
     status: str = ALL, limit: int = 50,
 ) -> dict:
     if status not in VALID_STATUSES:
         raise CharacteristicSearchError(f"status must be one of {VALID_STATUSES}, got {status!r}")
-    if not any([person_nconst, imdb_genres, sourced_subtypes, decade, language]):
+    if not any([person_nconst, imdb_genres, sourced_subtypes, decade, language, ending_survives]):
         raise CharacteristicSearchError("at least one filter is required -- a filterless search would return the whole catalog")
 
     candidate: set[str] | None = None
@@ -141,27 +152,49 @@ def search_titles(
     if language:
         apply(*_language_match(cur, language))
 
-    candidate = candidate or set()
+    if candidate is None:
+        # ending_survives was the only filter given -- its own base
+        # population is "every title," narrowed by the survival check
+        # itself below, not by any of the filters above (none ran).
+        cur.execute("SELECT tconst FROM core.titles")
+        candidate = {r[0] for r in cur.fetchall()}
     status_filtered = sorted(filter_tconsts_by_status(cur, list(candidate), status))
+
+    survival_detail: dict = {}
+    unresolved_survival_tconsts: list[str] = []
+    if ending_survives:
+        survival = filter_protagonists_survive(cur, status_filtered)
+        survival_detail = survival["detail_by_tconst"]
+        confirmed_set = set(survival["confirmed"])
+        unresolved_survival_tconsts = sorted(survival["unresolved"])
+        status_filtered = [t for t in status_filtered if t in confirmed_set]
+
     total_matched = len(status_filtered)
     page = status_filtered[:limit]
 
-    results = []
-    if page:
+    def _build_results(tconsts: list[str]) -> list[dict]:
+        if not tconsts:
+            return []
         cur.execute(
             "SELECT tconst, primary_title, start_year, title_type FROM core.titles WHERE tconst = ANY(%s)",
-            (page,),
+            (tconsts,),
         )
         display = {t: (title, year, ttype) for t, title, year, ttype in cur.fetchall()}
-        for t in page:
+        out = []
+        for t in tconsts:
             title, year, ttype = display.get(t, (None, None, None))
             match_reasons = [r for ev in evidence_by_filter for r in ev.get(t, [])]
-            results.append({
+            if t in survival_detail:
+                match_reasons = match_reasons + survival_detail[t]["reasons"]
+            out.append({
                 "tconst": t, "primary_title": title, "start_year": year, "title_type": ttype,
                 "match_reasons": match_reasons,
             })
+        return out
 
-    return {
+    results = _build_results(page)
+
+    response = {
         "status": status, "total_matched": total_matched, "returned": len(results),
         "results": results,
         "coverage_caveat": (
@@ -171,3 +204,8 @@ def search_titles(
             "coverage, never proof of absence."
         ),
     }
+    if ending_survives:
+        unresolved_page = unresolved_survival_tconsts[:limit]
+        response["unresolved_possibilities"] = _build_results(unresolved_page)
+        response["unresolved_possibilities_total"] = len(unresolved_survival_tconsts)
+    return response

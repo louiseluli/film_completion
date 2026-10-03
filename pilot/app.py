@@ -18,6 +18,17 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from pilot.character_evidence import (
+    CharacterEvidenceError,
+    add_portrayal,
+    create_character,
+    get_characters_for_title,
+    get_current_assessments_for_actor,
+    get_protagonist_set_review,
+    save_assessment,
+    set_protagonist_set_review,
+    undo_assessment,
+)
 from pilot.characteristic_search import CharacteristicSearchError, SOURCED_SUBTYPES, search_titles
 from pilot.effective_outcome import effective_outcome_for_pair
 from pilot.manual_enrichment import (
@@ -32,6 +43,7 @@ from pilot.manual_enrichment import (
 from pilot.reactions import LABEL_TO_FEELING, PILOT_USER_ID, get_reaction, save_reaction
 from pilot.recommendation_service import get_recommendations
 from pilot.shortlist import select_shortlist
+from pilot.watch_entry import InvalidImdbReferenceError, TitleNotYetAcquiredError, add_watched_title, resolve_watch_entry_input
 from pilot.watched_membership import ALL, UNWATCHED, VALID_STATUSES, WATCHED
 
 app = FastAPI(title="Film Completion -- Recommendation Pilot (read-only)")
@@ -253,6 +265,145 @@ def api_save_reaction(tconst: str, body: ReactionIn):
         return {"reaction": get_reaction(cur, tconst)}
 
 
+class WatchEntryResolveIn(BaseModel):
+    input: str
+
+
+class WatchEntryConfirmIn(BaseModel):
+    tconst: str
+
+
+@app.post("/api/watch-entry/resolve")
+def api_watch_entry_resolve(body: WatchEntryResolveIn):
+    """Step 1 of 2 -- resolves (and imports from the pinned snapshot if
+    needed) but does NOT save anything. The caller displays the
+    returned film and gets explicit confirmation before calling
+    /confirm; this endpoint alone never creates a watch_sessions row."""
+    with get_conn() as conn:
+        cur = conn.cursor()
+        try:
+            tconst = resolve_watch_entry_input(conn, body.input)
+        except InvalidImdbReferenceError as e:
+            raise HTTPException(400, str(e))
+        except TitleNotYetAcquiredError as e:
+            raise HTTPException(404, str(e))
+        return {"tconst": tconst, "display": title_display(cur, tconst)}
+
+
+@app.post("/api/watch-entry/confirm")
+def api_watch_entry_confirm(body: WatchEntryConfirmIn):
+    """Step 2 of 2 -- the one call that actually writes a
+    watch_sessions row, only ever reached after an explicit confirm.
+    Watched eligibility reflects this immediately on the next read (no
+    caching anywhere in pilot.watched_membership)."""
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT 1 FROM core.titles WHERE tconst=%s", (body.tconst,))
+        if cur.fetchone() is None:
+            raise HTTPException(404, f"{body.tconst} is not a known title -- call /resolve first.")
+        session = add_watched_title(conn, body.tconst)
+        return {"session": session, "display": title_display(cur, body.tconst)}
+
+
+class CharacterIn(BaseModel):
+    name: str
+    note: str | None = None
+
+
+class PortrayalIn(BaseModel):
+    nconst: str | None = None
+    unresolved_actor_name: str | None = None
+    note: str | None = None
+
+
+class AssessmentIn(BaseModel):
+    narrative_role: str
+    ending_state: str
+    evidence: str | None = None
+    source: str | None = None
+    review_status: str = "unreviewed"
+    supersedes_assessment_id: int | None = None
+
+
+class ProtagonistReviewIn(BaseModel):
+    is_complete: bool
+    note: str | None = None
+
+
+@app.get("/api/title/{tconst}/characters")
+def api_get_characters(tconst: str):
+    with get_conn() as conn:
+        cur = conn.cursor()
+        return {
+            "characters": get_characters_for_title(cur, tconst),
+            "protagonist_set_review": get_protagonist_set_review(cur, tconst),
+        }
+
+
+@app.post("/api/title/{tconst}/characters")
+def api_create_character(tconst: str, body: CharacterIn):
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT 1 FROM core.titles WHERE tconst=%s", (tconst,))
+        if cur.fetchone() is None:
+            raise HTTPException(404, f"{tconst} is not a known title.")
+        character_id = create_character(cur, tconst, body.name, body.note)
+        conn.commit()
+        return {"character_id": character_id}
+
+
+@app.post("/api/title/{tconst}/protagonist-review")
+def api_set_protagonist_review(tconst: str, body: ProtagonistReviewIn):
+    with get_conn() as conn:
+        cur = conn.cursor()
+        set_protagonist_set_review(cur, tconst, body.is_complete, body.note)
+        conn.commit()
+        return get_protagonist_set_review(cur, tconst)
+
+
+@app.post("/api/characters/{character_id}/portrayals")
+def api_add_portrayal(character_id: int, body: PortrayalIn):
+    with get_conn() as conn:
+        cur = conn.cursor()
+        try:
+            portrayal_id = add_portrayal(
+                cur, character_id, nconst=body.nconst, unresolved_actor_name=body.unresolved_actor_name,
+                note=body.note,
+            )
+        except CharacterEvidenceError as e:
+            raise HTTPException(400, str(e))
+        conn.commit()
+        return {"portrayal_id": portrayal_id}
+
+
+@app.post("/api/characters/{character_id}/assessments")
+def api_save_assessment(character_id: int, body: AssessmentIn):
+    with get_conn() as conn:
+        cur = conn.cursor()
+        try:
+            assessment_id = save_assessment(
+                cur, character_id, body.narrative_role, body.ending_state,
+                evidence=body.evidence, source=body.source, review_status=body.review_status,
+                supersedes_assessment_id=body.supersedes_assessment_id,
+            )
+        except CharacterEvidenceError as e:
+            raise HTTPException(400, str(e))
+        conn.commit()
+        return {"assessment_id": assessment_id}
+
+
+@app.post("/api/assessments/{assessment_id}/undo")
+def api_undo_assessment(assessment_id: int):
+    with get_conn() as conn:
+        cur = conn.cursor()
+        try:
+            new_id = undo_assessment(cur, assessment_id)
+        except CharacterEvidenceError as e:
+            raise HTTPException(404, str(e))
+        conn.commit()
+        return {"assessment_id": new_id}
+
+
 @app.get("/api/search/titles")
 def api_search_titles(q: str, limit: int = 20):
     """Find any title in core.titles by name, regardless of watched
@@ -295,7 +446,7 @@ def api_characteristic_search_subtypes():
 def api_characteristic_search(
     person_nconst: str | None = None, person_roles: str | None = None,
     imdb_genres: str | None = None, sourced_subtypes: str | None = None,
-    decade: int | None = None, language: str | None = None,
+    decade: int | None = None, language: str | None = None, ending_survives: bool = False,
     status: str = ALL, limit: int = 50,
 ):
     with get_conn() as conn:
@@ -306,11 +457,13 @@ def api_characteristic_search(
                 person_roles=person_roles.split(",") if person_roles else None,
                 imdb_genres=imdb_genres.split(",") if imdb_genres else None,
                 sourced_subtypes=sourced_subtypes.split(",") if sourced_subtypes else None,
-                decade=decade, language=language, status=status, limit=limit,
+                decade=decade, language=language, ending_survives=ending_survives, status=status, limit=limit,
             )
         except CharacteristicSearchError as e:
             raise HTTPException(400, str(e))
         for r in result["results"]:
+            r["display"] = title_display(cur, r["tconst"])
+        for r in result.get("unresolved_possibilities", []):
             r["display"] = title_display(cur, r["tconst"])
         return result
 
@@ -432,7 +585,17 @@ def api_person(nconst: str):
             obs["film_title"], obs["film_year"] = (t[0], t[1]) if t else (obs["tconst"], None)
             obs["effective"] = effective_outcome_for_pair(cur, obs["tconst"], nconst)
 
+        # Checkpoint C1/C3: character-level narrative-role/ending-state
+        # evidence, kept visibly SEPARATE from `observations` above
+        # (the existing manual_death_observations flow) -- a real
+        # portrayal link, not a free-text character name, and each
+        # entry states its own current_assessment status honestly
+        # (None means never assessed, distinct from an assessment that
+        # exists but says ending_state='not_reviewed').
+        character_roles = get_current_assessments_for_actor(cur, nconst)
+
         return {
             "nconst": nconst, "primary_name": primary_name, "birth_year": birth_year, "death_year": death_year,
             "observations": observations,
+            "character_roles": character_roles,
         }

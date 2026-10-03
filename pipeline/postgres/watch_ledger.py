@@ -80,13 +80,26 @@ def ensure_title_acquired(conn, tconst: str, raw_dir: str, snapshot_id: str) -> 
     authoritative data, not a fabrication. If it's not in that snapshot
     either, queues it in provenance.pending_title_acquisitions and
     raises TitleNotYetAcquiredError rather than inventing a row."""
+    from datetime import datetime, timezone
+
     from pipeline.postgres.import_imdb_watched import import_watched_cohort
 
     cur = conn.cursor()
     if ensure_title_exists(cur, tconst):
         return
 
-    report = import_watched_cohort(conn, raw_dir, snapshot_id, [tconst], downloaded_at_iso=None)
+    # Real bug, found live via checkpoint C1's watch-entry flow test:
+    # downloaded_at_iso=None crashes with a NOT NULL violation on
+    # provenance.imdb_snapshots.downloaded_at whenever this is the
+    # FIRST time this snapshot_id is registered (the ON CONFLICT path
+    # only no-ops the column when a row already exists, which happened
+    # to mask this in the one database where this snapshot had already
+    # been registered by the original watched-cohort import). A real
+    # timestamp for "when this import call happened" is always
+    # available and correct here, never fabricated data about the
+    # title itself.
+    downloaded_at_iso = datetime.now(timezone.utc).isoformat()
+    report = import_watched_cohort(conn, raw_dir, snapshot_id, [tconst], downloaded_at_iso=downloaded_at_iso)
     if report.tconsts_found_in_basics == 1:
         return
 

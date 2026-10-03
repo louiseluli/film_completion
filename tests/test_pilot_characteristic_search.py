@@ -1,5 +1,6 @@
 import pytest
 
+from pilot.character_evidence import create_character, save_assessment, set_protagonist_set_review
 from pilot.characteristic_search import (
     CharacteristicSearchError,
     SOURCED_SUBTYPES,
@@ -174,6 +175,56 @@ class TestCharacteristicSearch:
             cur.execute("DELETE FROM personal.users WHERE user_id=%s", (user_id,))
             cur.connection.commit()
             self._cleanup(cur)
+
+    def _cleanup_characters(self, cur, tconsts):
+        cur.execute(
+            "DELETE FROM personal.character_assessments WHERE character_id IN "
+            "(SELECT character_id FROM personal.characters WHERE tconst = ANY(%s))", (tconsts,),
+        )
+        cur.execute("DELETE FROM personal.characters WHERE tconst = ANY(%s)", (tconsts,))
+        cur.execute("DELETE FROM personal.title_protagonist_set_review WHERE tconst = ANY(%s)", (tconsts,))
+        cur.connection.commit()
+
+    def test_ending_survives_alone_is_a_valid_filter(self, pg_conn):
+        cur = pg_conn.cursor()
+        try:
+            set_protagonist_set_review(cur, "tt9000001", True)
+            cid = create_character(cur, "tt9000001", "Hero")
+            save_assessment(cur, cid, "protagonist", "alive", review_status="reviewed")
+            pg_conn.commit()
+            result = search_titles(cur, ending_survives=True, status="all")
+            assert "tt9000001" in {r["tconst"] for r in result["results"]}
+        finally:
+            self._cleanup_characters(cur, ["tt9000001"])
+
+    def test_ending_survives_combined_with_genre_filter(self, pg_conn):
+        cur = pg_conn.cursor()
+        cur.execute("INSERT INTO core.title_genres_imdb (tconst, genre, rank) VALUES ('tt9000001','Horror',0)")
+        try:
+            set_protagonist_set_review(cur, "tt9000001", True)
+            cid = create_character(cur, "tt9000001", "Hero")
+            save_assessment(cur, cid, "protagonist", "alive", review_status="reviewed")
+            # tt9000002 is also Horror but has no review at all -- must
+            # not appear in confirmed results, only (if at all) unresolved.
+            cur.execute("INSERT INTO core.title_genres_imdb (tconst, genre, rank) VALUES ('tt9000002','Horror',0)")
+            pg_conn.commit()
+            result = search_titles(cur, imdb_genres=["Horror"], ending_survives=True, status="all")
+            assert {r["tconst"] for r in result["results"]} == {"tt9000001"}
+            assert "tt9000002" in {r["tconst"] for r in result["unresolved_possibilities"]}
+        finally:
+            cur.execute("DELETE FROM core.title_genres_imdb WHERE tconst = ANY(%s)", (["tt9000001", "tt9000002"],))
+            self._cleanup_characters(cur, ["tt9000001", "tt9000002"])
+
+    def test_unresolved_possibilities_only_present_when_filter_used(self, pg_conn):
+        cur = pg_conn.cursor()
+        cur.execute("INSERT INTO core.title_genres_imdb (tconst, genre, rank) VALUES ('tt9000001','Horror',0)")
+        cur.connection.commit()
+        try:
+            result = search_titles(cur, imdb_genres=["Horror"], status="all")
+            assert "unresolved_possibilities" not in result
+        finally:
+            cur.execute("DELETE FROM core.title_genres_imdb WHERE tconst='tt9000001'")
+            cur.connection.commit()
 
     def test_registry_has_the_two_requested_starter_subtypes(self):
         assert "screwball_comedy" in SOURCED_SUBTYPES
