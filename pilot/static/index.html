@@ -953,9 +953,16 @@ async function runCharacteristicSearch(overrides) {
   } else {
     html += data.results.map(renderCard).join('');
   }
+  if ('documented_non_matches' in data) {
+    html += `<h3 style="margin-top:16px">Documented non-matches (${data.documented_non_matches_total} total)</h3>`;
+    html += `<div class="pool-note">A reviewed, evidenced, undisputed protagonist is confirmed dead at the ending -- a real, documented verdict, not a lack of evidence. (Details conceal which character and what happens unless revealed.)</div>`;
+    html += data.documented_non_matches.length
+      ? data.documented_non_matches.map(renderCard).join('')
+      : '<div class="meta">None.</div>';
+  }
   if ('unresolved_possibilities' in data) {
     html += `<h3 style="margin-top:16px">Unresolved possibilities (${data.unresolved_possibilities_total} total)</h3>`;
-    html += `<div class="pool-note">These matched every other filter but the survival evidence is incomplete, missing, or disputed -- not a confirmed match, and not a confirmed non-match either.</div>`;
+    html += `<div class="pool-note">These matched every other filter but the survival evidence is incomplete, missing, stale, or disputed -- not a confirmed match, and not a confirmed non-match either.</div>`;
     html += data.unresolved_possibilities.length
       ? data.unresolved_possibilities.map(renderCard).join('')
       : '<div class="meta">None.</div>';
