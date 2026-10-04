@@ -386,3 +386,70 @@ class TestImportPersonsFromCinemorgueEvidence:
             cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = %s", (snapshot_id,))
             cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = %s", (snapshot_id,))
             pg_conn.commit()
+
+    def test_tconsts_param_bounds_the_sweep(self, pg_conn, tmp_path):
+        # Checkpoint C item 5: resuming watched-first enrichment must
+        # process an explicit, bounded title list -- never an unscoped
+        # sweep of the whole unresolved_mentions table, which would
+        # touch far more than the intended batch.
+        cur = pg_conn.cursor()
+        snapshot_id = "pytest-person-import-bounded"
+        in_scope_tconst, out_of_scope_tconst = "tt9000001", "tt9000002"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+        )
+        page_ids = {}
+        for i, tconst in enumerate((in_scope_tconst, out_of_scope_tconst)):
+            cur.execute(
+                "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+                "namespace, raw_wikitext, content_sha256) VALUES (%s, %s, 'Fixture Title', 'title', 0, 'x', 'x') "
+                "RETURNING id", (snapshot_id, f"t{i}"),
+            )
+            page_id = cur.fetchone()[0]
+            page_ids[tconst] = page_id
+            cur.execute(
+                "INSERT INTO cinemorgue.title_matches (source_page_id, tconst, match_status, normalized_title, "
+                "normalized_year, match_method, confidence) VALUES (%s, %s, 'matched', 'Fixture Title', 2000, "
+                "'title_year_exact', 0.9)", (page_id, tconst),
+            )
+        cur.execute(
+            "INSERT INTO cinemorgue.unresolved_mentions (source_page_id, mentioned_name, character_name) "
+            "VALUES (%s, 'In Scope Fixture Person', 'Role A'), (%s, 'Out Of Scope Fixture Person', 'Role B')",
+            (page_ids[in_scope_tconst], page_ids[out_of_scope_tconst]),
+        )
+        pg_conn.commit()
+
+        name_basics_path = _write_name_basics(tmp_path, [
+            ("nm9999910", "In Scope Fixture Person", "1950", "\\N", "actor", in_scope_tconst),
+            ("nm9999911", "Out Of Scope Fixture Person", "1950", "\\N", "actor", out_of_scope_tconst),
+        ])
+        try:
+            report = import_persons_from_cinemorgue_evidence(
+                pg_conn, name_basics_path, "pytest-name-basics-bounded", snapshot_id, tconsts=[in_scope_tconst],
+            )
+            assert report.pairs_checked == 1
+            assert report.unique_knownfor_matches == 1
+            cur.execute("SELECT 1 FROM core.persons WHERE nconst='nm9999910'")
+            assert cur.fetchone() is not None
+            cur.execute("SELECT 1 FROM core.persons WHERE nconst='nm9999911'")
+            assert cur.fetchone() is None  # out-of-scope title's mention was never even considered
+        finally:
+            cur.execute("DELETE FROM cinemorgue.person_import_provenance WHERE nconst IN ('nm9999910','nm9999911')")
+            cur.execute(
+                "DELETE FROM cinemorgue.person_identity_candidates WHERE mentioned_name IN "
+                "('In Scope Fixture Person', 'Out Of Scope Fixture Person')",
+            )
+            cur.execute("DELETE FROM core.person_professions WHERE nconst IN ('nm9999910','nm9999911')")
+            cur.execute("DELETE FROM core.persons WHERE nconst IN ('nm9999910','nm9999911')")
+            cur.execute(
+                "DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.title_matches WHERE source_page_id IN "
+                "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+            )
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = %s", (snapshot_id,))
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = %s", (snapshot_id,))
+            pg_conn.commit()

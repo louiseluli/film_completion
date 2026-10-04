@@ -243,6 +243,7 @@ IMPORTER_VERSION = "cinemorgue_person_import.v1"
 
 def import_persons_from_cinemorgue_evidence(
     conn, name_basics_path: str, snapshot_id: str, cinemorgue_snapshot_id: str,
+    tconsts: list[str] | None = None,
 ) -> PersonImportReport:
     """For every unresolved (mentioned_name, tconst) pair on a title
     page from cinemorgue_snapshot_id, searches name.basics for title-
@@ -255,15 +256,27 @@ def import_persons_from_cinemorgue_evidence(
     Scoped to one Cinemorgue snapshot, like every other step in this
     pipeline -- an unscoped sweep of the whole unresolved_mentions
     table would make this unsafe to run against a database that also
-    holds other snapshots' data (tests included)."""
+    holds other snapshots' data (tests included). `tconsts`, if given,
+    additionally bounds the sweep to an explicit title list (e.g. one
+    watched-first batch) -- every existing caller omits it and keeps
+    the prior full-snapshot behavior unchanged."""
     cur = conn.cursor()
-    cur.execute("""
-        SELECT DISTINCT um.mentioned_name, tm.tconst
-        FROM cinemorgue.unresolved_mentions um
-        JOIN cinemorgue.source_pages sp ON sp.id = um.source_page_id
-        JOIN cinemorgue.title_matches tm ON tm.source_page_id = sp.id
-        WHERE tm.tconst IS NOT NULL AND sp.snapshot_id = %s
-    """, (cinemorgue_snapshot_id,))
+    if tconsts is not None:
+        cur.execute("""
+            SELECT DISTINCT um.mentioned_name, tm.tconst
+            FROM cinemorgue.unresolved_mentions um
+            JOIN cinemorgue.source_pages sp ON sp.id = um.source_page_id
+            JOIN cinemorgue.title_matches tm ON tm.source_page_id = sp.id
+            WHERE tm.tconst IS NOT NULL AND sp.snapshot_id = %s AND tm.tconst = ANY(%s)
+        """, (cinemorgue_snapshot_id, tconsts))
+    else:
+        cur.execute("""
+            SELECT DISTINCT um.mentioned_name, tm.tconst
+            FROM cinemorgue.unresolved_mentions um
+            JOIN cinemorgue.source_pages sp ON sp.id = um.source_page_id
+            JOIN cinemorgue.title_matches tm ON tm.source_page_id = sp.id
+            WHERE tm.tconst IS NOT NULL AND sp.snapshot_id = %s
+        """, (cinemorgue_snapshot_id,))
     pairs = cur.fetchall()
     report = PersonImportReport(pairs_checked=len(pairs))
 
