@@ -447,7 +447,7 @@ def api_characteristic_search(
     person_nconst: str | None = None, person_roles: str | None = None,
     imdb_genres: str | None = None, sourced_subtypes: str | None = None,
     decade: int | None = None, language: str | None = None, ending_survives: bool = False,
-    status: str = ALL, limit: int = 50,
+    reveal_spoilers: bool = False, status: str = ALL, limit: int = 50,
 ):
     with get_conn() as conn:
         cur = conn.cursor()
@@ -457,11 +457,14 @@ def api_characteristic_search(
                 person_roles=person_roles.split(",") if person_roles else None,
                 imdb_genres=imdb_genres.split(",") if imdb_genres else None,
                 sourced_subtypes=sourced_subtypes.split(",") if sourced_subtypes else None,
-                decade=decade, language=language, ending_survives=ending_survives, status=status, limit=limit,
+                decade=decade, language=language, ending_survives=ending_survives,
+                reveal_spoilers=reveal_spoilers, status=status, limit=limit,
             )
         except CharacteristicSearchError as e:
             raise HTTPException(400, str(e))
         for r in result["results"]:
+            r["display"] = title_display(cur, r["tconst"])
+        for r in result.get("documented_non_matches", []):
             r["display"] = title_display(cur, r["tconst"])
         for r in result.get("unresolved_possibilities", []):
             r["display"] = title_display(cur, r["tconst"])

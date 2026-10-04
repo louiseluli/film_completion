@@ -162,14 +162,59 @@ class TestCharacterEvidence:
             pg_conn.commit()
             review = get_protagonist_set_review(cur, TCONST)
             assert review["is_complete"] is True
+            assert review["is_stale"] is False
 
-            # Identifying ONE protagonist must not itself flip this --
-            # it's a separate, explicit act.
+            # Identifying ONE protagonist must not itself flip is_complete --
+            # that stored value is a separate, explicit act. But the
+            # review's REAL claim ("I looked at the cast as it stood")
+            # is no longer true once a new character exists, so it must
+            # now report as stale.
             cid = create_character(cur, TCONST, "A Protagonist")
             save_assessment(cur, cid, "protagonist", "alive")
             pg_conn.commit()
             review = get_protagonist_set_review(cur, TCONST)
-            assert review["is_complete"] is True  # unchanged by the assessment alone
+            assert review["is_complete"] is True  # stored value unchanged
+            assert review["is_stale"] is True  # but no longer trustworthy as-is
+        finally:
+            self._cleanup(cur)
+
+    def test_review_becomes_stale_when_existing_assessment_changes(self, pg_conn):
+        cur = pg_conn.cursor()
+        try:
+            cid = create_character(cur, TCONST, "Hero")
+            save_assessment(cur, cid, "protagonist", "alive", evidence="walks away", review_status="reviewed")
+            set_protagonist_set_review(cur, TCONST, True)
+            pg_conn.commit()
+            assert get_protagonist_set_review(cur, TCONST)["is_stale"] is False
+
+            # Editing the SAME character's assessment after the review
+            # was recorded must also invalidate it -- the reviewed
+            # ending state has changed since the review was made.
+            first_id = get_current_assessment(cur, cid)["assessment_id"]
+            save_assessment(
+                cur, cid, "protagonist", "dead", evidence="corrected after rewatching",
+                review_status="reviewed", supersedes_assessment_id=first_id,
+            )
+            pg_conn.commit()
+            assert get_protagonist_set_review(cur, TCONST)["is_stale"] is True
+        finally:
+            self._cleanup(cur)
+
+    def test_reviewed_status_requires_evidence(self, pg_conn):
+        # The save-side half of the fix for the confirmed live bug: a
+        # 'reviewed' assessment with no evidence basis must never be
+        # persisted at all, regardless of what the filter does with it.
+        cur = pg_conn.cursor()
+        try:
+            cid = create_character(cur, TCONST, "Hero")
+            with pytest.raises(CharacterEvidenceError, match="requires a non-empty evidence basis"):
+                save_assessment(cur, cid, "protagonist", "alive", review_status="reviewed")
+            with pytest.raises(CharacterEvidenceError, match="requires a non-empty evidence basis"):
+                save_assessment(cur, cid, "protagonist", "alive", review_status="reviewed", evidence="   ")
+            # A blank/whitespace-only string is not real evidence either.
+            # Unreviewed drafts remain simple -- no evidence required.
+            aid = save_assessment(cur, cid, "protagonist", "alive")
+            assert get_current_assessment(cur, cid)["assessment_id"] == aid
         finally:
             self._cleanup(cur)
 

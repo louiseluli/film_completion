@@ -53,12 +53,35 @@ def save_assessment(
     evidence: str | None = None, source: str | None = None, review_status: str = "unreviewed",
     supersedes_assessment_id: int | None = None,
 ) -> int:
+    """Draft entry stays simple: narrative_role/ending_state alone, with
+    review_status defaulting to 'unreviewed', is a valid save -- useful
+    for jotting down a guess or a half-formed note. But review_status=
+    'reviewed' is an explicit confirmation action, not a dropdown
+    default, and REQUIRES a real evidence basis -- a bare role/ending
+    selection with no evidence text is indistinguishable from a guess,
+    and must never be accepted as 'reviewed'. Personal viewing notes
+    count as evidence; no external URL is required. Confirmed live bug
+    this guards against: an 'unreviewed', evidence-less assessment
+    ('Dorothy Gale', alive, no evidence/source) still passed the
+    strict survival filter once the protagonist-set-complete checkbox
+    was set, because the filter only checked for review_status=
+    'disputed' -- never required review_status=='reviewed' at all. That
+    filter-side gap is fixed in pilot.survival_evidence; this is the
+    save-side half: 'reviewed' cannot even be recorded without
+    evidence, so the two checks reinforce each other instead of only
+    one of them mattering."""
     if narrative_role not in NARRATIVE_ROLES:
         raise CharacterEvidenceError(f"narrative_role must be one of {NARRATIVE_ROLES}, got {narrative_role!r}")
     if ending_state not in ENDING_STATES:
         raise CharacterEvidenceError(f"ending_state must be one of {ENDING_STATES}, got {ending_state!r}")
     if review_status not in REVIEW_STATUSES:
         raise CharacterEvidenceError(f"review_status must be one of {REVIEW_STATUSES}, got {review_status!r}")
+    if review_status == "reviewed" and not (evidence and evidence.strip()):
+        raise CharacterEvidenceError(
+            "review_status='reviewed' requires a non-empty evidence basis (a personal viewing note is "
+            "sufficient -- no external URL is required). Save as review_status='unreviewed' for a draft "
+            "entry with no evidence yet."
+        )
     # Same bug class caught in manual_enrichment.py's save_observation:
     # action must reflect whether this supersedes a prior row, never
     # hardcoded.
@@ -185,21 +208,48 @@ def get_current_assessments_for_actor(cur, nconst: str) -> list[dict]:
     return out
 
 
+def _character_fingerprint(cur, tconst: str) -> list[list]:
+    """Snapshot of exactly which (character_id, current assessment_id)
+    pairs exist right now for this title -- the review's real claim is
+    "I looked at the full cast AS IT STOOD," and this is what lets a
+    later read detect that the cast or an assessment has since changed
+    underneath an is_complete=True row, without ever mutating that row
+    itself (the review's own history is preserved; staleness is
+    computed at read time, not written back)."""
+    characters = get_characters_for_title(cur, tconst)
+    return sorted(
+        [c["character_id"], c["current_assessment"]["assessment_id"] if c["current_assessment"] else None]
+        for c in characters
+    )
+
+
 def set_protagonist_set_review(cur, tconst: str, is_complete: bool, note: str | None = None) -> None:
+    import psycopg2.extras
+
+    fingerprint = psycopg2.extras.Json(_character_fingerprint(cur, tconst))
     cur.execute(
-        "INSERT INTO personal.title_protagonist_set_review (tconst, is_complete, note, reviewed_at) "
-        "VALUES (%s, %s, %s, now()) ON CONFLICT (tconst) DO UPDATE SET "
-        "is_complete = EXCLUDED.is_complete, note = EXCLUDED.note, reviewed_at = now()",
-        (tconst, is_complete, note),
+        "INSERT INTO personal.title_protagonist_set_review (tconst, is_complete, note, reviewed_at, reviewed_fingerprint) "
+        "VALUES (%s, %s, %s, now(), %s) ON CONFLICT (tconst) DO UPDATE SET "
+        "is_complete = EXCLUDED.is_complete, note = EXCLUDED.note, reviewed_at = now(), "
+        "reviewed_fingerprint = EXCLUDED.reviewed_fingerprint",
+        (tconst, is_complete, note, fingerprint),
     )
 
 
 def get_protagonist_set_review(cur, tconst: str) -> dict | None:
+    """is_stale=True means a character was added, removed, or had its
+    current assessment change since this review was recorded -- the
+    stored is_complete value is returned as-is (never silently
+    overwritten) but callers (see pilot.survival_evidence) must treat a
+    stale review as NOT a valid 'reviewed as complete' claim."""
     cur.execute(
-        "SELECT is_complete, note, reviewed_at FROM personal.title_protagonist_set_review WHERE tconst = %s",
-        (tconst,),
+        "SELECT is_complete, note, reviewed_at, reviewed_fingerprint FROM personal.title_protagonist_set_review "
+        "WHERE tconst = %s", (tconst,),
     )
     row = cur.fetchone()
     if row is None:
         return None
-    return {"is_complete": row[0], "note": row[1], "reviewed_at": row[2]}
+    is_complete, note, reviewed_at, stored_fingerprint = row
+    current_fingerprint = _character_fingerprint(cur, tconst)
+    is_stale = (stored_fingerprint or []) != current_fingerprint
+    return {"is_complete": is_complete, "note": note, "reviewed_at": reviewed_at, "is_stale": is_stale}

@@ -8,10 +8,16 @@ reason it matched EACH requested filter, independent of any score.
 Checkpoint C2 adds ending_survives -- "all protagonists demonstrably
 survive the canonical ending," evaluated by pilot.survival_evidence and
 combinable with every other filter here (e.g. Horror + ending_survives).
-It is deliberately strict and three-valued in effect: a title is either
-a confirmed match (results), an open question (unresolved_possibilities,
-only present when ending_survives is set), or silently absent because
-it fails some OTHER filter entirely. Ending/death evidence never
+Results split into THREE categories when this filter is used: `results`
+(confirmed survive), `documented_non_matches` (a reviewed, evidenced,
+undisputed protagonist is confirmed dead -- a real, documented verdict,
+never conflated with "we don't know"), and `unresolved_possibilities`
+(review incomplete, stale, unreviewed, disputed, or genuinely unclear).
+A title can also be silently absent because it fails some OTHER filter
+entirely -- that's unrelated to these three categories. reveal_spoilers
+controls whether the per-protagonist evidence detail (which character,
+what happens) is included; the headline reasons never name a character
+or describe the evidence, by default. Ending/death evidence never
 affects any similarity score -- this module and the recommendation
 service are structurally separate.
 
@@ -126,7 +132,7 @@ def search_titles(
     person_nconst: str | None = None, person_roles: list[str] | None = None,
     imdb_genres: list[str] | None = None, sourced_subtypes: list[str] | None = None,
     decade: int | None = None, language: str | None = None, ending_survives: bool = False,
-    status: str = ALL, limit: int = 50,
+    reveal_spoilers: bool = False, status: str = ALL, limit: int = 50,
 ) -> dict:
     if status not in VALID_STATUSES:
         raise CharacteristicSearchError(f"status must be one of {VALID_STATUSES}, got {status!r}")
@@ -161,18 +167,20 @@ def search_titles(
     status_filtered = sorted(filter_tconsts_by_status(cur, list(candidate), status))
 
     survival_detail: dict = {}
+    documented_non_match_tconsts: list[str] = []
     unresolved_survival_tconsts: list[str] = []
     if ending_survives:
         survival = filter_protagonists_survive(cur, status_filtered)
         survival_detail = survival["detail_by_tconst"]
         confirmed_set = set(survival["confirmed"])
+        documented_non_match_tconsts = sorted(survival["documented_non_matches"])
         unresolved_survival_tconsts = sorted(survival["unresolved"])
         status_filtered = [t for t in status_filtered if t in confirmed_set]
 
     total_matched = len(status_filtered)
     page = status_filtered[:limit]
 
-    def _build_results(tconsts: list[str]) -> list[dict]:
+    def _build_results(tconsts: list[str], reveal_spoilers: bool = False) -> list[dict]:
         if not tconsts:
             return []
         cur.execute(
@@ -184,15 +192,25 @@ def search_titles(
         for t in tconsts:
             title, year, ttype = display.get(t, (None, None, None))
             match_reasons = [r for ev in evidence_by_filter for r in ev.get(t, [])]
-            if t in survival_detail:
-                match_reasons = match_reasons + survival_detail[t]["reasons"]
-            out.append({
+            entry = {
                 "tconst": t, "primary_title": title, "start_year": year, "title_type": ttype,
                 "match_reasons": match_reasons,
-            })
+            }
+            if t in survival_detail:
+                # The headline reason (e.g. "confirmed dead at the
+                # canonical ending") never names a character -- genuine
+                # spoiler detail (which character, what evidence) only
+                # goes in survival_evidence when explicitly requested,
+                # mirroring how death details are already gated behind
+                # a reveal elsewhere in the pilot.
+                entry["match_reasons"] = match_reasons + survival_detail[t]["reasons"]
+                entry["survival_verdict"] = survival_detail[t]["verdict"]
+                if reveal_spoilers:
+                    entry["survival_evidence"] = survival_detail[t]["protagonists"]
+            out.append(entry)
         return out
 
-    results = _build_results(page)
+    results = _build_results(page, reveal_spoilers=reveal_spoilers)
 
     response = {
         "status": status, "total_matched": total_matched, "returned": len(results),
@@ -205,7 +223,11 @@ def search_titles(
         ),
     }
     if ending_survives:
+        non_match_page = documented_non_match_tconsts[:limit]
+        response["documented_non_matches"] = _build_results(non_match_page, reveal_spoilers=reveal_spoilers)
+        response["documented_non_matches_total"] = len(documented_non_match_tconsts)
+
         unresolved_page = unresolved_survival_tconsts[:limit]
-        response["unresolved_possibilities"] = _build_results(unresolved_page)
+        response["unresolved_possibilities"] = _build_results(unresolved_page, reveal_spoilers=reveal_spoilers)
         response["unresolved_possibilities_total"] = len(unresolved_survival_tconsts)
     return response

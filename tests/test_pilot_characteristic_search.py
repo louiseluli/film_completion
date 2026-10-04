@@ -188,9 +188,9 @@ class TestCharacteristicSearch:
     def test_ending_survives_alone_is_a_valid_filter(self, pg_conn):
         cur = pg_conn.cursor()
         try:
-            set_protagonist_set_review(cur, "tt9000001", True)
             cid = create_character(cur, "tt9000001", "Hero")
-            save_assessment(cur, cid, "protagonist", "alive", review_status="reviewed")
+            save_assessment(cur, cid, "protagonist", "alive", evidence="survives", review_status="reviewed")
+            set_protagonist_set_review(cur, "tt9000001", True)
             pg_conn.commit()
             result = search_titles(cur, ending_survives=True, status="all")
             assert "tt9000001" in {r["tconst"] for r in result["results"]}
@@ -201,9 +201,9 @@ class TestCharacteristicSearch:
         cur = pg_conn.cursor()
         cur.execute("INSERT INTO core.title_genres_imdb (tconst, genre, rank) VALUES ('tt9000001','Horror',0)")
         try:
-            set_protagonist_set_review(cur, "tt9000001", True)
             cid = create_character(cur, "tt9000001", "Hero")
-            save_assessment(cur, cid, "protagonist", "alive", review_status="reviewed")
+            save_assessment(cur, cid, "protagonist", "alive", evidence="survives", review_status="reviewed")
+            set_protagonist_set_review(cur, "tt9000001", True)
             # tt9000002 is also Horror but has no review at all -- must
             # not appear in confirmed results, only (if at all) unresolved.
             cur.execute("INSERT INTO core.title_genres_imdb (tconst, genre, rank) VALUES ('tt9000002','Horror',0)")
@@ -214,6 +214,43 @@ class TestCharacteristicSearch:
         finally:
             cur.execute("DELETE FROM core.title_genres_imdb WHERE tconst = ANY(%s)", (["tt9000001", "tt9000002"],))
             self._cleanup_characters(cur, ["tt9000001", "tt9000002"])
+
+    def test_documented_non_match_appears_in_its_own_category(self, pg_conn):
+        # A reviewed, evidenced, undisputed DEAD protagonist must never
+        # be lumped into unresolved_possibilities -- it's a confirmed
+        # verdict (just a negative one), reported separately.
+        cur = pg_conn.cursor()
+        cur.execute("INSERT INTO core.title_genres_imdb (tconst, genre, rank) VALUES ('tt9000001','Horror',0)")
+        try:
+            cid = create_character(cur, "tt9000001", "Hero")
+            save_assessment(cur, cid, "protagonist", "dead", evidence="dies at the end", review_status="reviewed")
+            set_protagonist_set_review(cur, "tt9000001", True)
+            pg_conn.commit()
+            result = search_titles(cur, imdb_genres=["Horror"], ending_survives=True, status="all")
+            assert result["results"] == []
+            assert "tt9000001" in {r["tconst"] for r in result["documented_non_matches"]}
+            assert "tt9000001" not in {r["tconst"] for r in result["unresolved_possibilities"]}
+        finally:
+            cur.execute("DELETE FROM core.title_genres_imdb WHERE tconst='tt9000001'")
+            self._cleanup_characters(cur, ["tt9000001"])
+
+    def test_reveal_spoilers_controls_evidence_detail(self, pg_conn):
+        cur = pg_conn.cursor()
+        try:
+            cid = create_character(cur, "tt9000001", "Hero")
+            save_assessment(cur, cid, "protagonist", "alive", evidence="survives at the end", review_status="reviewed")
+            set_protagonist_set_review(cur, "tt9000001", True)
+            pg_conn.commit()
+
+            hidden = search_titles(cur, ending_survives=True, status="all")
+            assert "survival_evidence" not in hidden["results"][0]
+            assert "Hero" not in hidden["results"][0]["match_reasons"][-1]
+
+            revealed = search_titles(cur, ending_survives=True, reveal_spoilers=True, status="all")
+            assert "survival_evidence" in revealed["results"][0]
+            assert revealed["results"][0]["survival_evidence"][0]["name"] == "Hero"
+        finally:
+            self._cleanup_characters(cur, ["tt9000001"])
 
     def test_unresolved_possibilities_only_present_when_filter_used(self, pg_conn):
         cur = pg_conn.cursor()
