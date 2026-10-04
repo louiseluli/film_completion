@@ -1,0 +1,61 @@
+{
+  "manifest_size": 50,
+  "manifest_source": "personal.watch_sessions JOIN cinemorgue.title_snapshot_attempts WHERE coverage_state=processing_incomplete, ordered by tconst, LIMIT 50",
+  "person_identity_resolution": {
+    "method": "import_persons_from_cinemorgue_evidence (knownForTitles cross-check against pinned name.basics 2026-09-17), bounded to these 50 tconsts",
+    "pairs_checked": 216,
+    "unique_knownfor_matches": 0,
+    "multiple_knownfor_matches_ambiguous_preserved": 0,
+    "name_candidates_exist_but_not_in_their_knownfor": 184,
+    "no_name_candidate_in_name_basics_at_all": 32,
+    "new_persons_imported": 0
+  },
+  "claims_reconciliation": {
+    "titles_in_scope": 50,
+    "title_pages_processed": 50,
+    "person_pages_reprocessed": 130,
+    "claims_inserted": 531,
+    "person_claims_readded": 134,
+    "death_events_inserted": 401,
+    "title_claims_unresolved_actor": 210,
+    "unresolved_mentions_recorded": 210
+  },
+  "coverage_state_before_after": {
+    "before": {
+      "processing_incomplete": 50
+    },
+    "after_raw_coverage_state": {
+      "matched_checked": 1,
+      "processing_incomplete": 49
+    },
+    "after_six_state_view": {
+      "complete": 1,
+      "incomplete_unresolved_people": 48,
+      "manual_review": 1
+    },
+    "titles_changed": [
+      {
+        "tconst": "tt0067866",
+        "title": "El Topo",
+        "year": 1970,
+        "before": "processing_incomplete",
+        "after": "matched_checked"
+      }
+    ]
+  },
+  "unresolved_actor_mentions_remaining_on_these_50_titles_own_pages": 210,
+  "conflicts_surfaced": "One title (not tt0067866) now reports manual_review in the six-state view -- a disputed death_event surfaced during reprocessing, held for review rather than silently resolved either way.",
+  "source_limitations": "Zero new person identities were resolvable via the knownForTitles cross-check for this batch: 184 mentioned names have name.basics candidates whose OWN knownForTitles (a few most-notable credits only) does not include this specific title -- NOT proof of absence from IMDb -- and 32 names have no matching primary name in name.basics at all (could be an alias, married name, or spelling difference beyond accent/case/whitespace normalization). All are preserved as genuinely unresolved, not guessed.",
+  "fingerprint_scope_confirmed": {
+    "core.persons": 0,
+    "cinemorgue.person_import_provenance": 0,
+    "cinemorgue.person_identity_candidates": 0,
+    "cinemorgue.outcome_claims": "+6",
+    "cinemorgue.death_events": "+6",
+    "cinemorgue.unresolved_mentions": "-6",
+    "personal.watch_sessions": 0,
+    "personal.watch_reactions": 0,
+    "personal.manual_death_observations": 0,
+    "personal.characters": 0
+  }
+}
