@@ -1,4 +1,4 @@
-from pilot.character_evidence import create_character, get_current_assessment, save_assessment, set_protagonist_set_review, undo_assessment
+from pilot.character_evidence import create_character, get_current_assessment, get_protagonist_set_review, save_assessment, set_protagonist_set_review, undo_assessment
 from pilot.survival_evidence import (
     CONFIRMED_NOT_SURVIVE,
     CONFIRMED_SURVIVE,
@@ -34,8 +34,24 @@ class TestSurvivalEvidence:
         cur.connection.commit()
 
     def test_no_review_at_all_is_unresolved(self, pg_conn):
+        # No characters exist at all for this title -- correctly
+        # reported as "no protagonist identified" (checked before set
+        # completeness, since there's nothing to be complete about).
         cur = pg_conn.cursor()
         try:
+            result = evaluate_protagonist_survival(cur, TCONST)
+            assert result["verdict"] == UNRESOLVED
+            assert "No protagonist" in result["reasons"][0]
+        finally:
+            self._cleanup(cur)
+
+    def test_review_missing_with_a_real_protagonist_is_unresolved_for_completeness_not_lack_of_role(self, pg_conn):
+        cur = pg_conn.cursor()
+        try:
+            cid = create_character(cur, TCONST, "Hero")
+            save_assessment(cur, cid, "protagonist", "alive", evidence="survives", review_status="reviewed")
+            pg_conn.commit()
+            # No set_protagonist_set_review call at all.
             result = evaluate_protagonist_survival(cur, TCONST)
             assert result["verdict"] == UNRESOLVED
             assert "not been reviewed as complete" in result["reasons"][0]
@@ -135,6 +151,50 @@ class TestSurvivalEvidence:
             result = evaluate_protagonist_survival(cur, TCONST)
             assert result["verdict"] == CONFIRMED_NOT_SURVIVE
             assert "confirmed dead" in result["reasons"][0]
+        finally:
+            self._cleanup(cur)
+
+    def test_confirmed_dead_protagonist_is_non_match_EVEN_with_incomplete_protagonist_set(self, pg_conn):
+        # The exact distinction the controller required: completeness
+        # is necessary to confirm "all survive" (a positive, universal
+        # claim), but a single reviewed, evidenced, undisputed dead
+        # protagonist is sufficient on its own to rule that out --
+        # regardless of whether the rest of the cast has been reviewed.
+        # Real bug this is fixed from: an earlier version required
+        # is_complete=True before looking at ANY protagonist at all,
+        # so this exact scenario incorrectly reported "unresolved".
+        cur = pg_conn.cursor()
+        try:
+            cid = create_character(cur, TCONST, "Hero")
+            save_assessment(
+                cur, cid, "protagonist", "dead", evidence="shot in the final confrontation",
+                review_status="reviewed",
+            )
+            pg_conn.commit()
+            # Deliberately NO set_protagonist_set_review call at all --
+            # the protagonist set is not reviewed as complete.
+            assert get_protagonist_set_review(cur, TCONST) is None
+            result = evaluate_protagonist_survival(cur, TCONST)
+            assert result["verdict"] == CONFIRMED_NOT_SURVIVE
+            assert "regardless of whether the full protagonist set" in result["reasons"][0]
+        finally:
+            self._cleanup(cur)
+
+    def test_conflicting_evidence_remains_unresolved_regardless_of_set_completeness(self, pg_conn):
+        # Disputed evidence must never be promoted to a confirmed
+        # non-match just because it happens to say "dead" -- a
+        # genuine conflict stays unresolved, same as it would for an
+        # "alive" claim.
+        cur = pg_conn.cursor()
+        try:
+            cid = create_character(cur, TCONST, "Hero")
+            save_assessment(
+                cur, cid, "protagonist", "dead", review_status="disputed",
+                evidence="one account says they die, another says they survive",
+            )
+            pg_conn.commit()
+            result = evaluate_protagonist_survival(cur, TCONST)
+            assert result["verdict"] == UNRESOLVED
         finally:
             self._cleanup(cur)
 

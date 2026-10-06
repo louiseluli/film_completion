@@ -51,28 +51,29 @@ def evaluate_protagonist_survival(cur, tconst: str) -> dict:
     undisputed DEAD protagonist is not "unresolved," it is a confirmed
     non-match for the survival predicate, and must be reported as such
     rather than lumped in with titles that genuinely have no evidence
-    yet."""
-    reasons: list[str] = []
+    yet.
 
-    review = get_protagonist_set_review(cur, tconst)
-    if review is None or not review["is_complete"]:
-        reasons.append("Protagonist set has not been reviewed as complete.")
-        return {"verdict": UNRESOLVED, "reasons": reasons, "protagonists": []}
-    if review["is_stale"]:
-        reasons.append(
-            "Protagonist set review is stale -- a character or assessment has changed since it was "
-            "last reviewed as complete; it must be reviewed again."
-        )
-        return {"verdict": UNRESOLVED, "reasons": reasons, "protagonists": []}
-
+    Confirmed real bug, fixed here: an earlier version required the
+    protagonist SET to be reviewed as complete before looking at any
+    individual protagonist at all -- which meant a single confirmed-
+    dead, undisputed, fully-evidenced protagonist was reported as
+    merely "unresolved" whenever the rest of the cast hadn't been
+    reviewed yet. That's backwards: completeness is a requirement for
+    confirming the POSITIVE claim ("all protagonists survive" -- you
+    cannot claim "all" without having looked at all of them), but a
+    single counterexample is sufficient to confirm the NEGATIVE claim
+    regardless of whether every other protagonist has been reviewed --
+    "not all of them survive" is already proven true the moment one
+    reviewed, evidenced, undisputed protagonist is confirmed dead. The
+    dead-protagonist check now runs BEFORE the completeness check for
+    exactly this reason."""
     characters = get_characters_for_title(cur, tconst)
     protagonists = [
         c for c in characters
         if c["current_assessment"] and c["current_assessment"]["narrative_role"] == "protagonist"
     ]
     if not protagonists:
-        reasons.append("No protagonist has been identified for this title.")
-        return {"verdict": UNRESOLVED, "reasons": reasons, "protagonists": []}
+        return {"verdict": UNRESOLVED, "reasons": ["No protagonist has been identified for this title."], "protagonists": []}
 
     protagonist_detail = []
     for c in protagonists:
@@ -83,37 +84,49 @@ def evaluate_protagonist_survival(cur, tconst: str) -> dict:
             "evidence": a["evidence"], "source": a["source"], "is_valid_reviewed": _is_valid_reviewed(a),
         })
 
-    not_valid = [d for d in protagonist_detail if not d["is_valid_reviewed"]]
-    if not_valid:
-        reasons.append(
-            "At least one protagonist's ending state lacks reviewed, evidenced, undisputed assessment."
-        )
+    # Negative claim first, independent of set completeness: any ONE
+    # valid (reviewed + evidenced + undisputed) dead protagonist
+    # already falsifies "all protagonists survive," full stop.
+    confirmed_dead = [d for d in protagonist_detail if d["is_valid_reviewed"] and d["ending_state"] == "dead"]
+    if confirmed_dead:
+        reasons = [
+            f"At least one reviewed, evidenced, undisputed protagonist is confirmed dead at the canonical "
+            f"ending ({len(confirmed_dead)} of {len(protagonist_detail)} identified protagonists) -- this "
+            f"alone rules out \"all protagonists survive,\" regardless of whether the full protagonist set "
+            f"has been reviewed as complete."
+        ]
+        return {"verdict": CONFIRMED_NOT_SURVIVE, "reasons": reasons, "protagonists": protagonist_detail}
+
+    # Everything from here on is about confirming the POSITIVE claim,
+    # which DOES require a complete, non-stale, reviewed set -- you
+    # cannot say "all" survive without having looked at all of them.
+    review = get_protagonist_set_review(cur, tconst)
+    if review is None or not review["is_complete"]:
+        return {"verdict": UNRESOLVED, "reasons": ["Protagonist set has not been reviewed as complete."], "protagonists": protagonist_detail}
+    if review["is_stale"]:
+        reasons = [
+            "Protagonist set review is stale -- a character or assessment has changed since it was "
+            "last reviewed as complete; it must be reviewed again."
+        ]
         return {"verdict": UNRESOLVED, "reasons": reasons, "protagonists": protagonist_detail}
 
-    # Every protagonist has a valid (reviewed + evidenced + not
-    # disputed) assessment at this point. Three real outcomes remain:
-    #   all "alive"              -> confirmed survive
-    #   any "dead"                -> confirmed NOT survive (a real,
-    #                                documented negative, not a lack
-    #                                of evidence)
-    #   any "unclear"/"not_reviewed" (with no "dead" present) -> still
-    #                                genuinely unresolved -- "unclear"
-    #                                is not a confident answer either way
+    not_valid = [d for d in protagonist_detail if not d["is_valid_reviewed"]]
+    if not_valid:
+        reasons = ["At least one protagonist's ending state lacks reviewed, evidenced, undisputed assessment."]
+        return {"verdict": UNRESOLVED, "reasons": reasons, "protagonists": protagonist_detail}
+
+    # Every protagonist has a valid assessment and none is dead. Two
+    # outcomes remain: all "alive" -> confirmed survive; any
+    # "unclear"/"not_reviewed" -> still genuinely unresolved, since
+    # "unclear" is not a confident answer either way.
     states = {d["ending_state"] for d in protagonist_detail}
-    if any(d["ending_state"] == "dead" for d in protagonist_detail):
-        dead_names = [d["name"] for d in protagonist_detail if d["ending_state"] == "dead"]
-        reasons.append(
-            f"At least one reviewed, evidenced protagonist is confirmed dead at the canonical ending "
-            f"({len(dead_names)} of {len(protagonist_detail)})."
-        )
-        return {"verdict": CONFIRMED_NOT_SURVIVE, "reasons": reasons, "protagonists": protagonist_detail}
     if states == {"alive"}:
-        reasons.append(
+        reasons = [
             f"All {len(protagonist_detail)} reviewed protagonist(s) have explicit, undisputed alive-at-ending evidence."
-        )
+        ]
         return {"verdict": CONFIRMED_SURVIVE, "reasons": reasons, "protagonists": protagonist_detail}
 
-    reasons.append("At least one protagonist's ending state is reviewed but not confidently alive or dead (unclear).")
+    reasons = ["At least one protagonist's ending state is reviewed but not confidently alive or dead (unclear)."]
     return {"verdict": UNRESOLVED, "reasons": reasons, "protagonists": protagonist_detail}
 
 
