@@ -138,6 +138,13 @@ def search_titles(
         raise CharacteristicSearchError(f"status must be one of {VALID_STATUSES}, got {status!r}")
     if not any([person_nconst, imdb_genres, sourced_subtypes, decade, language, ending_survives]):
         raise CharacteristicSearchError("at least one filter is required -- a filterless search would return the whole catalog")
+    # A shorthand like 30 (meaning "the 1930s") silently matches
+    # start_year 30-39 AD -- always empty, never an error, so the
+    # wrong input looked like "no matches" instead of "invalid input."
+    if decade is not None and (decade < 1800 or decade % 10 != 0):
+        raise CharacteristicSearchError(
+            f"decade must be a four-digit decade start year (e.g. 1930), got {decade!r}"
+        )
 
     candidate: set[str] | None = None
     evidence_by_filter: list[dict[str, list[str]]] = []
