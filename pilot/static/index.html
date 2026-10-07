@@ -125,7 +125,7 @@
 </div>
 
 <div class="section">
-  <h2>Add a watch entry (checkpoint C1)</h2>
+  <h2>Add a watch entry</h2>
   <div class="pool-note">Accepts an IMDb URL or a bare tconst (e.g. tt1234567). Resolves and shows the film first -- nothing is saved until you confirm. A new, not-yet-catalogued title is imported from the pinned IMDb snapshot if possible; if it genuinely isn't in that snapshot, it's queued for the next refresh instead of being saved as a guess. This never touches CSV-imported history and supports rewatches (adding an already-watched title again records a new session).</div>
   <div class="find-film">
     <input type="text" id="watch-entry-input" placeholder="IMDb URL or tconst...">
@@ -135,7 +135,7 @@
 </div>
 
 <div class="section">
-  <h2>Characteristic search (checkpoint B)</h2>
+  <h2>Characteristic search</h2>
   <div class="pool-note">Finds titles by a concrete, checkable characteristic -- never a similarity ranking. Every result shows exactly which filter(s) it matched and why. Subtype/theme filters require real Wikidata evidence (wdt:P136) -- a title is never included just for having the broad "Comedy" or "Sci-Fi" IMDb genre. Filters combine with AND.
   <strong>Coverage note:</strong> this searches only the currently imported catalog and whatever classifications have actually been documented for it. A subtype, credit, or genre that doesn't appear here may genuinely be absent, or may simply never have been checked/imported yet -- absence from a result is unknown coverage, not proof the film lacks that characteristic.</div>
 
@@ -163,12 +163,12 @@
     </div>
     <div class="filter-row">
       <label>Decade</label>
-      <input type="number" id="cs-decade-input" placeholder="e.g. 1930" step="10">
+      <input type="number" id="cs-decade-input" placeholder="e.g. 1930 (full year, not 30)" step="10" min="1800">
       <label>Language</label>
       <input type="text" id="cs-language-input" placeholder="e.g. en" style="width:60px">
     </div>
     <div class="filter-row">
-      <label class="pick"><input type="checkbox" id="cs-ending-survives-box"> Protagonists survive the ending (strict -- checkpoint C2)</label>
+      <label class="pick"><input type="checkbox" id="cs-ending-survives-box"> Protagonists survive the ending (strict)</label>
     </div>
     <div class="pool-note" style="margin:0">Strict default: requires a protagonist set reviewed as complete, at least one identified protagonist, explicit undisputed alive-at-ending evidence for every one of them. Missing death info, an empty Cinemorgue page, billing order, and a bare protagonist label are never enough on their own -- those titles show as unresolved possibilities instead of confirmed matches.</div>
     <div class="filter-row" role="radiogroup" aria-label="Characteristic search pool">
@@ -281,9 +281,11 @@ function renderCinemorgue(tconst, cm, slotId) {
   html += `<div class="obs-editor" id="obs-editor-${slotId}"></div>`;
   html += `<div class="obs-list" id="obs-list-${slotId}"></div>`;
   html += `<div class="cinemorgue" style="margin-top:6px">`
-        + `<button class="secondary reveal-btn" onclick="toggleCharacterEditor('${tconst}', '${slotId}')">Characters &amp; ending survival (checkpoint C1/C2)</button>`
+        + `<button class="secondary reveal-btn" onclick="toggleCharacterEditor('${tconst}', '${slotId}')">Characters &amp; ending survival</button>`
+        + `<button class="secondary reveal-btn" onclick="toggleIdentityReview('${tconst}', '${slotId}')">Identity review (who is this?)</button>`
         + `</div>`;
   html += `<div class="char-editor" id="char-editor-${slotId}" style="display:none"></div>`;
+  html += `<div class="identity-review" id="identity-review-${slotId}" style="display:none"></div>`;
   return html;
 }
 
@@ -402,6 +404,119 @@ async function submitAssessment(tconst, slotId, characterId, supersedesId) {
     return;
   }
   await renderCharacterEditor(tconst, slotId);
+}
+
+async function toggleIdentityReview(tconst, slotId) {
+  const el = document.getElementById(`identity-review-${slotId}`);
+  if (el.style.display === 'block') { el.style.display = 'none'; return; }
+  el.style.display = 'block';
+  await renderIdentityReview(tconst, slotId);
+}
+
+async function renderIdentityReview(tconst, slotId) {
+  const el = document.getElementById(`identity-review-${slotId}`);
+  el.innerHTML = '<div class="loading">Loading...</div>';
+  const res = await fetch(`/api/title/${tconst}/identity-review`);
+  const data = await res.json();
+
+  if (!data.mentions.length) {
+    el.innerHTML = '<div class="meta">No unresolved Cinemorgue actor mentions for this film.</div>';
+    return;
+  }
+
+  const esc = (s) => (s || '').replace(/"/g, '&quot;').replace(/'/g, "\\'");
+  let html = `<div class="pool-note">Mentions Cinemorgue's own death page couldn't automatically match to this film's cast. Confirming here records a durable decision, kept separate from death/survival facts, with full revision history.</div>`;
+  html += data.mentions.map(m => {
+    const rowId = `${slotId}-${m.mention_id}`;
+    const candidate = m.candidate;
+    const current = m.current_correction;
+    let status = '';
+    if (current) {
+      status = current.resolution === 'confirmed'
+        ? `<span class="badge">confirmed: ${esc(current.nconst)}</span> <button class="secondary" style="padding:1px 6px;font-size:0.7rem" onclick="undoIdentityCorrection('${tconst}','${slotId}',${current.correction_id})">Undo</button>`
+        : `<span class="badge">left unresolved</span> <button class="secondary" style="padding:1px 6px;font-size:0.7rem" onclick="undoIdentityCorrection('${tconst}','${slotId}',${current.correction_id})">Undo</button>`;
+    } else if (candidate) {
+      status = `<span class="meta">automated candidate: ${candidate.nconst || '(none)'} -- ${candidate.evidence_type}${candidate.candidate_count > 1 ? ', ambiguous (' + candidate.candidate_count + ')' : ''}</span>`;
+    } else {
+      status = '<span class="meta">not yet reviewed</span>';
+    }
+    return `<div class="obs-item" id="identity-row-${rowId}">
+      <div class="obs-head"><strong>"${esc(m.mentioned_name)}"</strong>${m.character_name ? ' <span class="meta">[' + esc(m.character_name) + ']</span>' : ''}</div>
+      <div class="meta">${status}</div>
+      <div class="row">
+        <button class="secondary" style="padding:2px 8px;font-size:0.72rem" onclick="expandIdentityMention('${tconst}','${slotId}',${m.mention_id})">Review film/actor page excerpts</button>
+      </div>
+      <div id="identity-detail-${rowId}"></div>
+    </div>`;
+  }).join('');
+  el.innerHTML = html;
+}
+
+async function expandIdentityMention(tconst, slotId, mentionId) {
+  const rowId = `${slotId}-${mentionId}`;
+  const detailEl = document.getElementById(`identity-detail-${rowId}`);
+  if (detailEl.dataset.open === '1') { detailEl.innerHTML = ''; detailEl.dataset.open = '0'; return; }
+  detailEl.dataset.open = '1';
+  detailEl.innerHTML = '<div class="loading">Loading...</div>';
+  const res = await fetch(`/api/identity-review/mention/${mentionId}`);
+  const d = await res.json();
+  const esc = (s) => (s || '').replace(/"/g, '&quot;');
+
+  let html = `<div class="meta">Film-page excerpt: ${d.film_page_excerpt ? '"...' + esc(d.film_page_excerpt) + '..."' : '(not found)'}</div>`;
+  html += `<div class="meta">Actor-page excerpt: ${d.actor_page_found ? (d.actor_page_excerpt ? '"...' + esc(d.actor_page_excerpt) + '..."' : '(page found, name not located in it)') : '(no Cinemorgue person page for this name)'}</div>`;
+  if (d.candidate) {
+    html += `<div class="meta">Automated candidate: ${d.candidate.nconst ? esc(d.candidate.primary_name) + ' (' + d.candidate.nconst + ')' : '(none)'} -- ${d.candidate.evidence_type}</div>`;
+  }
+  html += `<div class="row">
+    <input type="text" id="identity-actor-q-${rowId}" placeholder="Search actor by name...">
+    <button class="secondary" onclick="searchIdentityActor('${tconst}','${rowId}')">Find</button>
+    <select id="identity-actor-${rowId}"><option value="">(no selection)</option></select>
+  </div>
+  <div class="row">
+    <input type="text" id="identity-note-${rowId}" placeholder="Note (optional)">
+  </div>
+  <div class="row">
+    <button onclick="confirmIdentityMention('${tconst}','${slotId}',${mentionId},'${rowId}')">Confirm identity</button>
+    <button class="secondary" onclick="leaveIdentityMentionUnresolved('${tconst}','${slotId}',${mentionId},'${rowId}')">Leave unresolved</button>
+  </div>
+  <div class="meta" id="identity-msg-${rowId}"></div>`;
+  detailEl.innerHTML = html;
+}
+
+async function searchIdentityActor(tconst, rowId) {
+  const q = document.getElementById(`identity-actor-q-${rowId}`).value.trim();
+  if (!q) return;
+  const res = await fetch(`/api/title/${tconst}/actors?q=${encodeURIComponent(q)}`);
+  const data = await res.json();
+  const sel = document.getElementById(`identity-actor-${rowId}`);
+  sel.innerHTML = '<option value="">(no selection)</option>' + data.results.map(p =>
+    `<option value="${p.nconst}">${p.primary_name}${p.is_cast_member ? ' (' + p.category + ')' : ''}</option>`
+  ).join('');
+}
+
+async function confirmIdentityMention(tconst, slotId, mentionId, rowId) {
+  const nconst = document.getElementById(`identity-actor-${rowId}`).value;
+  const note = document.getElementById(`identity-note-${rowId}`).value || null;
+  const msgEl = document.getElementById(`identity-msg-${rowId}`);
+  if (!nconst) { msgEl.textContent = 'Select an actor first.'; return; }
+  const res = await fetch(`/api/identity-review/mention/${mentionId}/confirm`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({nconst, note}),
+  });
+  if (!res.ok) { msgEl.textContent = (await res.json()).detail; return; }
+  await renderIdentityReview(tconst, slotId);
+}
+
+async function leaveIdentityMentionUnresolved(tconst, slotId, mentionId, rowId) {
+  const note = document.getElementById(`identity-note-${rowId}`).value || null;
+  await fetch(`/api/identity-review/mention/${mentionId}/leave-unresolved`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({note}),
+  });
+  await renderIdentityReview(tconst, slotId);
+}
+
+async function undoIdentityCorrection(tconst, slotId, correctionId) {
+  await fetch(`/api/identity-review/correction/${correctionId}/undo`, { method: 'POST' });
+  await renderIdentityReview(tconst, slotId);
 }
 
 const OUTCOME_LABELS = { dies: 'Dies', survives: 'Survives', unclear: 'Unclear' };
@@ -795,7 +910,7 @@ async function renderActorPage(nconst) {
   // survival -- the Vincent Price use case needs every one of his
   // characters' deaths/survivals distinguishable from the ones nobody
   // has looked at yet.
-  html += `<div class="pool-note">Character roles (checkpoint C1/C2) -- every character this person is linked to via a resolved portrayal.</div>`;
+  html += `<div class="pool-note">Character roles -- every character this person is linked to via a resolved portrayal.</div>`;
   if (!d.character_roles.length) {
     html += `<div class="meta">No character portrayals linked for this person yet.</div>`;
   } else {
@@ -920,7 +1035,15 @@ async function runCharacteristicSearch(overrides) {
   if (subtypes.length) params.set('sourced_subtypes', subtypes.join(','));
 
   const decade = document.getElementById('cs-decade-input').value.trim();
-  if (decade) params.set('decade', decade);
+  if (decade) {
+    const decadeNum = parseInt(decade, 10);
+    if (isNaN(decadeNum) || decadeNum < 1800 || decadeNum % 10 !== 0) {
+      document.getElementById('cs-results').innerHTML =
+        '<div class="death-box">Decade must be a full decade-start year, e.g. 1930 -- not a shorthand like 30.</div>';
+      return;
+    }
+    params.set('decade', decadeNum);
+  }
   const language = document.getElementById('cs-language-input').value.trim();
   if (language) params.set('language', language);
 

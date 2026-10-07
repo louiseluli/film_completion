@@ -31,6 +31,18 @@ from pilot.character_evidence import (
 )
 from pilot.characteristic_search import CharacteristicSearchError, SOURCED_SUBTYPES, search_titles
 from pilot.effective_outcome import effective_outcome_for_pair
+from pilot.identity_review import (
+    IdentityReviewError,
+    apply_reconciliation,
+    confirm_identity,
+    get_mention_review_context,
+    import_and_confirm_identity,
+    inspect_pinned_nconst,
+    leave_unresolved,
+    list_mentions_for_review,
+    search_pinned_name_basics,
+    undo_correction,
+)
 from pilot.manual_enrichment import (
     edit_observation,
     get_current_observations,
@@ -49,6 +61,14 @@ from pilot.watched_membership import ALL, UNWATCHED, VALID_STATUSES, WATCHED
 app = FastAPI(title="Film Completion -- Recommendation Pilot (read-only)")
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+# The one pinned, sha256-verified IMDb snapshot (see
+# provenance.imdb_snapshot_files) every identity-review lookup and
+# import reads against -- never a live/unpinned IMDb source.
+PINNED_IMDB_SNAPSHOT_ID = "2026-09-17"
+PINNED_NAME_BASICS_PATH = os.path.join(
+    os.path.dirname(__file__), "..", "data", "raw",
+    f"imdb_snapshot_{PINNED_IMDB_SNAPSHOT_ID}", "name.basics.tsv.gz",
+)
 
 
 @contextmanager
@@ -483,6 +503,162 @@ def api_unresolved_mentions(tconst: str):
     with get_conn() as conn:
         cur = conn.cursor()
         return {"mentions": get_unresolved_mentions_for_title(cur, tconst)}
+
+
+@app.get("/api/title/{tconst}/identity-review")
+def api_identity_review_queue(tconst: str):
+    """The manual review queue for this title's unresolved Cinemorgue
+    actor-name mentions -- each with its stored candidate evidence (if
+    any, from the automated knownForTitles/title.principals resolvers)
+    and current correction status. Kept separate from
+    /unresolved-mentions above, which is the read-only listing the
+    manual observation editor already uses; this one is for the
+    identity-specific confirm/leave-unresolved decision."""
+    with get_conn() as conn:
+        cur = conn.cursor()
+        return {"mentions": list_mentions_for_review(cur, [tconst])}
+
+
+@app.get("/api/identity-review/mention/{mention_id}")
+def api_identity_review_mention(mention_id: int):
+    with get_conn() as conn:
+        cur = conn.cursor()
+        try:
+            return get_mention_review_context(cur, mention_id)
+        except IdentityReviewError as e:
+            raise HTTPException(404, str(e))
+
+
+class IdentityConfirmIn(BaseModel):
+    nconst: str
+    note: str | None = None
+    supersedes_correction_id: int | None = None
+
+
+class IdentityLeaveUnresolvedIn(BaseModel):
+    note: str | None = None
+    supersedes_correction_id: int | None = None
+
+
+@app.post("/api/identity-review/mention/{mention_id}/confirm")
+def api_identity_review_confirm(mention_id: int, body: IdentityConfirmIn):
+    """Explicitly confirms the mentioned name is this nconst -- a
+    durable, revision-tracked human decision (personal.
+    identity_corrections), synced into cinemorgue.
+    person_identity_candidates so the existing claims-reconciliation
+    pipeline picks it up automatically. Never a guess: nconst must be
+    a real core.persons identity."""
+    with get_conn() as conn:
+        cur = conn.cursor()
+        try:
+            context = get_mention_review_context(cur, mention_id)
+        except IdentityReviewError as e:
+            raise HTTPException(404, str(e))
+        try:
+            correction_id = confirm_identity(
+                cur, context["mentioned_name"], context["tconst"], body.nconst,
+                note=body.note, supersedes_correction_id=body.supersedes_correction_id,
+            )
+        except IdentityReviewError as e:
+            raise HTTPException(400, str(e))
+        conn.commit()
+        return {"correction_id": correction_id}
+
+
+@app.post("/api/identity-review/mention/{mention_id}/leave-unresolved")
+def api_identity_review_leave_unresolved(mention_id: int, body: IdentityLeaveUnresolvedIn):
+    """Records an explicit "reviewed, no identifiable match" decision
+    -- distinct from never having been reviewed at all -- without
+    marking the operational candidate cache resolved."""
+    with get_conn() as conn:
+        cur = conn.cursor()
+        try:
+            context = get_mention_review_context(cur, mention_id)
+        except IdentityReviewError as e:
+            raise HTTPException(404, str(e))
+        correction_id = leave_unresolved(
+            cur, context["mentioned_name"], context["tconst"],
+            note=body.note, supersedes_correction_id=body.supersedes_correction_id,
+        )
+        conn.commit()
+        return {"correction_id": correction_id}
+
+
+@app.post("/api/identity-review/correction/{correction_id}/undo")
+def api_identity_review_undo(correction_id: int):
+    with get_conn() as conn:
+        cur = conn.cursor()
+        try:
+            new_id = undo_correction(cur, correction_id)
+        except IdentityReviewError as e:
+            raise HTTPException(404, str(e))
+        conn.commit()
+        return {"correction_id": new_id}
+
+
+@app.post("/api/identity-review/title/{tconst}/reconcile")
+def api_identity_review_reconcile(tconst: str):
+    """The working, explicit way to turn confirmed identity
+    corrections into actual claims/events/coverage for one title --
+    bounded to this single tconst, never a sweep. Confirming an
+    identity alone never does this on its own; this is the separate
+    step that applies it, with a before/after diff in the response so
+    the UI never has to just take it on faith."""
+    with get_conn() as conn:
+        return apply_reconciliation(conn, [tconst])
+
+
+@app.get("/api/identity-review/search-imdb-persons")
+def api_identity_review_search_imdb_persons(name: str):
+    """Searches the FULL pinned IMDb name.basics catalog (not just
+    core.persons/this title's own cast) for a given name -- reaches
+    people the automated knownForTitles/title.principals resolvers
+    correctly reported as out of reach, without requiring a
+    title.principals credit. A full-catalog scan, so this is slow
+    (multi-second) by nature -- a deliberate, occasional reviewer
+    action, not a hot path."""
+    return {"candidates": search_pinned_name_basics(PINNED_NAME_BASICS_PATH, name)}
+
+
+@app.get("/api/identity-review/imdb-person/{nconst}")
+def api_identity_review_inspect_imdb_person(nconst: str):
+    """Inspects one specific nconst against the pinned catalog before
+    import -- never imports blind off an entered id string."""
+    with get_conn() as conn:
+        cur = conn.cursor()
+        identity = inspect_pinned_nconst(cur, PINNED_NAME_BASICS_PATH, nconst)
+        if identity is None:
+            raise HTTPException(404, f"{nconst} is not in the pinned IMDb name.basics snapshot.")
+        return identity
+
+
+class IdentityImportAndConfirmIn(BaseModel):
+    nconst: str
+    note: str | None = None
+    supersedes_correction_id: int | None = None
+
+
+@app.post("/api/identity-review/mention/{mention_id}/import-and-confirm")
+def api_identity_review_import_and_confirm(mention_id: int, body: IdentityImportAndConfirmIn):
+    """The missing-person counterpart to .../confirm: for a reviewer-
+    verified nconst not yet in core.persons. Imports it through the
+    existing provenance-aware path first, then confirms exactly like
+    the plain confirm endpoint."""
+    with get_conn() as conn:
+        cur = conn.cursor()
+        try:
+            context = get_mention_review_context(cur, mention_id)
+        except IdentityReviewError as e:
+            raise HTTPException(404, str(e))
+        try:
+            result = import_and_confirm_identity(
+                conn, PINNED_NAME_BASICS_PATH, context["mentioned_name"], context["tconst"], body.nconst,
+                PINNED_IMDB_SNAPSHOT_ID, note=body.note, supersedes_correction_id=body.supersedes_correction_id,
+            )
+        except IdentityReviewError as e:
+            raise HTTPException(400, str(e))
+        conn.commit()
+        return result
 
 
 @app.get("/api/title/{tconst}/observations")
