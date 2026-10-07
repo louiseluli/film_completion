@@ -89,7 +89,26 @@ VISION_RE = re.compile(r"\b(vision|dream|daydream|hallucination|premonition)\b",
 ALTERNATE_TIMELINE_RE = re.compile(r"\balternate\s+(timeline|universe|reality)\b", re.IGNORECASE)
 
 REVERSED_FINALITY_RE = re.compile(
-    r"\brestored\b|\bbrought back\b|\bundone\b|\bresurrect|\brevived\b|\bsuspended animation\b", re.IGNORECASE,
+    r"\brestored\b|\bbrought back\b|\bundone\b|\bresurrect|\brevived\b|\bsuspended animation\b|"
+    r"\b(comes?|came|coming)\s+back\s+(to\s+life|from\s+the\s+dead)\b", re.IGNORECASE,
+)
+# A revival is not a true reversal if the text goes on to describe the
+# SAME character being killed again afterward -- a real, confirmed
+# case: Night of the Living Dead's Harry Cooper is shot, reanimates as
+# a zombie, and "is shot repeatedly in the head" a second time; that
+# second death is what actually sticks. Checked against only the text
+# AFTER the revival match, so an unrelated death-method word earlier
+# in the sentence (how the character died the FIRST time) never
+# disqualifies a genuine reversal -- Cry of the Banshee's Roderick
+# "comes back to life and kills [other characters]" has no death-
+# method word applied to HIMSELF after his own revival, so his claim
+# is correctly still a reversal.
+REDEATH_AFTER_REVIVAL_RE = re.compile(
+    r"\bshot\b|\bshoots?\b|\bstab(bed|s)?\b|\bdrown(ed|s|ing)?\b|\bburn(ed|s|t|ing)?\b|"
+    r"\bstrangl(ed|es|ing)\b|\bchoked\b|\bhang(ed|s|ing)\b|\bpoison(ed|s|ing)?\b|"
+    r"\bcrush(ed|es|ing)?\b|\bexplo(sion|des|ded)\b|\bbludgeon(ed|s|ing)?\b|"
+    r"\bdecapitat(ed|es|ing)\b|\bbeheaded\b|\bkilled\s+again\b|\bdies\s+again\b|\bis\s+killed\b",
+    re.IGNORECASE,
 )
 RETCONNED_FINALITY_RE = re.compile(r"\breveal(s|ed)?\b.{0,40}\b(actually|really)\b", re.IGNORECASE)
 
@@ -353,7 +372,8 @@ def _classify_event_scope(description: str) -> tuple[str, str | None]:
 def _classify_finality(description: str, outcome: str) -> str:
     if not description:
         return "unknown"
-    if REVERSED_FINALITY_RE.search(description):
+    reversal = REVERSED_FINALITY_RE.search(description)
+    if reversal and not REDEATH_AFTER_REVIVAL_RE.search(description[reversal.end():]):
         return "reversed"
     if RETCONNED_FINALITY_RE.search(description):
         return "retconned"

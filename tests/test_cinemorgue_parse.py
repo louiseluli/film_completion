@@ -288,6 +288,50 @@ class TestFinality:
         speak_no_evil = next(c for c in claims if "Speak No Evil" in c.counterpart_title_or_actor)
         assert speak_no_evil.finality == "permanent"
 
+    def test_comes_back_to_life_detected_as_reversed(self):
+        # Real excerpt from Cinemorgue's Patrick Mower person page,
+        # "Cry of the Banshee" (tt0065597) -- this exact wording
+        # ("comes back to life", not "revived"/"resurrect"/"brought
+        # back") previously fell through to the outcome=='dies'
+        # default of 'permanent', which then disagreed with the same
+        # film's own title-page bullet ("(revived)", correctly
+        # 'reversed') and produced a false certainty='disputed' event.
+        page = (
+            "[http://www.imdb.com/name/nm0610273/ Patrick Mower] (1938 - )\n\n"
+            "==Film Deaths==\n"
+            "*'''''[[Cry of the Banshee (1970)|Cry of the Banshee]]'' (1970)''' [''Roderick'']: "
+            "Shot in the head by [[Hilary Dwyer]] when he transforms into his demonic form and "
+            "tries to kill [[Vincent Price]]. He later mysteriously comes back to life and kills "
+            "Hilary, [[Carl Rigg]], [[Andrew McCulloch]] and Vincent.\n"
+        )
+        claims = parse_person_page(page)
+        roderick = next(c for c in claims if "Banshee" in c.counterpart_title_or_actor)
+        assert roderick.finality == "reversed"
+        assert roderick.death_depiction == "temporary_or_reversed_death"
+        assert roderick.canonical_outcome == "survives"
+
+    def test_revival_followed_by_a_second_death_stays_permanent(self):
+        # Real excerpt from Cinemorgue's Night of the Living Dead page,
+        # Harry Cooper/"Karl" (tt0063350) -- a revival is not a true
+        # reversal when the SAME character is killed again afterward.
+        # Flipping this to 'reversed'/'survives' would have been just
+        # as wrong as the original 'permanent' bug on Roderick, in the
+        # opposite direction.
+        page = (
+            "[http://www.imdb.com/name/nm0999999/ Fixture Actor] (1930 - )\n\n"
+            "==Film Deaths==\n"
+            "*'''''[[Night of the Living Dead (1968)|Night of the Living Dead]]''''' "
+            "'''[[Night of the Living Dead (1968)|(1968)]]''' [''Harry Cooper'']: Shot in the "
+            "chest with a shotgun during a struggle with [[Duane Jones]]; he then goes down into "
+            "the basement and dies of ripping his arm. Shortly afterwards, Karl comes back to "
+            "life as a zombie and is shot repeatedly in the head (off-camera) by Duane.\n"
+        )
+        claims = parse_person_page(page)
+        harry = next(c for c in claims if "Living Dead" in c.counterpart_title_or_actor)
+        assert harry.finality == "permanent"
+        assert harry.death_depiction == "permanent_death"
+        assert harry.canonical_outcome == "dies"
+
 
 class TestEventScope:
     def test_time_loop_detected(self):
