@@ -1,0 +1,150 @@
+{
+  "batch_label": "batch7",
+  "manifest_size": 50,
+  "wikidata_qids_available": 50,
+  "wikidata_cast_statements_persisted": 806,
+  "candidate_matches_found": 16,
+  "conflicts_detected": 0,
+  "no_imdb_id_on_statement": 0,
+  "unique_identities_confirmed": 16,
+  "confirmed": [
+    {
+      "mentioned_name": "Brad Garrett",
+      "tconst": "tt0112642",
+      "nconst": "nm0004951",
+      "correction_id": 102,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Clarence Felder",
+      "tconst": "tt0102266",
+      "nconst": "nm0270948",
+      "correction_id": 103,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Diane Salinger",
+      "tconst": "tt0103776",
+      "nconst": "nm0758405",
+      "correction_id": 104,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Gary Graham",
+      "tconst": "tt0107664",
+      "nconst": "nm0334048",
+      "correction_id": 105,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "George Buck Flower",
+      "tconst": "tt0100438",
+      "nconst": "nm0002668",
+      "correction_id": 106,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "James DuMont",
+      "tconst": "tt0111257",
+      "nconst": "nm0003069",
+      "correction_id": 107,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Jeremy Ratchford",
+      "tconst": "tt0105695",
+      "nconst": "nm0711595",
+      "correction_id": 108,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Joey Aresco",
+      "tconst": "tt0105428",
+      "nconst": "nm0034384",
+      "correction_id": 109,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Kirk Thatcher",
+      "tconst": "tt0099700",
+      "nconst": "nm0857130",
+      "correction_id": 110,
+      "profession_flag": "primary IMDb profession(s) ['producer', 'director', 'writer'] don't include actor/actress -- still possible (e.g. a cameo), review before confirming"
+    },
+    {
+      "mentioned_name": "Larry Hankin",
+      "tconst": "tt0099385",
+      "nconst": "nm0359969",
+      "correction_id": 111,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Michael Culkin",
+      "tconst": "tt0112625",
+      "nconst": "nm0191410",
+      "correction_id": 112,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Nicholas Woodeson",
+      "tconst": "tt0107798",
+      "nconst": "nm0940245",
+      "correction_id": 113,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Robert LaSardo",
+      "tconst": "tt0110413",
+      "nconst": "nm0489436",
+      "correction_id": 114,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Samy Naceri",
+      "tconst": "tt0110413",
+      "nconst": "nm0618651",
+      "correction_id": 115,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Signy Coleman",
+      "tconst": "tt0107664",
+      "nconst": "nm0171218",
+      "correction_id": 116,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "William O'Leary",
+      "tconst": "tt0112625",
+      "nconst": "nm0641640",
+      "correction_id": 117,
+      "profession_flag": null
+    }
+  ],
+  "conflicts": [],
+  "reconciliation": {
+    "titles_in_scope": 13,
+    "title_pages_processed": 13,
+    "person_pages_reprocessed": 88,
+    "claims_inserted": 221,
+    "person_claims_readded": 88,
+    "death_events_inserted": 132,
+    "title_claims_unresolved_actor": 15,
+    "unresolved_mentions_recorded": 15
+  },
+  "before": {
+    "unresolved_mentions": 136,
+    "status_distribution": {
+      "incomplete_unresolved_people": 47,
+      "manual_review": 3
+    }
+  },
+  "after": {
+    "unresolved_mentions": 119,
+    "status_distribution": {
+      "complete": 6,
+      "incomplete_unresolved_people": 41,
+      "manual_review": 3
+    }
+  }
+}

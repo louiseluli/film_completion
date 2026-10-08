@@ -1,0 +1,262 @@
+{
+  "batch_label": "batch9",
+  "manifest_size": 50,
+  "wikidata_qids_available": 50,
+  "wikidata_cast_statements_persisted": 930,
+  "candidate_matches_found": 32,
+  "conflicts_detected": 0,
+  "no_imdb_id_on_statement": 0,
+  "unique_identities_confirmed": 32,
+  "confirmed": [
+    {
+      "mentioned_name": "Bill Raymond",
+      "tconst": "tt0276919",
+      "nconst": "nm0713209",
+      "correction_id": 142,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Bre Blair",
+      "tconst": "tt0175526",
+      "nconst": "nm0086205",
+      "correction_id": 143,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Brent Anderson",
+      "tconst": "tt0176269",
+      "nconst": "nm1895010",
+      "correction_id": 144,
+      "profession_flag": "primary IMDb profession(s) ['miscellaneous', 'writer', 'art_department'] don't include actor/actress -- still possible (e.g. a cameo), review before confirming"
+    },
+    {
+      "mentioned_name": "Chris Hardwick",
+      "tconst": "tt0181852",
+      "nconst": "nm0362534",
+      "correction_id": 145,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Dana Carvey",
+      "tconst": "tt0185431",
+      "nconst": "nm0001022",
+      "correction_id": 146,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "David Huband",
+      "tconst": "tt0295700",
+      "nconst": "nm0399126",
+      "correction_id": 147,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "David No",
+      "tconst": "tt0234215",
+      "nconst": "nm0633389",
+      "correction_id": 148,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Domenick Lombardozzi",
+      "tconst": "tt0257076",
+      "nconst": "nm0518511",
+      "correction_id": 149,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Enrico Lo Verso",
+      "tconst": "tt0212985",
+      "nconst": "nm0516272",
+      "correction_id": 150,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Frank Whaley",
+      "tconst": "tt0289765",
+      "nconst": "nm0001844",
+      "correction_id": 151,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Gil McKinney",
+      "tconst": "tt0301470",
+      "nconst": "nm1483339",
+      "correction_id": 152,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "John DeSantis",
+      "tconst": "tt0245674",
+      "nconst": "nm0220883",
+      "correction_id": 153,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Kathryn Joosten",
+      "tconst": "tt0229440",
+      "nconst": "nm0429760",
+      "correction_id": 154,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Kazuki Kitamura",
+      "tconst": "tt0266697",
+      "nconst": "nm0457556",
+      "correction_id": 155,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Kevin McNally",
+      "tconst": "tt0293508",
+      "nconst": "nm0573618",
+      "correction_id": 156,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Lisa Marie (I)",
+      "tconst": "tt0162661",
+      "nconst": "nm0547273",
+      "correction_id": 157,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Marco Hofschneider",
+      "tconst": "tt0192731",
+      "nconst": "nm0389424",
+      "correction_id": 158,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Marguerite MacIntyre",
+      "tconst": "tt0289765",
+      "nconst": "nm0532880",
+      "correction_id": 159,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Marissa Jaret Winokur",
+      "tconst": "tt0175142",
+      "nconst": "nm0935441",
+      "correction_id": 160,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Master P",
+      "tconst": "tt0306047",
+      "nconst": "nm0005290",
+      "correction_id": 161,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Michael Wincott",
+      "tconst": "tt0245844",
+      "nconst": "nm0000699",
+      "correction_id": 162,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Moira Harris",
+      "tconst": "tt0181852",
+      "nconst": "nm0365128",
+      "correction_id": 163,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Noel Fisher",
+      "tconst": "tt0242998",
+      "nconst": "nm0279720",
+      "correction_id": 164,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Noel Fisher",
+      "tconst": "tt0309593",
+      "nconst": "nm0279720",
+      "correction_id": 165,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Raekwon",
+      "tconst": "tt0306047",
+      "nconst": "nm6665844",
+      "correction_id": 166,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Ray Park",
+      "tconst": "tt0162661",
+      "nconst": "nm0661917",
+      "correction_id": 167,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Rebecca Frayn",
+      "tconst": "tt0314331",
+      "nconst": "nm0292451",
+      "correction_id": 168,
+      "profession_flag": "primary IMDb profession(s) ['director', 'producer', 'writer'] don't include actor/actress -- still possible (e.g. a cameo), review before confirming"
+    },
+    {
+      "mentioned_name": "Robert LaSardo",
+      "tconst": "tt0339135",
+      "nconst": "nm0489436",
+      "correction_id": 169,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Sarah Carter",
+      "tconst": "tt0309593",
+      "nconst": "nm0141931",
+      "correction_id": 170,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Sean Combs",
+      "tconst": "tt0285742",
+      "nconst": "nm0004835",
+      "correction_id": 171,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Valentin Ganev",
+      "tconst": "tt0339135",
+      "nconst": "nm0304282",
+      "correction_id": 172,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "William O'Leary",
+      "tconst": "tt0181852",
+      "nconst": "nm0641640",
+      "correction_id": 173,
+      "profession_flag": null
+    }
+  ],
+  "conflicts": [],
+  "reconciliation": {
+    "titles_in_scope": 25,
+    "title_pages_processed": 25,
+    "person_pages_reprocessed": 161,
+    "claims_inserted": 440,
+    "person_claims_readded": 166,
+    "death_events_inserted": 286,
+    "title_claims_unresolved_actor": 31,
+    "unresolved_mentions_recorded": 31
+  },
+  "before": {
+    "unresolved_mentions": 123,
+    "status_distribution": {
+      "incomplete_unresolved_people": 47,
+      "manual_review": 3
+    }
+  },
+  "after": {
+    "unresolved_mentions": 90,
+    "status_distribution": {
+      "complete": 11,
+      "incomplete_unresolved_people": 36,
+      "manual_review": 3
+    }
+  }
+}

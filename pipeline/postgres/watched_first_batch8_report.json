@@ -1,0 +1,213 @@
+{
+  "batch_label": "batch8",
+  "manifest_size": 50,
+  "wikidata_qids_available": 50,
+  "wikidata_cast_statements_persisted": 1015,
+  "candidate_matches_found": 26,
+  "conflicts_detected": 1,
+  "no_imdb_id_on_statement": 1,
+  "unique_identities_confirmed": 24,
+  "confirmed": [
+    {
+      "mentioned_name": "Arthur J. Nascarella",
+      "tconst": "tt0118887",
+      "nconst": "nm0621597",
+      "correction_id": 118,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Arthur J. Nascarella",
+      "tconst": "tt0120660",
+      "nconst": "nm0621597",
+      "correction_id": 119,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Barry Dennen",
+      "tconst": "tt0120338",
+      "nconst": "nm0219336",
+      "correction_id": 120,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Chris Durand",
+      "tconst": "tt0120694",
+      "nconst": "nm0243768",
+      "correction_id": 121,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Derek Mears",
+      "tconst": "tt0120912",
+      "nconst": "nm0575216",
+      "correction_id": 122,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Dorian Joe Clark",
+      "tconst": "tt0117826",
+      "nconst": "nm0163884",
+      "correction_id": 123,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Doug Hutchison",
+      "tconst": "tt0117913",
+      "nconst": "nm0006535",
+      "correction_id": 124,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Duane Martin",
+      "tconst": "tt0133751",
+      "nconst": "nm0552222",
+      "correction_id": 125,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Dwight Ewell",
+      "tconst": "tt0120655",
+      "nconst": "nm0263880",
+      "correction_id": 126,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Frank Welker",
+      "tconst": "tt0116629",
+      "nconst": "nm0919798",
+      "correction_id": 127,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Hanna R. Hall",
+      "tconst": "tt0159097",
+      "nconst": "nm0355632",
+      "correction_id": 128,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "J. Todd Anderson",
+      "tconst": "tt0116282",
+      "nconst": "nm0026824",
+      "correction_id": 129,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "John Sharian",
+      "tconst": "tt0120815",
+      "nconst": "nm0788767",
+      "correction_id": 130,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Kevin Cooney",
+      "tconst": "tt0116629",
+      "nconst": "nm0004668",
+      "correction_id": 131,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Marshall R. Teague",
+      "tconst": "tt0120591",
+      "nconst": "nm0853549",
+      "correction_id": 132,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Martin Hub",
+      "tconst": "tt0120338",
+      "nconst": "nm0399103",
+      "correction_id": 133,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Martin Hub",
+      "tconst": "tt0120815",
+      "nconst": "nm0399103",
+      "correction_id": 134,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Matt Hill",
+      "tconst": "tt0117826",
+      "nconst": "nm0384503",
+      "correction_id": 135,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Max Martini",
+      "tconst": "tt0120815",
+      "nconst": "nm0242882",
+      "correction_id": 136,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Mo Gallini",
+      "tconst": "tt0146675",
+      "nconst": "nm0302956",
+      "correction_id": 137,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Nectar Rose",
+      "tconst": "tt0116629",
+      "nconst": "nm0741592",
+      "correction_id": 138,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Renee Olstead",
+      "tconst": "tt0146675",
+      "nconst": "nm0648164",
+      "correction_id": 139,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Rolf Saxon",
+      "tconst": "tt0120815",
+      "nconst": "nm0768350",
+      "correction_id": 140,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Sergio Di Zio",
+      "tconst": "tt0144117",
+      "nconst": "nm0224391",
+      "correction_id": 141,
+      "profession_flag": null
+    }
+  ],
+  "conflicts": [
+    {
+      "mentioned_name": "Tom Dugan (II)",
+      "tconst": "tt0116514",
+      "nconsts": [
+        "nm0240836",
+        "nm0240838"
+      ]
+    }
+  ],
+  "reconciliation": {
+    "titles_in_scope": 16,
+    "title_pages_processed": 16,
+    "person_pages_reprocessed": 161,
+    "claims_inserted": 419,
+    "person_claims_readded": 165,
+    "death_events_inserted": 270,
+    "title_claims_unresolved_actor": 49,
+    "unresolved_mentions_recorded": 49
+  },
+  "before": {
+    "unresolved_mentions": 155,
+    "status_distribution": {
+      "incomplete_unresolved_people": 50
+    }
+  },
+  "after": {
+    "unresolved_mentions": 131,
+    "status_distribution": {
+      "complete": 6,
+      "incomplete_unresolved_people": 44
+    }
+  }
+}
