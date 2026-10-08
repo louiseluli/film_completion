@@ -131,12 +131,58 @@ def _unresolved_evidence_queue(cur, tconsts: list[str], limit: int) -> list[dict
     ]
 
 
+PINNED_IMDB_SNAPSHOT_ID = "2026-09-17"
+
+
+def _source_snapshots(cur) -> dict:
+    """The actual pinned dump(s) every Cinemorgue/identity figure below
+    is computed against -- shown so a viewer can tell "checked against
+    this snapshot" apart from "checked against the live website today".
+    Cinemorgue is a single offline MediaWiki dump; Wikidata/TMDB/DDD are
+    live-queried APIs with no single pinned dump, so only a Cinemorgue
+    snapshot date applies -- the other three report the IMDb snapshot
+    their identity resolution reads against instead."""
+    cur.execute(
+        "SELECT snapshot_id, downloaded_at, page_count FROM cinemorgue.source_snapshots "
+        "ORDER BY downloaded_at DESC LIMIT 1",
+    )
+    row = cur.fetchone()
+    cinemorgue = (
+        {"snapshot_id": row[0], "downloaded_at": row[1], "page_count": row[2]} if row else None
+    )
+    return {
+        "cinemorgue": cinemorgue,
+        "pinned_imdb_name_basics_snapshot_id": PINNED_IMDB_SNAPSHOT_ID,
+        "note": (
+            "Cinemorgue coverage below is checked against ONE pinned, offline snapshot of the site "
+            "(see 'cinemorgue' above), never the live website -- a title whose Cinemorgue processing "
+            "state is 'source_absent' means no matching page exists in THIS snapshot, not that the "
+            "current live Cinemorgue website has no article for it. Wikidata/TMDB/DDD below are live-"
+            "queried APIs with no single pinned dump of their own; identity resolution for all of them "
+            "reads against the pinned IMDb name.basics snapshot above."
+        ),
+    }
+
+
 def build_watched_cohort_progress(cur, *, unresolved_queue_limit: int = 200) -> dict:
     cur.execute("SELECT DISTINCT tconst FROM personal.watch_sessions")
     watched = [r[0] for r in cur.fetchall()]
 
     return {
         "watched_total": len(watched),
+        "source_snapshots": _source_snapshots(cur),
+        "concepts": {
+            "source_processing_finished": "processing_completion -- whether this title's own Cinemorgue "
+                "page (or a cast member's person page) was matched and run through the parser at all.",
+            "identities_resolved": "identity_resolution -- of the actor-name mentions Cinemorgue's own "
+                "page text contains, how many have a confirmed real-person identity versus still none.",
+            "enrichment_fields_populated": "sources -- whether TMDB/Wikidata/DDD enrichment actually "
+                "returned usable fields for this title (a successfully-processed EMPTY response, e.g. "
+                "TMDB 'detail_complete' with no overview, is a valid result, not missing data by itself).",
+            "deaths_and_endings_documented": "available_data / unresolved_evidence_queue -- whether an "
+                "actual death/survival claim or event has been recorded for this title's cast, and the "
+                "specific mentions still queued for manual review.",
+        },
         "sources": _tmdb_wikidata_ddd_counts(cur, watched),
         "processing_completion": _cinemorgue_counts(cur, watched),
         "identity_resolution": _identity_resolution_counts(cur, watched),
@@ -146,6 +192,8 @@ def build_watched_cohort_progress(cur, *, unresolved_queue_limit: int = 200) -> 
             "processing_completion='complete' means this title's own Cinemorgue page "
             "was matched and fully processed. It does NOT mean every character's death "
             "or ending is known -- see available_data and unresolved_evidence_queue for "
-            "what has actually been captured versus what remains open."
+            "what has actually been captured versus what remains open. These four concepts "
+            "(see 'concepts' above) are kept separate on purpose and must never be collapsed "
+            "into a single pass/fail 'done' flag."
         ),
     }

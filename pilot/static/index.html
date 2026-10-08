@@ -194,6 +194,16 @@
   </div>
 </div>
 
+<div class="section">
+  <h2>Watched-cohort progress</h2>
+  <div class="pool-note">Status of all watched titles across every enrichment source. Four separate questions,
+    never collapsed into one "done" flag: whether a source finished processing, whether cast identities are
+    resolved, whether enrichment fields actually came back populated, and whether character deaths/endings
+    are actually documented. Loads on demand since it scans the full watched cohort.</div>
+  <button class="secondary" id="cohort-progress-btn">Load cohort progress</button>
+  <div id="cohort-progress-results" style="margin-top:10px"></div>
+</div>
+
 <div id="standalone-films" class="section"></div>
 <div id="anchors" class="section"></div>
 
@@ -1688,6 +1698,85 @@ async function runRecommendations() {
 }
 
 document.getElementById('show-recs').addEventListener('click', runRecommendations);
+
+function fmtDist(dist) {
+  // dist: {bucket: count} -- rendered as tag chips, never a bare number
+  // list, so each bucket's name stays attached to its count.
+  return Object.entries(dist)
+    .filter(([k]) => k !== 'raw_coverage_state_film_vs_actor_page')
+    .map(([k, v]) => `<span class="tag">${escHtml(k.replace(/_/g, ' '))}: ${v}</span>`)
+    .join(' ');
+}
+
+async function renderCohortProgress() {
+  const el = document.getElementById('cohort-progress-results');
+  el.innerHTML = '<div class="loading">Loading cohort progress...</div>';
+  let d;
+  try {
+    d = await fetchJson('/api/cohort/watched-progress?unresolved_queue_limit=50');
+  } catch (e) {
+    el.innerHTML = `<div class="death-box">Could not load cohort progress: ${escHtml(e.message)} `
+      + `<button class="secondary" onclick="renderCohortProgress()">Retry</button></div>`;
+    return;
+  }
+
+  const snap = d.source_snapshots;
+  const cinemorgueSnap = snap.cinemorgue
+    ? `Cinemorgue snapshot <strong>${escHtml(snap.cinemorgue.snapshot_id)}</strong> `
+      + `(downloaded ${escHtml(snap.cinemorgue.downloaded_at)}, ${snap.cinemorgue.page_count ?? '?'} pages)`
+    : 'No Cinemorgue snapshot recorded';
+  let html = `<div class="pool-note"><strong>${d.watched_total} watched titles.</strong> ${cinemorgueSnap}. `
+    + `IMDb identity snapshot <strong>${escHtml(snap.pinned_imdb_name_basics_snapshot_id)}</strong>.</div>`;
+  html += `<div class="meta" style="margin-bottom:10px">${escHtml(snap.note)}</div>`;
+
+  html += `<div class="obs-list">`;
+
+  html += `<div class="obs-item"><div class="obs-head"><span><strong>Source processing finished</strong></span></div>`
+    + `<div class="meta">${escHtml(d.concepts.source_processing_finished)}</div>`
+    + `<div style="margin-top:4px">${fmtDist(d.processing_completion)}</div></div>`;
+
+  html += `<div class="obs-item"><div class="obs-head"><span><strong>Identities resolved</strong></span></div>`
+    + `<div class="meta">${escHtml(d.concepts.identities_resolved)}</div>`
+    + `<div style="margin-top:4px">`
+    + `<span class="tag">confirmed identity pairs: ${d.identity_resolution.confirmed_identity_pairs}</span> `
+    + `<span class="tag">unresolved mention pairs: ${d.identity_resolution.unresolved_mention_pairs}</span> `
+    + `<span class="tag">titles with any unresolved mention: ${d.identity_resolution.titles_with_unresolved_mentions}</span>`
+    + `</div></div>`;
+
+  html += `<div class="obs-item"><div class="obs-head"><span><strong>Enrichment fields populated</strong></span></div>`
+    + `<div class="meta">${escHtml(d.concepts.enrichment_fields_populated)}</div>`
+    + `<div style="margin-top:4px"><span class="tag src-tmdb">TMDB</span> ${fmtDist(d.sources.tmdb)}</div>`
+    + `<div style="margin-top:4px"><span class="tag src-wikidata">Wikidata</span> ${fmtDist(d.sources.wikidata)}</div>`
+    + `<div style="margin-top:4px"><span class="tag">DDD</span> ${fmtDist(d.sources.ddd)}</div></div>`;
+
+  html += `<div class="obs-item"><div class="obs-head"><span><strong>Character deaths/endings documented</strong></span></div>`
+    + `<div class="meta">${escHtml(d.concepts.deaths_and_endings_documented)}</div>`
+    + `<div style="margin-top:4px">`
+    + `<span class="tag">titles with any claim: ${d.available_data.titles_with_any_cinemorgue_claim}</span> `
+    + `<span class="tag">titles with any death event: ${d.available_data.titles_with_any_death_event}</span> `
+    + `<span class="badge conflict">disputed events pending review: ${d.available_data.disputed_events_pending_review}</span>`
+    + `</div></div>`;
+
+  html += `</div>`;
+
+  html += `<div class="pool-note" style="margin-top:10px">Unresolved-mentions queue (worst titles first, `
+    + `${d.unresolved_evidence_queue.length} of the full backlog shown):</div>`;
+  if (!d.unresolved_evidence_queue.length) {
+    html += `<div class="meta">No unresolved mentions in this slice.</div>`;
+  } else {
+    html += `<div class="obs-list">` + d.unresolved_evidence_queue.map(m => `
+      <div class="obs-item"><div class="obs-head"><span>
+        <strong onclick="renderStandaloneFilm('${escHtml(m.tconst)}')" style="cursor:pointer;color:var(--accent)">${escHtml(m.primary_title)}</strong>:
+        ${escHtml(m.mentioned_name)}${m.character_name ? ' as ' + escHtml(m.character_name) : ''}
+      </span><span class="meta">${m.title_unresolved_count} unresolved on this title</span></div></div>
+    `).join('') + `</div>`;
+  }
+
+  html += `<div class="meta" style="margin-top:10px">${escHtml(d.note)}</div>`;
+  el.innerHTML = html;
+}
+
+document.getElementById('cohort-progress-btn').addEventListener('click', renderCohortProgress);
 
 loadShortlist();
 </script>

@@ -4,6 +4,7 @@ from pilot.identity_review import confirm_identity, get_current_correction, undo
 from pilot.watched_cohort_progress import (
     _available_data_counts,
     _identity_resolution_counts,
+    _source_snapshots,
     build_watched_cohort_progress,
 )
 from tests.conftest import requires_pg
@@ -70,6 +71,18 @@ class TestIdentityResolutionCounts:
 
 
 @requires_pg
+class TestSourceSnapshots:
+    def test_reports_the_pinned_cinemorgue_snapshot_and_imdb_snapshot_id(self, pg_conn):
+        cur = pg_conn.cursor()
+        result = _source_snapshots(cur)
+        assert "pinned_imdb_name_basics_snapshot_id" in result
+        assert "note" in result and "source_absent" in result["note"]
+        # The fixture test DB may or may not have a seeded snapshot row,
+        # but the key must always be present either way.
+        assert "cinemorgue" in result
+
+
+@requires_pg
 class TestAvailableDataCounts:
     def test_counts_zero_for_titles_with_no_cinemorgue_data(self, pg_conn):
         cur = pg_conn.cursor()
@@ -84,8 +97,8 @@ class TestBuildWatchedCohortProgress:
     def test_shape_and_internal_consistency(self, pg_conn):
         cur = pg_conn.cursor()
         report = build_watched_cohort_progress(cur, unresolved_queue_limit=5)
-        for key in ("watched_total", "sources", "processing_completion", "identity_resolution", "available_data",
-                    "unresolved_evidence_queue", "note"):
+        for key in ("watched_total", "source_snapshots", "concepts", "sources", "processing_completion",
+                    "identity_resolution", "available_data", "unresolved_evidence_queue", "note"):
             assert key in report
         assert isinstance(report["watched_total"], int)
         status_counts = {
