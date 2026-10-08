@@ -1,6 +1,7 @@
 import pytest
 
 from pipeline.postgres.wikidata_cast_resolve import (
+    eligible_cast_statements_for_person,
     find_candidate_matches,
     persist_cast_statements,
     profession_review_flag,
@@ -222,6 +223,92 @@ class TestFindCandidateMatches:
             assert results[0].distinct_nconsts == {"nm_new"}
         finally:
             self._cleanup(cur, snapshot_id)
+
+    def test_deprecated_statement_is_never_used_as_evidence(self, pg_conn):
+        cur = pg_conn.cursor()
+        snapshot_id = self._seed_mention(cur, "Fixture Match Actor")
+        persist_cast_statements(
+            pg_conn, [_binding("Q1", "Q100", "Fixture Match Actor", imdb_id="nm0000001",
+                                rank="http://wikiba.se/ontology#DeprecatedRank")],
+            {"Q1": TCONST}, "pytest-batch",
+        )
+        pg_conn.commit()
+        try:
+            assert find_candidate_matches(cur, [TCONST]) == []
+        finally:
+            self._cleanup(cur, snapshot_id)
+
+    def test_same_wikidata_person_with_two_imdb_ids_is_excluded_not_guessed(self, pg_conn):
+        # The real production bug this round fixed: Wikidata's Q320167
+        # ("Raekwon") carries P345 statements for BOTH the actual
+        # rapper (nm0706095) and an unrelated person (nm6665844) at the
+        # SAME retrieval -- the old DISTINCT ON query silently picked
+        # whichever row Postgres returned first (batch 9 confirmed the
+        # wrong one as a result). This must now be excluded entirely,
+        # not resolved to either value.
+        cur = pg_conn.cursor()
+        snapshot_id = self._seed_mention(cur, "Fixture Match Actor")
+        persist_cast_statements(pg_conn, [
+            _binding("Q1", "Q100", "Fixture Match Actor", imdb_id="nm0000001"),
+            _binding("Q1", "Q100", "Fixture Match Actor", imdb_id="nm0000002"),
+        ], {"Q1": TCONST}, "pytest-batch")
+        pg_conn.commit()
+        try:
+            assert find_candidate_matches(cur, [TCONST]) == []
+        finally:
+            self._cleanup(cur, snapshot_id)
+
+
+@requires_pg
+class TestEligibleCastStatementsForPerson:
+    def _cleanup(self, cur):
+        cur.execute("DELETE FROM enrichment.wikidata_cast_statements WHERE tconst=%s", (TCONST,))
+        cur.connection.commit()
+
+    def test_returns_eligible_statement_for_this_nconst(self, pg_conn):
+        cur = pg_conn.cursor()
+        persist_cast_statements(
+            pg_conn, [_binding("Q1", "Q100", "Fixture Actor", imdb_id="nm0000001")], {"Q1": TCONST}, "pytest-batch",
+        )
+        pg_conn.commit()
+        try:
+            result = eligible_cast_statements_for_person(cur, "nm0000001")
+            assert len(result) == 1
+            assert result[0]["tconst"] == TCONST
+        finally:
+            self._cleanup(cur)
+
+    def test_conflicting_identifier_mapping_excludes_both_nconsts(self, pg_conn):
+        cur = pg_conn.cursor()
+        persist_cast_statements(pg_conn, [
+            _binding("Q1", "Q100", "Fixture Actor", imdb_id="nm0000001"),
+            _binding("Q1", "Q100", "Fixture Actor", imdb_id="nm0000002"),
+        ], {"Q1": TCONST}, "pytest-batch")
+        pg_conn.commit()
+        try:
+            # Neither nconst is eligible -- the whole Q100 group is
+            # excluded for carrying two different IMDb-ID statements.
+            assert eligible_cast_statements_for_person(cur, "nm0000001") == []
+            assert eligible_cast_statements_for_person(cur, "nm0000002") == []
+        finally:
+            self._cleanup(cur)
+
+    def test_deprecated_statement_is_not_eligible(self, pg_conn):
+        cur = pg_conn.cursor()
+        persist_cast_statements(
+            pg_conn, [_binding("Q1", "Q100", "Fixture Actor", imdb_id="nm0000001",
+                                rank="http://wikiba.se/ontology#DeprecatedRank")],
+            {"Q1": TCONST}, "pytest-batch",
+        )
+        pg_conn.commit()
+        try:
+            assert eligible_cast_statements_for_person(cur, "nm0000001") == []
+        finally:
+            self._cleanup(cur)
+
+    def test_unknown_nconst_returns_empty(self, pg_conn):
+        cur = pg_conn.cursor()
+        assert eligible_cast_statements_for_person(cur, "nm_does_not_exist") == []
 
 
 class TestProfessionReviewFlag:

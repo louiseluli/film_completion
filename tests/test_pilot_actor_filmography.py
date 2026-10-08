@@ -4,10 +4,12 @@ from pilot.actor_filmography import classify_event, classify_film_outcome, filte
 from tests.conftest import requires_pg
 
 
-def _event(canonical_outcome, finality, certainty="confirmed", death_depiction=None, character_name="Someone"):
+def _event(canonical_outcome, finality, certainty="confirmed", death_depiction=None, character_name="Someone",
+            event_sequence=None):
     return {
         "character_name": character_name, "canonical_outcome": canonical_outcome, "finality": finality,
         "certainty": certainty, "presentation": None, "death_depiction": death_depiction,
+        "event_sequence": event_sequence,
     }
 
 
@@ -32,6 +34,48 @@ class TestClassifyEvent:
     def test_disputed_certainty_is_additive_not_exclusive(self):
         e = _event("dies", "permanent", certainty="disputed", death_depiction="permanent_death")
         assert classify_event(e) == {"documented_death", "conflicting_evidence"}
+
+    def test_apparent_death_is_not_documented_death(self):
+        # Real controller-flagged bug: apparent_death's certainty is
+        # only probable/possible -- it must never be labeled as an
+        # established, documented death.
+        e = _event("dies", "permanent", certainty="probable", death_depiction="apparent_death")
+        assert classify_event(e) == {"possible_death"}
+
+    def test_dream_or_vision_death_gets_its_own_tag_not_explicit_survival(self):
+        # Real production data: dream_or_vision_death rows can carry
+        # canonical_outcome='survives' (an explicit "survives in
+        # reality" statement alongside the vision). That must never be
+        # read as "no death depicted at all" -- a vision death WAS
+        # depicted.
+        e = _event("survives", "unknown", death_depiction="dream_or_vision_death")
+        assert classify_event(e) == {"dream_or_vision_death"}
+
+    def test_deleted_scene_death_gets_its_own_tag(self):
+        e = _event("not_applicable", "permanent", death_depiction="deleted_scene_death")
+        assert classify_event(e) == {"deleted_scene_death"}
+
+    def test_ambiguous_event_gets_its_own_tag(self):
+        e = _event("unresolved", "unknown", death_depiction="ambiguous_event")
+        assert classify_event(e) == {"ambiguous_event"}
+
+    def test_feigned_and_fabricated_death_are_kept_distinct(self):
+        feigned = _event("survives", "permanent", death_depiction="feigned_death")
+        fabricated = _event("survives", "permanent", death_depiction="fabricated_or_illusory_death")
+        assert classify_event(feigned) == {"feigned_death"}
+        assert classify_event(fabricated) == {"fabricated_death"}
+        assert classify_event(feigned) != classify_event(fabricated)
+
+    def test_missing_depiction_information_is_unclassified_not_checked_no_info(self):
+        # The real IndexError regression: an event with no recognized
+        # death_depiction and no survives signal must be visibly
+        # unresolved, never silently treated as "nothing to report".
+        e = _event("unresolved", "unknown", death_depiction=None)
+        assert classify_event(e) == {"unclassified_event"}
+
+    def test_unrecognized_future_depiction_value_is_unclassified(self):
+        e = _event("unresolved", "unknown", death_depiction="some_future_depiction_value_not_yet_known")
+        assert classify_event(e) == {"unclassified_event"}
 
 
 class TestClassifyFilmOutcome:
@@ -98,6 +142,60 @@ class TestClassifyFilmOutcome:
         result = classify_film_outcome("complete", events)
         assert result["primary"] == "conflicting_evidence"
         assert "documented_death" in result["tags"]   # not hidden just because primary picked something else
+
+    def test_an_all_unclassified_event_set_does_not_crash(self):
+        # The real reproduced bug: next(..., sorted(all_tags)[0]) crashes
+        # with IndexError when every event's tag set ends up empty
+        # before the unclassified_event fallback existed. A single
+        # dream/vision-only event (real production shape) must not
+        # raise, and must surface as unclassified only if truly
+        # unrecognized -- here it IS recognized, so this also exercises
+        # that the depiction-mapped tag, not a crash, is what comes out.
+        events = [_event("unresolved", "permanent", death_depiction="dream_or_vision_death")]
+        result = classify_film_outcome("complete", events)
+        assert result["tags"] == ["dream_or_vision_death"]
+        assert result["primary"] == "dream_or_vision_death"
+
+    def test_truly_unclassifiable_event_does_not_crash_and_is_not_checked_no_info(self):
+        events = [_event("unresolved", "unknown", death_depiction=None)]
+        result = classify_film_outcome("complete", events)
+        assert result["tags"] == ["unclassified_event"]
+        assert result["primary"] == "unclassified_event"
+
+    def test_one_character_with_multiple_events_is_grouped_not_split(self):
+        # A character can have more than one recorded incident
+        # (cinemorgue.death_events.event_sequence exists for exactly
+        # this). Both events must be preserved under ONE per_character
+        # group for that character, ordered by event_sequence -- never
+        # by event_id / list position, which carry no chronological
+        # meaning.
+        events = [
+            _event("dies", "permanent", death_depiction="permanent_death", character_name="Zombie", event_sequence=2),
+            _event("survives", "reversed", death_depiction="temporary_or_reversed_death",
+                   character_name="Zombie", event_sequence=1),
+        ]
+        result = classify_film_outcome("complete", events)
+        assert len(result["per_character"]) == 1
+        group = result["per_character"][0]
+        assert group["character_name"] == "Zombie"
+        assert set(group["tags"]) == {"documented_death", "death_then_revival"}
+        assert len(group["events"]) == 2
+        # Sorted by event_sequence (1 before 2), not by list order (the
+        # permanent death was listed first above).
+        assert [e["event_sequence"] for e in group["events"]] == [1, 2]
+        # event_sequence=1 is itself a temporary_or_reversed_death, which is
+        # both a documented death AND a revival at once (see classify_event).
+        assert group["events"][0]["tags"] == ["death_then_revival", "documented_death"]
+        assert group["events"][1]["tags"] == ["documented_death"]
+
+    def test_events_with_no_character_name_stay_ungrouped(self):
+        events = [
+            _event("dies", "permanent", death_depiction="permanent_death", character_name=None),
+            _event("dies", "permanent", death_depiction="permanent_death", character_name=None),
+        ]
+        result = classify_film_outcome("complete", events)
+        assert len(result["per_character"]) == 2
+        assert all(g["character_name"] is None for g in result["per_character"])
 
 
 class TestFilterFilmography:

@@ -258,5 +258,16 @@
       "incomplete_unresolved_people": 36,
       "manual_review": 3
     }
+  },
+  "accounting_correction": {
+    "note": "This round's controller review correctly flagged that 'net claims / events' in the reconciliation block below (claims_inserted/death_events_inserted) are GROSS reconciliation writes -- populate_title_page_claims_for_titles does a full delete-and-reinsert of every claim/event for every reconciled title, so these counts include every regenerated row, not just newly acquired evidence. They are kept in the reconciliation block under their original names for an exact audit trail, but must be read as GROSS WRITES, never as a net evidence delta. A genuine per-evidence-identity net delta (newly acquired vs. regenerated-unchanged vs. reclassified) was NOT captured at the time this batch ran and is UNAVAILABLE after the fact -- the only metric whose net delta survives a destructive rebuild is unresolved_mentions (before/after counts over the untouched rest of the manifest provide an exact, not estimated, before/after for the reconciled titles too, since non-reconciled titles are provably untouched).",
+    "net_unresolved_mentions_removed": 33,
+    "explicit_identity_confirmations": 32,
+    "extra_resolutions_beyond_explicit_confirmations": 1,
+    "extra_resolutions_explanation": "3 pre-existing resolved cinemorgue.person_identity_candidates rows were in this batch's reconciled scope and had never been applied before this batch touched their titles (Tetsuro Shimaguchi/tt0266697/nm1532998, Walter Von Huene/tt0181852/nm0902467, Keram Malicki-Sanchez/tt0175526/nm0539537 -- all evidence_type='unique_knownfor_match', checked_at=2026-09-26, an earlier unrelated session), the same Hector-Mercado-style bystander pattern explained for batch 6. Only 1 of these 3 plausibly accounts for the net reduction; the other 2 were most likely already absent from cinemorgue.unresolved_mentions before this batch ran (e.g. already resolved by an earlier, unrelated process) and so applying them was a no-op for the mention count. Which exact one of the 3 (or whether it was a 4th case via resolve_actor_name()'s other tiers) is not reconstructable for the same destructive-rebuild reason as batch 7.",
+    "gross_writes_relabeled": {
+      "claims_inserted_is_gross_not_net": 440,
+      "death_events_inserted_is_gross_not_net": 286
+    }
   }
 }

@@ -69,6 +69,58 @@ def select_manifest(cur, size: int) -> list[dict]:
     ]
 
 
+def _evidence_snapshot(cur, tconsts: list[str]) -> dict[tuple, dict]:
+    """A stable-identity snapshot of cinemorgue.death_events for exactly
+    these tconsts, keyed by (nconst, tconst, character_name) -- NOT by
+    event_id, which is regenerated (a new, different id) every time
+    populate_title_page_claims_for_titles does its full delete-and-
+    reinsert rebuild. Comparing two of these snapshots (taken right
+    before and right after a reconciliation call) is what lets
+    _diff_evidence tell a genuinely NEW fact apart from the SAME fact
+    simply being rewritten under a new row id -- the distinction the
+    gross claims_inserted/death_events_inserted counts can't make."""
+    if not tconsts:
+        return {}
+    cur.execute(
+        "SELECT nconst, tconst, character_name, death_depiction, finality, certainty, canonical_outcome "
+        "FROM cinemorgue.death_events WHERE tconst = ANY(%s) AND nconst IS NOT NULL",
+        (tconsts,),
+    )
+    return {
+        (nconst, tconst, character_name): {
+            "death_depiction": depiction, "finality": finality, "certainty": certainty,
+            "canonical_outcome": canonical_outcome,
+        }
+        for nconst, tconst, character_name, depiction, finality, certainty, canonical_outcome in cur.fetchall()
+    }
+
+
+def _diff_evidence(before: dict[tuple, dict], after: dict[tuple, dict]) -> dict:
+    """Gross writes (claims_inserted/death_events_inserted elsewhere in
+    this report) count every regenerated row; this counts actual
+    change in the stable-identity evidence set instead -- newly
+    acquired facts, facts whose classification changed, and facts that
+    were simply rewritten unchanged (gross write, zero net effect)."""
+    before_keys, after_keys = set(before), set(after)
+    newly_acquired = sorted(after_keys - before_keys)
+    no_longer_present = sorted(before_keys - after_keys)
+    changed = sorted(k for k in (before_keys & after_keys) if before[k] != after[k])
+    return {
+        "net_evidence_delta": len(after_keys) - len(before_keys),
+        "newly_acquired_evidence_count": len(newly_acquired),
+        "newly_acquired_evidence": [
+            {"nconst": n, "tconst": t, "character_name": c} for n, t, c in newly_acquired
+        ],
+        "no_longer_present_count": len(no_longer_present),
+        "changed_classification_count": len(changed),
+        "changed_classifications": [
+            {"nconst": n, "tconst": t, "character_name": c, "before": before[(n, t, c)], "after": after[(n, t, c)]}
+            for n, t, c in changed
+        ],
+        "rewritten_unchanged_count": len(before_keys & after_keys) - len(changed),
+    }
+
+
 def before_state(cur, tconsts: list[str]) -> dict:
     cur.execute(
         "SELECT COUNT(DISTINCT (um.mentioned_name, tm.tconst)) FROM cinemorgue.unresolved_mentions um "
@@ -142,7 +194,10 @@ def run_batch(conn, batch_label: str, size: int = 50) -> dict:
         })
 
     recon_tconsts = sorted({c["tconst"] for c in confirmed})
+    evidence_before = _evidence_snapshot(cur, recon_tconsts)
     diff = apply_reconciliation(conn, recon_tconsts) if recon_tconsts else None
+    evidence_after = _evidence_snapshot(cur, recon_tconsts)
+    evidence_diff = _diff_evidence(evidence_before, evidence_after)
 
     after = before_state(cur, tconsts)
 
@@ -153,8 +208,10 @@ def run_batch(conn, batch_label: str, size: int = 50) -> dict:
         "no_imdb_id_on_statement": len(no_imdb_id),
         "unique_identities_confirmed": len(confirmed), "confirmed": confirmed,
         "conflicts": conflicts,
-        "reconciliation": diff["reconcile_report"] if diff else None,
+        "reconciliation_gross_writes": diff["reconcile_report"] if diff else None,
+        "evidence_net_diff": evidence_diff,
         "before": before, "after": after,
+        "net_unresolved_mentions_removed": before["unresolved_mentions"] - after["unresolved_mentions"],
     }
     with open(os.path.join(MANIFEST_DIR, f"watched_first_{batch_label}_manifest.json"), "w") as f:
         json.dump(manifest, f, indent=2)

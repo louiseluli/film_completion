@@ -2,7 +2,13 @@ import json
 
 import pytest
 
-from pipeline.postgres.run_watched_first_batch import _previously_processed_tconsts, before_state, select_manifest
+from pipeline.postgres.run_watched_first_batch import (
+    _diff_evidence,
+    _evidence_snapshot,
+    _previously_processed_tconsts,
+    before_state,
+    select_manifest,
+)
 from tests.conftest import requires_pg
 
 
@@ -77,3 +83,50 @@ class TestBeforeState:
         result = before_state(cur, [])
         assert result["unresolved_mentions"] == 0
         assert result["status_distribution"] == {}
+
+
+class TestDiffEvidence:
+    """Unit tests against hand-built snapshots -- no DB needed. These
+    exercise the actual bug point 2 was raised against: claims_inserted/
+    death_events_inserted are gross rewrite counts (every row in scope
+    gets deleted and reinserted on every reconciliation pass), so a
+    real net delta has to be computed from a stable identity key
+    (nconst, tconst, character_name), never from row counts or ids."""
+
+    def test_a_brand_new_fact_counts_as_newly_acquired(self):
+        before = {}
+        after = {("nm1", "tt1", "Guard"): {"death_depiction": "permanent_death", "finality": "permanent",
+                                            "certainty": "confirmed", "canonical_outcome": "dies"}}
+        diff = _diff_evidence(before, after)
+        assert diff["net_evidence_delta"] == 1
+        assert diff["newly_acquired_evidence_count"] == 1
+        assert diff["changed_classification_count"] == 0
+
+    def test_an_unchanged_fact_rewritten_by_the_rebuild_is_not_newly_acquired(self):
+        fact = {"death_depiction": "permanent_death", "finality": "permanent",
+                 "certainty": "confirmed", "canonical_outcome": "dies"}
+        before = {("nm1", "tt1", "Guard"): dict(fact)}
+        after = {("nm1", "tt1", "Guard"): dict(fact)}
+        diff = _diff_evidence(before, after)
+        assert diff["net_evidence_delta"] == 0
+        assert diff["newly_acquired_evidence_count"] == 0
+        assert diff["changed_classification_count"] == 0
+        assert diff["rewritten_unchanged_count"] == 1
+
+    def test_a_reclassified_fact_is_counted_separately_from_newly_acquired(self):
+        before = {("nm1", "tt1", "Guard"): {"death_depiction": "apparent_death", "finality": "permanent",
+                                             "certainty": "possible", "canonical_outcome": "dies"}}
+        after = {("nm1", "tt1", "Guard"): {"death_depiction": "permanent_death", "finality": "permanent",
+                                            "certainty": "confirmed", "canonical_outcome": "dies"}}
+        diff = _diff_evidence(before, after)
+        assert diff["net_evidence_delta"] == 0
+        assert diff["newly_acquired_evidence_count"] == 0
+        assert diff["changed_classification_count"] == 1
+        assert diff["changed_classifications"][0]["nconst"] == "nm1"
+
+    @requires_pg
+    def test_evidence_snapshot_reads_real_death_events_for_the_given_tconsts(self, pg_conn):
+        cur = pg_conn.cursor()
+        assert _evidence_snapshot(cur, []) == {}
+        result = _evidence_snapshot(cur, ["tt9000099"])
+        assert isinstance(result, dict)

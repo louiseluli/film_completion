@@ -907,6 +907,11 @@ def api_person_filmography(
             outcome_state=outcome_state,
         )
         return {
-            "nconst": nconst, "primary_name": row[0], "total_films": len(films), "returned": len(filtered),
+            "nconst": nconst, "primary_name": row[0], "label": "catalogued filmography",
+            "caveat": "IMDb title.principals alone is not an exhaustive cast list -- this set also includes "
+                      "confirmed identity-review resolutions and identifier-verified Wikidata cast statements, "
+                      "each labeled with its own source, but a film with none of these three can still be "
+                      "missing from here even if the actor was genuinely in it.",
+            "total_films": len(films), "returned": len(filtered),
             "outcome_labels": OUTCOME_LABELS, "films": filtered,
         }

@@ -125,6 +125,89 @@ def persist_cast_statements(conn, bindings: list[dict], tconst_by_qid: dict[str,
     return len(rows)
 
 
+_STATEMENT_COLUMNS = ("tconst", "person_qid", "person_label", "nconst", "character_label", "statement_rank", "retrieved_at")
+
+
+def _dedupe_and_validate_statements(rows: list[dict]) -> list[dict]:
+    """The single eligibility rule shared by find_candidate_matches
+    (identity resolution) and actor_filmography.get_actor_filmography
+    (filmography membership) -- previously each had its own ad hoc
+    'most recent fetch per (tconst, person_qid)' query with no rank or
+    conflict check at all, which is exactly how a real production bug
+    slipped through: Wikidata's Q320167 ("Raekwon") carries P345
+    statements for BOTH the actual rapper (nm0706095) and an unrelated
+    person (nm6665844) at the SAME retrieval, and the old `DISTINCT ON`
+    query silently picked whichever one Postgres happened to return
+    first -- batch 9 confirmed the wrong one as a result (correction_id
+    166, since corrected).
+
+    `rows` must already be restricted to statement_rank != 'deprecated'
+    by the caller's own WHERE clause (a deprecated rank is Wikidata's
+    own retraction signal -- it stays visible in the data but is no
+    longer asserted, so it must never be treated as valid evidence).
+    This groups the remaining rows by (tconst, person_qid), keeps only
+    the most recent retrieved_at within each group, and DROPS the
+    whole group -- never guesses one -- if that latest retrieval
+    carries more than one distinct non-null nconst for the same
+    Wikidata person. That is an invalid/conflicting identifier mapping
+    on Wikidata's own side, not something this pipeline is in a
+    position to adjudicate."""
+    groups: dict[tuple, list[dict]] = defaultdict(list)
+    for r in rows:
+        groups[(r["tconst"], r["person_qid"])].append(r)
+    eligible = []
+    for members in groups.values():
+        latest = max(m["retrieved_at"] for m in members)
+        latest_members = [m for m in members if m["retrieved_at"] == latest]
+        distinct_nconsts = {m["nconst"] for m in latest_members if m["nconst"]}
+        if len(distinct_nconsts) > 1:
+            continue
+        eligible.append(latest_members[0])
+    return eligible
+
+
+def eligible_cast_statements_for_titles(cur, tconsts: list[str]) -> dict[str, list[dict]]:
+    """Every Wikidata cast statement eligible to be used as evidence
+    for these titles, keyed by tconst -- see
+    _dedupe_and_validate_statements for the eligibility rule."""
+    cur.execute(
+        "SELECT tconst, person_qid, person_label, nconst, character_label, statement_rank, retrieved_at "
+        "FROM enrichment.wikidata_cast_statements WHERE tconst = ANY(%s) AND statement_rank != 'deprecated'",
+        (tconsts,),
+    )
+    rows = [dict(zip(_STATEMENT_COLUMNS, row, strict=True)) for row in cur.fetchall()]
+    by_tconst: dict[str, list[dict]] = defaultdict(list)
+    for r in _dedupe_and_validate_statements(rows):
+        by_tconst[r["tconst"]].append(r)
+    return by_tconst
+
+
+def eligible_cast_statements_for_person(cur, nconst: str) -> list[dict]:
+    """Every Wikidata cast statement eligible to be used as filmography
+    evidence for this exact nconst. Looks up the FULL (tconst,
+    person_qid) groups this nconst appears in first -- never filters
+    by nconst up front -- so a conflicting second nconst on the same
+    Wikidata person is actually seen and the group correctly excluded,
+    rather than silently invisible because it doesn't match the WHERE
+    clause. See _dedupe_and_validate_statements for the shared rule."""
+    cur.execute(
+        "SELECT DISTINCT tconst, person_qid FROM enrichment.wikidata_cast_statements WHERE nconst = %s", (nconst,),
+    )
+    pairs = cur.fetchall()
+    if not pairs:
+        return []
+    tconsts = sorted({t for t, _ in pairs})
+    person_qids = sorted({q for _, q in pairs})
+    cur.execute(
+        "SELECT tconst, person_qid, person_label, nconst, character_label, statement_rank, retrieved_at "
+        "FROM enrichment.wikidata_cast_statements WHERE tconst = ANY(%s) AND person_qid = ANY(%s) "
+        "AND statement_rank != 'deprecated'",
+        (tconsts, person_qids),
+    )
+    rows = [dict(zip(_STATEMENT_COLUMNS, row, strict=True)) for row in cur.fetchall()]
+    return [r for r in _dedupe_and_validate_statements(rows) if r["nconst"] == nconst]
+
+
 @dataclass
 class CastMatchCandidate:
     mentioned_name: str
@@ -136,8 +219,8 @@ class CastMatchCandidate:
 
 
 def find_candidate_matches(cur, tconsts: list[str]) -> list[CastMatchCandidate]:
-    """Cross-references PERSISTED enrichment.wikidata_cast_statements
-    (most recent fetch per (tconst, person_qid)) against currently-
+    """Cross-references ELIGIBLE, PERSISTED enrichment.wikidata_cast_statements
+    (see eligible_cast_statements_for_titles) against currently-
     unresolved Cinemorgue mentions for an explicit tconst list --
     reads only what's already on record, never fetches live. Returns
     EVERY match found, including conflicts and statements with no
@@ -153,19 +236,7 @@ def find_candidate_matches(cur, tconsts: list[str]) -> list[CastMatchCandidate]:
     if not unresolved:
         return []
 
-    cur.execute("""
-        SELECT DISTINCT ON (tconst, person_qid)
-               tconst, person_qid, person_label, nconst, character_label, statement_rank
-        FROM enrichment.wikidata_cast_statements
-        WHERE tconst = ANY(%s)
-        ORDER BY tconst, person_qid, retrieved_at DESC
-    """, (tconsts,))
-    by_tconst: dict[str, list[dict]] = defaultdict(list)
-    for tconst, person_qid, person_label, nconst, character_label, statement_rank in cur.fetchall():
-        by_tconst[tconst].append({
-            "person_qid": person_qid, "person_label": person_label, "nconst": nconst,
-            "character_label": character_label, "statement_rank": statement_rank,
-        })
+    by_tconst = eligible_cast_statements_for_titles(cur, tconsts)
 
     results = []
     for mentioned_name, tconst in unresolved:

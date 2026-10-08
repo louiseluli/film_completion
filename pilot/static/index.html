@@ -386,7 +386,14 @@ const NARRATIVE_ROLE_LABELS = { protagonist: 'Protagonist', supporting: 'Support
 const CINEMORGUE_TAG_LABELS = {
   documented_death: 'documented death',
   death_then_revival: 'revived after a documented death (not evidence of survival at the ending)',
+  possible_death: 'possible/apparent death (not confirmed as an actual death)',
+  ambiguous_event: 'ambiguous event (fate explicitly unclear)',
+  feigned_death: 'feigned death (staged by the character; not an actual death)',
+  fabricated_death: 'fabricated death (staged by another party; not an actual death)',
+  dream_or_vision_death: 'dream/vision death (outside the main story)',
+  deleted_scene_death: 'deleted-scene death (not in the released story)',
   explicit_survival: 'explicit survival evidence',
+  unclassified_event: 'unclassified -- evidence recorded, outcome not yet resolved',
   checked_no_death_info: 'checked -- no death information',
   not_checked: 'not checked',
   unresolved_identity: 'unresolved identity',
@@ -1357,8 +1364,8 @@ async function renderActorPage(nconst) {
   }
 
   const filmoId = 'filmo-' + nconst;
-  html += `<div class="pool-note" style="margin-top:10px">Films currently linked to this person in the imported catalog -- IMDb title.principals credits, confirmed identity-review resolutions, and identifier-verified Wikidata cast statements, each labeled with its source. Never requires a documented death to appear.</div>`;
-  html += `<button class="secondary" onclick="toggleActorFilmography('${escHtml(nconst)}','${filmoId}')">Show full filmography</button>`;
+  html += `<div class="pool-note" style="margin-top:10px">Catalogued filmography -- IMDb title.principals credits, confirmed identity-review resolutions, and identifier-verified Wikidata cast statements, each labeled with its source. Never requires a documented death to appear. IMDb principals alone is not an exhaustive cast list -- a film with none of these three sources can still be missing even if the actor was genuinely in it.</div>`;
+  html += `<button class="secondary" onclick="toggleActorFilmography('${escHtml(nconst)}','${filmoId}')">Show catalogued filmography</button>`;
   html += `<div id="${filmoId}" style="display:none;margin-top:8px"></div>`;
 
   html += `<button class="secondary" style="margin-top:10px" onclick="this.closest('.anchor-block').remove()">Close</button>`;
@@ -1430,10 +1437,16 @@ async function runActorFilmography(nconst, filmoId) {
           // AND death_then_revival at once) -- every applicable tag is
           // shown, not just the single 'outcome_primary' pick.
           const factLabels = f.outcome_tags.map(t => escHtml(data.outcome_labels[t] || t)).join('; ');
+          // f.events is a list of per-character GROUPS (one actor can
+          // play one character across multiple recorded incidents --
+          // each group's own .events holds every individual incident,
+          // never collapsed into one).
           const perCharacter = (f.events || []).length > 1
-            ? '<div class="meta">' + f.events.map(ev =>
-                `${escHtml(ev.character_name || '(unnamed)')}: ${ev.tags.map(t => escHtml(data.outcome_labels[t] || t)).join('; ')}`
-              ).join(' | ') + '</div>'
+            ? '<div class="meta">' + f.events.map(group => {
+                const incidents = group.events.length > 1 ? ` (${group.events.length} recorded incidents)` : '';
+                return `${escHtml(group.character_name || '(unnamed)')}: `
+                  + `${group.tags.map(t => escHtml(data.outcome_labels[t] || t)).join('; ')}${incidents}`;
+              }).join(' | ') + '</div>'
             : '';
           return `<div class="obs-item">
             <div class="obs-head"><span><strong onclick="renderStandaloneFilm('${escHtml(f.tconst)}')" style="cursor:pointer;color:var(--accent)">${escHtml(f.primary_title)} (${f.start_year || '?'})</strong> ${watchedTag} ${provenanceTags}</span></div>

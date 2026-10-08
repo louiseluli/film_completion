@@ -372,7 +372,7 @@ class TestActorFilmographyFilters:
             pg.goto(base_url + "/", wait_until="networkidle")
             pg.evaluate("renderActorPage('nm9000001')")
             pg.wait_for_timeout(600)
-            pg.click("button:has-text('Show full filmography')")
+            pg.click("button:has-text('Show catalogued filmography')")
             pg.wait_for_timeout(600)
 
             results_text = pg.inner_text("div[id^='filmo-'][id$='-results']")

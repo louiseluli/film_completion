@@ -209,5 +209,16 @@
       "complete": 6,
       "incomplete_unresolved_people": 44
     }
+  },
+  "accounting_correction": {
+    "note": "This round's controller review correctly flagged that 'net claims / events' in the reconciliation block below (claims_inserted/death_events_inserted) are GROSS reconciliation writes -- populate_title_page_claims_for_titles does a full delete-and-reinsert of every claim/event for every reconciled title, so these counts include every regenerated row, not just newly acquired evidence. They are kept in the reconciliation block under their original names for an exact audit trail, but must be read as GROSS WRITES, never as a net evidence delta. A genuine per-evidence-identity net delta (newly acquired vs. regenerated-unchanged vs. reclassified) was NOT captured at the time this batch ran and is UNAVAILABLE after the fact -- the only metric whose net delta survives a destructive rebuild is unresolved_mentions (before/after counts over the untouched rest of the manifest provide an exact, not estimated, before/after for the reconciled titles too, since non-reconciled titles are provably untouched).",
+    "net_unresolved_mentions_removed": 24,
+    "explicit_identity_confirmations": 24,
+    "extra_resolutions_beyond_explicit_confirmations": 0,
+    "extra_resolutions_explanation": "none -- net reduction equals explicit confirmations exactly.",
+    "gross_writes_relabeled": {
+      "claims_inserted_is_gross_not_net": 419,
+      "death_events_inserted_is_gross_not_net": 270
+    }
   }
 }

@@ -146,5 +146,16 @@
       "incomplete_unresolved_people": 41,
       "manual_review": 3
     }
+  },
+  "accounting_correction": {
+    "note": "This round's controller review correctly flagged that 'net claims / events' in the reconciliation block below (claims_inserted/death_events_inserted) are GROSS reconciliation writes -- populate_title_page_claims_for_titles does a full delete-and-reinsert of every claim/event for every reconciled title, so these counts include every regenerated row, not just newly acquired evidence. They are kept in the reconciliation block under their original names for an exact audit trail, but must be read as GROSS WRITES, never as a net evidence delta. A genuine per-evidence-identity net delta (newly acquired vs. regenerated-unchanged vs. reclassified) was NOT captured at the time this batch ran and is UNAVAILABLE after the fact -- the only metric whose net delta survives a destructive rebuild is unresolved_mentions (before/after counts over the untouched rest of the manifest provide an exact, not estimated, before/after for the reconciled titles too, since non-reconciled titles are provably untouched).",
+    "net_unresolved_mentions_removed": 17,
+    "explicit_identity_confirmations": 16,
+    "extra_resolutions_beyond_explicit_confirmations": 1,
+    "extra_resolutions_explanation": "no matching pre-existing resolved cinemorgue.person_identity_candidates row found in scope -- most likely resolved via resolve_actor_name()'s OWN other tiers (reusing an already-resolved person page's identity, or an exact core.persons.primary_name match) during the full reconciliation rebuild, independent of the Wikidata-sourced confirmations. The specific (mentioned_name, tconst) pair is not reconstructable: cinemorgue.unresolved_mentions is destructively deleted and reinserted per reconciliation pass (populate_title_page_claims_for_titles), so the pre-rebuild row no longer exists to identify.",
+    "gross_writes_relabeled": {
+      "claims_inserted_is_gross_not_net": 221,
+      "death_events_inserted_is_gross_not_net": 132
+    }
   }
 }
