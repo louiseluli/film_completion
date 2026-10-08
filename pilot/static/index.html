@@ -188,6 +188,7 @@
   <h2>Shortlist (choose up to ~6 anchors)</h2>
   <div class="pool-note">12 watched titles spanning decade, genre, director, and enrichment coverage. Six are preselected below using a fixed, deterministic rule (first items in diversity order) -- this is not a guess at preference.</div>
   <div id="shortlist" class="cards"><div class="loading">Loading shortlist...</div></div>
+  <div class="pool-note" id="shortlist-msg" style="margin-top:8px"></div>
   <div style="margin-top: 12px;">
     <button id="show-recs">Show recommendations for selected anchors</button>
   </div>
@@ -206,8 +207,61 @@
 </template>
 
 <script>
+const MAX_ANCHORS = 6;
 const state = { shortlist: null, selected: new Set(), reactions: {}, poolStatus: 'unwatched', includeUnreleased: false };
-document.getElementById('include-unreleased-box').addEventListener('change', (e) => { state.includeUnreleased = e.target.checked; });
+
+// Every piece of text below that came from the database or an API
+// response (titles, names, explanations, notes, character names, user
+// input echoed back) goes through this before landing in innerHTML --
+// a title or sourced field containing HTML-like markup must render as
+// inert text, never executable markup.
+function escHtml(s) {
+  if (s === null || s === undefined) return '';
+  return String(s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+// For values placed inside an href -- escHtml alone does not make a
+// `javascript:` URL safe. Only http(s) URLs render as a real link;
+// anything else renders as inert escaped text by the caller instead.
+function safeHref(url) {
+  try {
+    const u = new URL(url, window.location.href);
+    return (u.protocol === 'http:' || u.protocol === 'https:') ? u.href : null;
+  } catch { return null; }
+}
+
+// A single generation counter guards every async recommendation run.
+// Any in-flight fetch/await that resumes after a NEWER run has started
+// checks its own captured generation against the current one and
+// bails out instead of mutating stale or removed DOM -- this is what
+// makes overlapping runs (a second click, or a pool-control change,
+// before the first finishes) safe instead of racing or crashing.
+let runGeneration = 0;
+
+async function fetchJson(url, options) {
+  // Thin wrapper every fetch in this page goes through: non-2xx and
+  // non-JSON responses become a thrown Error with a readable message
+  // instead of silently producing `undefined` fields that crash a
+  // `.map`/`.join` deeper in a render function.
+  let res;
+  try {
+    res = await fetch(url, options);
+  } catch (e) {
+    throw new Error('Network error -- could not reach the server.');
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* non-JSON body, data stays null */ }
+  if (!res.ok) {
+    throw new Error((data && data.detail) ? data.detail : `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+document.getElementById('include-unreleased-box').addEventListener('change', (e) => {
+  state.includeUnreleased = e.target.checked;
+  if (state.selected.size > 0) runRecommendations();
+});
 
 const POOL_BANNER_TEXT = {
   unwatched: 'Candidate pool: Unwatched. Recommendations below are films you have NOT watched, ranked by similarity to each anchor.',
@@ -221,15 +275,34 @@ function updatePoolBanner() {
 updatePoolBanner();
 
 document.querySelectorAll('input[name="pool-status"]').forEach(el => {
-  el.addEventListener('change', () => { state.poolStatus = el.value; updatePoolBanner(); });
+  el.addEventListener('change', () => {
+    state.poolStatus = el.value; updatePoolBanner();
+    if (state.selected.size > 0) runRecommendations();
+  });
 });
 
 async function loadShortlist() {
-  const res = await fetch('/api/shortlist');
-  const data = await res.json();
+  const el = document.getElementById('shortlist');
+  el.innerHTML = '<div class="loading">Loading shortlist...</div>';
+  let data;
+  try {
+    data = await fetchJson('/api/shortlist');
+  } catch (e) {
+    el.innerHTML = `<div class="death-box">Could not load the shortlist: ${escHtml(e.message)} `
+      + `<button class="secondary" onclick="loadShortlist()">Retry</button></div>`;
+    return;
+  }
   state.shortlist = data;
   state.selected = new Set(data.preselected_tconsts);
   renderShortlist();
+}
+
+function updateSelectionCountUI() {
+  const el = document.getElementById('shortlist-msg');
+  if (!el) return;
+  el.textContent = state.selected.size === 0
+    ? `0 / ${MAX_ANCHORS} selected -- pick at least one anchor.`
+    : `${state.selected.size} / ${MAX_ANCHORS} selected.`;
 }
 
 function renderShortlist() {
@@ -243,15 +316,27 @@ function renderShortlist() {
     const cb = tpl.querySelector('input');
     cb.checked = checked;
     cb.addEventListener('change', () => {
-      if (cb.checked) state.selected.add(film.tconst); else state.selected.delete(film.tconst);
+      if (cb.checked) {
+        if (state.selected.size >= MAX_ANCHORS) {
+          cb.checked = false;
+          const msgEl = document.getElementById('shortlist-msg');
+          if (msgEl) msgEl.textContent = `You can select up to ${MAX_ANCHORS} anchors -- deselect one first.`;
+          return;
+        }
+        state.selected.add(film.tconst);
+      } else {
+        state.selected.delete(film.tconst);
+      }
       card.classList.toggle('preselected', cb.checked);
+      updateSelectionCountUI();
     });
     tpl.querySelector('.t').textContent = film.primary_title;
     tpl.querySelector('.y').textContent = (film.start_year || '?') + (film.directors.length ? ' -- ' + film.directors.join(', ') : '');
-    tpl.querySelector('.genres').innerHTML = film.genres.map(g => `<span class="tag">${g}</span>`).join('');
+    tpl.querySelector('.genres').innerHTML = film.genres.map(g => `<span class="tag">${escHtml(g)}</span>`).join('');
     tpl.querySelector('.cov').textContent = 'enrichment coverage: ' + film.coverage_level;
     el.appendChild(tpl);
   }
+  updateSelectionCountUI();
 }
 
 function fmtScore(s) { return s === null || s === undefined ? '<span class="na">n/a</span>' : s.toFixed(3); }
@@ -269,12 +354,12 @@ function renderCinemorgue(tconst, cm, slotId) {
     not_checked: 'never checked',
   }[cm.status] || cm.status;
   const revealId = 'cm-' + slotId;
-  let html = `<div class="cinemorgue"><strong>Cinemorgue:</strong> ${statusLabel}`;
+  let html = `<div class="cinemorgue"><strong>Cinemorgue:</strong> ${escHtml(statusLabel)}`;
   if (cm.death_data_available) {
-    html += ` <button class="secondary reveal-btn" onclick="revealDeaths('${tconst}', '${revealId}')">Reveal death details</button>`;
+    html += ` <button class="secondary reveal-btn" onclick="revealDeaths('${escHtml(tconst)}', '${revealId}')">Reveal death details</button>`;
     html += `<div id="${revealId}" style="display:none"></div>`;
   } else {
-    html += ` <span class="na">(death info unavailable: ${cm.unavailable_reason || 'unknown'})</span>`;
+    html += ` <span class="na">(death info unavailable: ${escHtml(cm.unavailable_reason || 'unknown')})</span>`;
   }
   html += ` <button class="secondary reveal-btn" onclick="toggleObsEditor('${tconst}', '${slotId}')">Add or correct death information</button>`;
   html += `</div>`;
@@ -301,8 +386,17 @@ async function toggleCharacterEditor(tconst, slotId) {
 
 async function renderCharacterEditor(tconst, slotId) {
   const el = document.getElementById(`char-editor-${slotId}`);
-  const res = await fetch(`/api/title/${tconst}/characters`);
-  const data = await res.json();
+  if (!el) return;
+  el.innerHTML = '<div class="loading">Loading...</div>';
+  let data;
+  try {
+    data = await fetchJson(`/api/title/${encodeURIComponent(tconst)}/characters`);
+  } catch (e) {
+    el.innerHTML = `<div class="death-box">Could not load characters: ${escHtml(e.message)} `
+      + `<button class="secondary" onclick="renderCharacterEditor('${escHtml(tconst)}','${escHtml(slotId)}')">Retry</button></div>`;
+    return;
+  }
+  if (!document.getElementById(`char-editor-${slotId}`)) return;
   const review = data.protagonist_set_review;
 
   let html = `<div class="row" style="margin-bottom:8px">`
@@ -310,12 +404,12 @@ async function renderCharacterEditor(tconst, slotId) {
     + `Protagonist set reviewed as complete (identifying one protagonist alone never implies this)</label></div>`;
 
   html += data.characters.map(c => {
-    const portrayedBy = c.portrayals.map(p => p.actor_name + (p.is_resolved ? '' : ' (unresolved)')).join(', ') || 'no portrayal linked yet';
+    const portrayedBy = c.portrayals.map(p => escHtml(p.actor_name) + (p.is_resolved ? '' : ' (unresolved)')).join(', ') || 'no portrayal linked yet';
     const a = c.current_assessment;
     const advId = `char-adv-${slotId}-${c.character_id}`;
     return `<div class="obs-item">
-      <div class="obs-head"><strong>${c.name}</strong><span class="meta">played by ${portrayedBy}</span></div>
-      ${a ? `<div class="meta">Current: ${NARRATIVE_ROLE_LABELS[a.narrative_role]||a.narrative_role} -- ${ENDING_STATE_LABELS[a.ending_state]||a.ending_state}${a.review_status==='disputed'?' <span class="badge conflict">disputed</span>':''}</div>` : '<div class="meta">Not yet assessed.</div>'}
+      <div class="obs-head"><strong>${escHtml(c.name)}</strong><span class="meta">played by ${portrayedBy}</span></div>
+      ${a ? `<div class="meta">Current: ${escHtml(NARRATIVE_ROLE_LABELS[a.narrative_role]||a.narrative_role)} -- ${escHtml(ENDING_STATE_LABELS[a.ending_state]||a.ending_state)}${a.review_status==='disputed'?' <span class="badge conflict">disputed</span>':''}</div>` : '<div class="meta">Not yet assessed.</div>'}
       <div class="row">
         <select id="role-${slotId}-${c.character_id}">
           ${['protagonist','supporting','unresolved'].map(r => `<option value="${r}" ${a && a.narrative_role===r?'selected':''}>${NARRATIVE_ROLE_LABELS[r]}</option>`).join('')}
@@ -324,13 +418,13 @@ async function renderCharacterEditor(tconst, slotId) {
           ${['alive','dead','unclear','not_reviewed'].map(s => `<option value="${s}" ${a && a.ending_state===s?'selected':''}>${ENDING_STATE_LABELS[s]}</option>`).join('')}
         </select>
         <button class="secondary" style="padding:2px 8px;font-size:0.72rem" onclick="document.getElementById('${advId}').open = !document.getElementById('${advId}').open">Advanced</button>
-        <button style="padding:4px 10px;font-size:0.78rem" onclick="submitAssessment('${tconst}','${slotId}',${c.character_id},${a ? a.assessment_id : 'null'})">Save</button>
+        <button style="padding:4px 10px;font-size:0.78rem" onclick="submitAssessment('${escHtml(tconst)}','${escHtml(slotId)}',${c.character_id},${a ? a.assessment_id : 'null'})">Save</button>
       </div>
       <details id="${advId}">
         <summary style="display:none"></summary>
         <div class="row">
-          <input type="text" id="evidence-${slotId}-${c.character_id}" placeholder="Evidence (what happens on screen)" value="${a && a.evidence ? a.evidence.replace(/"/g,'&quot;') : ''}" style="min-width:260px">
-          <input type="text" id="source-${slotId}-${c.character_id}" placeholder="Source" value="${a && a.source ? a.source.replace(/"/g,'&quot;') : ''}">
+          <input type="text" id="evidence-${slotId}-${c.character_id}" placeholder="Evidence (what happens on screen)" value="${a && a.evidence ? escHtml(a.evidence) : ''}" style="min-width:260px">
+          <input type="text" id="source-${slotId}-${c.character_id}" placeholder="Source" value="${a && a.source ? escHtml(a.source) : ''}">
           <select id="reviewstatus-${slotId}-${c.character_id}">
             ${['unreviewed','reviewed','disputed'].map(s => `<option value="${s}" ${a && a.review_status===s?'selected':''}>${s}</option>`).join('')}
           </select>
@@ -350,37 +444,58 @@ async function renderCharacterEditor(tconst, slotId) {
 
   el.innerHTML = html;
   document.getElementById(`protag-review-${slotId}`).addEventListener('change', async (e) => {
-    await fetch(`/api/title/${tconst}/protagonist-review`, {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({is_complete: e.target.checked}),
-    });
+    try {
+      await fetchJson(`/api/title/${encodeURIComponent(tconst)}/protagonist-review`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({is_complete: e.target.checked}),
+      });
+    } catch (err) {
+      const msgEl = document.getElementById(`char-editor-msg-${slotId}`);
+      if (msgEl) msgEl.textContent = 'Could not save: ' + err.message;
+    }
   });
 }
 
 async function searchCharacterActor(tconst, slotId) {
   const q = document.getElementById(`new-char-actor-q-${slotId}`).value.trim();
   if (!q) return;
-  const res = await fetch(`/api/title/${tconst}/actors?q=${encodeURIComponent(q)}`);
-  const data = await res.json();
   const sel = document.getElementById(`new-char-actor-${slotId}`);
+  let data;
+  try {
+    data = await fetchJson(`/api/title/${encodeURIComponent(tconst)}/actors?q=${encodeURIComponent(q)}`);
+  } catch (e) {
+    const msgEl = document.getElementById(`char-editor-msg-${slotId}`);
+    if (msgEl) msgEl.textContent = 'Actor search failed: ' + e.message;
+    return;
+  }
+  if (!sel) return;
   sel.innerHTML = '<option value="">(no portrayal yet)</option>' + data.results.map(p =>
-    `<option value="${p.nconst}">${p.primary_name}${p.is_cast_member ? ' (' + p.category + ')' : ''}</option>`
+    `<option value="${escHtml(p.nconst)}">${escHtml(p.primary_name)}${p.is_cast_member ? ' (' + escHtml(p.category) + ')' : ''}</option>`
   ).join('');
 }
 
 async function addCharacter(tconst, slotId) {
   const name = document.getElementById(`new-char-name-${slotId}`).value.trim();
   const msgEl = document.getElementById(`char-editor-msg-${slotId}`);
-  if (!name) { msgEl.textContent = 'Character name is required.'; return; }
-  const res = await fetch(`/api/title/${tconst}/characters`, {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name}),
-  });
-  const data = await res.json();
+  if (!name) { if (msgEl) msgEl.textContent = 'Character name is required.'; return; }
+  let data;
+  try {
+    data = await fetchJson(`/api/title/${encodeURIComponent(tconst)}/characters`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name}),
+    });
+  } catch (e) {
+    if (msgEl) msgEl.textContent = 'Could not save: ' + e.message;
+    return;
+  }
   const actorNconst = document.getElementById(`new-char-actor-${slotId}`).value;
   if (actorNconst) {
-    await fetch(`/api/characters/${data.character_id}/portrayals`, {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({nconst: actorNconst}),
-    });
+    try {
+      await fetchJson(`/api/characters/${data.character_id}/portrayals`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({nconst: actorNconst}),
+      });
+    } catch (e) {
+      if (msgEl) msgEl.textContent = 'Character saved, but linking the actor failed: ' + e.message;
+    }
   }
   await renderCharacterEditor(tconst, slotId);
 }
@@ -391,16 +506,17 @@ async function submitAssessment(tconst, slotId, characterId, supersedesId) {
   const evidence = document.getElementById(`evidence-${slotId}-${characterId}`).value || null;
   const source = document.getElementById(`source-${slotId}-${characterId}`).value || null;
   const reviewStatus = document.getElementById(`reviewstatus-${slotId}-${characterId}`).value;
-  const res = await fetch(`/api/characters/${characterId}/assessments`, {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({
-      narrative_role: role, ending_state: ending, evidence, source,
-      review_status: reviewStatus, supersedes_assessment_id: supersedesId,
-    }),
-  });
-  if (!res.ok) {
-    const err = await res.json();
-    document.getElementById(`char-editor-msg-${slotId}`).textContent = err.detail;
+  try {
+    await fetchJson(`/api/characters/${characterId}/assessments`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        narrative_role: role, ending_state: ending, evidence, source,
+        review_status: reviewStatus, supersedes_assessment_id: supersedesId,
+      }),
+    });
+  } catch (e) {
+    const msgEl = document.getElementById(`char-editor-msg-${slotId}`);
+    if (msgEl) msgEl.textContent = e.message;
     return;
   }
   await renderCharacterEditor(tconst, slotId);
@@ -408,6 +524,7 @@ async function submitAssessment(tconst, slotId, characterId, supersedesId) {
 
 async function toggleIdentityReview(tconst, slotId) {
   const el = document.getElementById(`identity-review-${slotId}`);
+  if (!el) return;
   if (el.style.display === 'block') { el.style.display = 'none'; return; }
   el.style.display = 'block';
   await renderIdentityReview(tconst, slotId);
@@ -415,36 +532,52 @@ async function toggleIdentityReview(tconst, slotId) {
 
 async function renderIdentityReview(tconst, slotId) {
   const el = document.getElementById(`identity-review-${slotId}`);
+  if (!el) return;
   el.innerHTML = '<div class="loading">Loading...</div>';
-  const res = await fetch(`/api/title/${tconst}/identity-review`);
-  const data = await res.json();
+  let data;
+  try {
+    data = await fetchJson(`/api/title/${encodeURIComponent(tconst)}/identity-review`);
+  } catch (e) {
+    el.innerHTML = `<div class="death-box">Could not load identity review: ${escHtml(e.message)} `
+      + `<button class="secondary" onclick="renderIdentityReview('${escHtml(tconst)}','${escHtml(slotId)}')">Retry</button></div>`;
+    return;
+  }
+  if (!document.getElementById(`identity-review-${slotId}`)) return;
 
   if (!data.mentions.length) {
     el.innerHTML = '<div class="meta">No unresolved Cinemorgue actor mentions for this film.</div>';
     return;
   }
 
-  const esc = (s) => (s || '').replace(/"/g, '&quot;').replace(/'/g, "\\'");
-  let html = `<div class="pool-note">Mentions Cinemorgue's own death page couldn't automatically match to this film's cast. Confirming here records a durable decision, kept separate from death/survival facts, with full revision history.</div>`;
+  let html = `<div class="pool-note">Mentions Cinemorgue's own death page couldn't automatically match to this film's cast. Confirming here records a durable decision, kept separate from death/survival facts, with full revision history. A confirmed identity still needs reconciliation applied below before it becomes an actual claim/event.</div>`;
+  html += `<div class="row"><button class="secondary" onclick="reconcileIdentityTitle('${escHtml(tconst)}','${escHtml(slotId)}')">Apply reconciliation for this title now</button>`
+        + `<span class="meta" id="identity-reconcile-msg-${slotId}"></span></div>`;
   html += data.mentions.map(m => {
     const rowId = `${slotId}-${m.mention_id}`;
     const candidate = m.candidate;
     const current = m.current_correction;
+    // Four distinct states, never conflated: no review yet: an
+    // automated-only candidate (or none); reviewed and explicitly left
+    // unresolved; confirmed but not yet reconciled into a claim/event
+    // (pending); there is no "applied" state shown here at all --
+    // once reconciliation actually resolves a mention it stops
+    // appearing in this list entirely (see reconciliation_status in
+    // pilot/identity_review.py).
     let status = '';
     if (current) {
       status = current.resolution === 'confirmed'
-        ? `<span class="badge">confirmed: ${esc(current.nconst)}</span> <button class="secondary" style="padding:1px 6px;font-size:0.7rem" onclick="undoIdentityCorrection('${tconst}','${slotId}',${current.correction_id})">Undo</button>`
-        : `<span class="badge">left unresolved</span> <button class="secondary" style="padding:1px 6px;font-size:0.7rem" onclick="undoIdentityCorrection('${tconst}','${slotId}',${current.correction_id})">Undo</button>`;
+        ? `<span class="badge">confirmed: ${escHtml(current.nconst)} -- reconciliation pending</span> <button class="secondary" style="padding:1px 6px;font-size:0.7rem" onclick="undoIdentityCorrection('${escHtml(tconst)}','${escHtml(slotId)}',${current.correction_id})">Undo</button>`
+        : `<span class="badge">research performed -- left unresolved</span> <button class="secondary" style="padding:1px 6px;font-size:0.7rem" onclick="undoIdentityCorrection('${escHtml(tconst)}','${escHtml(slotId)}',${current.correction_id})">Undo</button>`;
     } else if (candidate) {
-      status = `<span class="meta">automated candidate: ${candidate.nconst || '(none)'} -- ${candidate.evidence_type}${candidate.candidate_count > 1 ? ', ambiguous (' + candidate.candidate_count + ')' : ''}</span>`;
+      status = `<span class="meta">automated candidate: ${escHtml(candidate.nconst || '(none)')} -- ${escHtml(candidate.evidence_type)}${candidate.candidate_count > 1 ? ', ambiguous (' + candidate.candidate_count + ')' : ''}</span>`;
     } else {
       status = '<span class="meta">not yet reviewed</span>';
     }
     return `<div class="obs-item" id="identity-row-${rowId}">
-      <div class="obs-head"><strong>"${esc(m.mentioned_name)}"</strong>${m.character_name ? ' <span class="meta">[' + esc(m.character_name) + ']</span>' : ''}</div>
+      <div class="obs-head"><strong>"${escHtml(m.mentioned_name)}"</strong>${m.character_name ? ' <span class="meta">[' + escHtml(m.character_name) + ']</span>' : ''}</div>
       <div class="meta">${status}</div>
       <div class="row">
-        <button class="secondary" style="padding:2px 8px;font-size:0.72rem" onclick="expandIdentityMention('${tconst}','${slotId}',${m.mention_id})">Review film/actor page excerpts</button>
+        <button class="secondary" style="padding:2px 8px;font-size:0.72rem" onclick="expandIdentityMention('${escHtml(tconst)}','${escHtml(slotId)}',${m.mention_id})">Review film/actor page excerpts</button>
       </div>
       <div id="identity-detail-${rowId}"></div>
     </div>`;
@@ -452,32 +585,69 @@ async function renderIdentityReview(tconst, slotId) {
   el.innerHTML = html;
 }
 
+async function reconcileIdentityTitle(tconst, slotId) {
+  const msgEl = document.getElementById(`identity-reconcile-msg-${slotId}`);
+  if (msgEl) msgEl.textContent = ' Applying...';
+  try {
+    const diff = await fetchJson(`/api/identity-review/title/${encodeURIComponent(tconst)}/reconcile`, { method: 'POST' });
+    if (msgEl) {
+      const before = diff.before.claims[tconst] || 0, after = diff.after.claims[tconst] || 0;
+      msgEl.textContent = ` Applied -- claims ${before} -> ${after}.`;
+    }
+  } catch (e) {
+    if (msgEl) msgEl.textContent = ' Could not apply: ' + e.message;
+  }
+  await renderIdentityReview(tconst, slotId);
+}
+
 async function expandIdentityMention(tconst, slotId, mentionId) {
   const rowId = `${slotId}-${mentionId}`;
   const detailEl = document.getElementById(`identity-detail-${rowId}`);
+  if (!detailEl) return;
   if (detailEl.dataset.open === '1') { detailEl.innerHTML = ''; detailEl.dataset.open = '0'; return; }
   detailEl.dataset.open = '1';
   detailEl.innerHTML = '<div class="loading">Loading...</div>';
-  const res = await fetch(`/api/identity-review/mention/${mentionId}`);
-  const d = await res.json();
-  const esc = (s) => (s || '').replace(/"/g, '&quot;');
-
-  let html = `<div class="meta">Film-page excerpt: ${d.film_page_excerpt ? '"...' + esc(d.film_page_excerpt) + '..."' : '(not found)'}</div>`;
-  html += `<div class="meta">Actor-page excerpt: ${d.actor_page_found ? (d.actor_page_excerpt ? '"...' + esc(d.actor_page_excerpt) + '..."' : '(page found, name not located in it)') : '(no Cinemorgue person page for this name)'}</div>`;
-  if (d.candidate) {
-    html += `<div class="meta">Automated candidate: ${d.candidate.nconst ? esc(d.candidate.primary_name) + ' (' + d.candidate.nconst + ')' : '(none)'} -- ${d.candidate.evidence_type}</div>`;
+  let d;
+  try {
+    d = await fetchJson(`/api/identity-review/mention/${mentionId}`);
+  } catch (e) {
+    detailEl.innerHTML = `<div class="death-box">Could not load: ${escHtml(e.message)}</div>`;
+    return;
   }
+  if (!document.getElementById(`identity-detail-${rowId}`)) return;
+
+  let html = `<div class="meta">Film-page excerpt: ${d.film_page_excerpt ? '"...' + escHtml(d.film_page_excerpt) + '..."' : '(not found)'}</div>`;
+  const redirectNote = d.actor_page_redirected_from
+    ? ` <span class="meta">(followed a Cinemorgue redirect: "${escHtml(d.actor_page_redirected_from)}" -> "${escHtml(d.actor_page_title)}")</span>` : '';
+  html += `<div class="meta">Actor-page excerpt: ${d.actor_page_found ? (d.actor_page_excerpt ? '"...' + escHtml(d.actor_page_excerpt) + '..."' : '(page found, name not located in it)') : '(no Cinemorgue person page under this exact name or its redirects)'}${redirectNote}</div>`;
+  if (d.candidate) {
+    html += `<div class="meta">Automated candidate: ${d.candidate.nconst ? escHtml(d.candidate.primary_name) + ' (' + escHtml(d.candidate.nconst) + ')' : '(none)'} -- ${escHtml(d.candidate.evidence_type)}</div>`;
+  }
+  html += `<div class="row"><strong style="font-size:0.8rem">Option 1: this film's own cast/crew (core.persons)</strong></div>`;
   html += `<div class="row">
     <input type="text" id="identity-actor-q-${rowId}" placeholder="Search actor by name...">
-    <button class="secondary" onclick="searchIdentityActor('${tconst}','${rowId}')">Find</button>
+    <button class="secondary" onclick="searchIdentityActor('${escHtml(tconst)}','${rowId}')">Find</button>
     <select id="identity-actor-${rowId}"><option value="">(no selection)</option></select>
   </div>
   <div class="row">
+    <button onclick="confirmIdentityMention('${escHtml(tconst)}','${escHtml(slotId)}',${mentionId},'${rowId}')">Confirm identity</button>
+  </div>
+  <div class="row" style="margin-top:8px"><strong style="font-size:0.8rem">Option 2: search the full pinned IMDb catalog (reaches people with no title.principals credit for this film)</strong></div>
+  <div class="row">
+    <input type="text" id="identity-imdb-q-${rowId}" placeholder="Search full IMDb catalog by name..." value="${escHtml(d.mentioned_name)}">
+    <button class="secondary" onclick="searchImdbCatalog('${escHtml(tconst)}','${escHtml(slotId)}','${rowId}',${mentionId})">Search full catalog</button>
+  </div>
+  <div id="identity-imdb-results-${rowId}"></div>
+  <div class="row" style="margin-top:8px">
+    <input type="text" id="identity-nconst-q-${rowId}" placeholder="...or enter a verified nconst directly (e.g. nm0000123)">
+    <button class="secondary" onclick="inspectImdbNconst('${escHtml(tconst)}','${escHtml(slotId)}','${rowId}',${mentionId})">Inspect</button>
+  </div>
+  <div id="identity-nconst-result-${rowId}"></div>
+  <div class="row" style="margin-top:8px">
     <input type="text" id="identity-note-${rowId}" placeholder="Note (optional)">
   </div>
   <div class="row">
-    <button onclick="confirmIdentityMention('${tconst}','${slotId}',${mentionId},'${rowId}')">Confirm identity</button>
-    <button class="secondary" onclick="leaveIdentityMentionUnresolved('${tconst}','${slotId}',${mentionId},'${rowId}')">Leave unresolved</button>
+    <button class="secondary" onclick="leaveIdentityMentionUnresolved('${escHtml(tconst)}','${escHtml(slotId)}',${mentionId},'${rowId}')">Leave unresolved</button>
   </div>
   <div class="meta" id="identity-msg-${rowId}"></div>`;
   detailEl.innerHTML = html;
@@ -486,36 +656,116 @@ async function expandIdentityMention(tconst, slotId, mentionId) {
 async function searchIdentityActor(tconst, rowId) {
   const q = document.getElementById(`identity-actor-q-${rowId}`).value.trim();
   if (!q) return;
-  const res = await fetch(`/api/title/${tconst}/actors?q=${encodeURIComponent(q)}`);
-  const data = await res.json();
   const sel = document.getElementById(`identity-actor-${rowId}`);
+  let data;
+  try {
+    data = await fetchJson(`/api/title/${encodeURIComponent(tconst)}/actors?q=${encodeURIComponent(q)}`);
+  } catch (e) {
+    const msgEl = document.getElementById(`identity-msg-${rowId}`);
+    if (msgEl) msgEl.textContent = 'Search failed: ' + e.message;
+    return;
+  }
+  if (!sel) return;
   sel.innerHTML = '<option value="">(no selection)</option>' + data.results.map(p =>
-    `<option value="${p.nconst}">${p.primary_name}${p.is_cast_member ? ' (' + p.category + ')' : ''}</option>`
+    `<option value="${escHtml(p.nconst)}">${escHtml(p.primary_name)}${p.is_cast_member ? ' (' + escHtml(p.category) + ')' : ''}</option>`
   ).join('');
+}
+
+async function searchImdbCatalog(tconst, slotId, rowId, mentionId) {
+  const q = document.getElementById(`identity-imdb-q-${rowId}`).value.trim();
+  const resultsEl = document.getElementById(`identity-imdb-results-${rowId}`);
+  if (!q || !resultsEl) return;
+  resultsEl.innerHTML = '<div class="loading">Searching the full IMDb catalog...</div>';
+  let data;
+  try {
+    data = await fetchJson(`/api/identity-review/search-imdb-persons?name=${encodeURIComponent(q)}`);
+  } catch (e) {
+    resultsEl.innerHTML = `<div class="death-box">Search failed: ${escHtml(e.message)}</div>`;
+    return;
+  }
+  if (!data.candidates.length) {
+    resultsEl.innerHTML = '<div class="meta">No candidates in the full pinned IMDb catalog under this name or its base name (disambiguation suffix stripped).</div>';
+    return;
+  }
+  const suffixNote = data.candidates[0].matched_via === 'base_name_disambiguation_suffix_stripped'
+    ? '<div class="meta">No exact match -- these matched the NAME WITH ANY "(II)"-style disambiguation suffix REMOVED. The suffix alone never tells you which of these is correct; use birth year, profession, and known-for titles.</div>' : '';
+  resultsEl.innerHTML = suffixNote + data.candidates.map(c => {
+    const years = c.birth_year ? ` (${c.birth_year}${c.death_year ? '-' + c.death_year : ''})` : '';
+    return `<div class="actor-row" style="cursor:default">`
+      + `<strong>${escHtml(c.primary_name)}</strong>${years} -- ${escHtml(c.nconst)} `
+      + `<span class="meta">(${escHtml(c.professions.join(', ') || 'profession unknown')}, ${c.known_for_titles.length} known-for titles)</span> `
+      + `<button class="secondary" style="padding:1px 6px;font-size:0.7rem" onclick="importAndConfirmIdentity('${escHtml(tconst)}','${escHtml(slotId)}','${rowId}',${mentionId},'${escHtml(c.nconst)}')">Import &amp; confirm</button>`
+      + `</div>`;
+  }).join('');
+}
+
+async function inspectImdbNconst(tconst, slotId, rowId, mentionId) {
+  const nconst = document.getElementById(`identity-nconst-q-${rowId}`).value.trim();
+  const resultEl = document.getElementById(`identity-nconst-result-${rowId}`);
+  if (!nconst || !resultEl) return;
+  resultEl.innerHTML = '<div class="loading">Looking up...</div>';
+  let d;
+  try {
+    d = await fetchJson(`/api/identity-review/imdb-person/${encodeURIComponent(nconst)}`);
+  } catch (e) {
+    resultEl.innerHTML = `<div class="death-box">${escHtml(e.message)}</div>`;
+    return;
+  }
+  const years = d.birth_year ? ` (${d.birth_year}${d.death_year ? '-' + d.death_year : ''})` : '';
+  resultEl.innerHTML = `<div class="actor-row" style="cursor:default"><strong>${escHtml(d.primary_name)}</strong>${years} -- ${escHtml(d.nconst)} `
+    + `<span class="meta">(${escHtml(d.professions.join(', ') || 'profession unknown')}${d.already_in_core_persons ? ', already in this database' : ''})</span> `
+    + `<button class="secondary" style="padding:1px 6px;font-size:0.7rem" onclick="importAndConfirmIdentity('${escHtml(tconst)}','${escHtml(slotId)}','${rowId}',${mentionId},'${escHtml(d.nconst)}')">Import &amp; confirm</button></div>`;
+}
+
+async function importAndConfirmIdentity(tconst, slotId, rowId, mentionId, nconst) {
+  const noteEl = document.getElementById(`identity-note-${rowId}`);
+  const msgEl = document.getElementById(`identity-msg-${rowId}`);
+  const note = noteEl ? (noteEl.value || null) : null;
+  try {
+    await fetchJson(`/api/identity-review/mention/${mentionId}/import-and-confirm`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({nconst, note}),
+    });
+  } catch (e) {
+    if (msgEl) msgEl.textContent = e.message;
+    return;
+  }
+  await renderIdentityReview(tconst, slotId);
 }
 
 async function confirmIdentityMention(tconst, slotId, mentionId, rowId) {
   const nconst = document.getElementById(`identity-actor-${rowId}`).value;
   const note = document.getElementById(`identity-note-${rowId}`).value || null;
   const msgEl = document.getElementById(`identity-msg-${rowId}`);
-  if (!nconst) { msgEl.textContent = 'Select an actor first.'; return; }
-  const res = await fetch(`/api/identity-review/mention/${mentionId}/confirm`, {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({nconst, note}),
-  });
-  if (!res.ok) { msgEl.textContent = (await res.json()).detail; return; }
+  if (!nconst) { if (msgEl) msgEl.textContent = 'Select an actor first.'; return; }
+  try {
+    await fetchJson(`/api/identity-review/mention/${mentionId}/confirm`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({nconst, note}),
+    });
+  } catch (e) {
+    if (msgEl) msgEl.textContent = e.message;
+    return;
+  }
   await renderIdentityReview(tconst, slotId);
 }
 
 async function leaveIdentityMentionUnresolved(tconst, slotId, mentionId, rowId) {
   const note = document.getElementById(`identity-note-${rowId}`).value || null;
-  await fetch(`/api/identity-review/mention/${mentionId}/leave-unresolved`, {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({note}),
-  });
+  try {
+    await fetchJson(`/api/identity-review/mention/${mentionId}/leave-unresolved`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({note}),
+    });
+  } catch (e) {
+    const msgEl = document.getElementById(`identity-msg-${rowId}`);
+    if (msgEl) msgEl.textContent = e.message;
+    return;
+  }
   await renderIdentityReview(tconst, slotId);
 }
 
 async function undoIdentityCorrection(tconst, slotId, correctionId) {
-  await fetch(`/api/identity-review/correction/${correctionId}/undo`, { method: 'POST' });
+  try {
+    await fetchJson(`/api/identity-review/correction/${correctionId}/undo`, { method: 'POST' });
+  } catch (e) { /* best-effort -- the UI just re-renders current state below either way */ }
   await renderIdentityReview(tconst, slotId);
 }
 
@@ -527,26 +777,34 @@ const NARRATIVE_LABELS = {
 
 async function toggleObsEditor(tconst, slotId, editingObs) {
   const el = document.getElementById(`obs-editor-${slotId}`);
+  if (!el) return;
   if (!editingObs && el.classList.contains('open')) {
     el.classList.remove('open');
     return;
   }
   el.classList.add('open');
   el.innerHTML = '<div class="loading">Loading...</div>';
-  const mentionsRes = await fetch(`/api/title/${tconst}/unresolved-mentions`);
-  const mentions = (await mentionsRes.json()).mentions;
+  let mentions;
+  try {
+    mentions = (await fetchJson(`/api/title/${encodeURIComponent(tconst)}/unresolved-mentions`)).mentions;
+  } catch (e) {
+    el.innerHTML = `<div class="death-box">Could not load unresolved mentions: ${escHtml(e.message)} `
+      + `<button class="secondary" onclick="toggleObsEditor('${escHtml(tconst)}','${escHtml(slotId)}', null)">Retry</button></div>`;
+    return;
+  }
+  if (!document.getElementById(`obs-editor-${slotId}`)) return;
 
   let html = `<div class="row"><strong>${editingObs ? 'Edit observation' : 'Add or correct death information'}</strong></div>`;
   html += `<input type="hidden" id="editing-id-${slotId}" value="${editingObs ? editingObs.observation_id : ''}">`;
   if (mentions.length) {
     html += `<div class="unresolved-mentions"><strong>Unresolved Cinemorgue mentions for this film</strong> -- click one to identify who it refers to:`;
     for (const m of mentions) {
-      html += `<div class="mention-row" onclick="pickUnresolvedMention('${slotId}', ${m.mention_id}, '${m.mentioned_name.replace(/'/g, "\\'")}')">`
-            + `"${m.mentioned_name}"${m.character_name ? ' [' + m.character_name + ']' : ''}</div>`;
+      html += `<div class="mention-row" onclick="pickUnresolvedMention('${escHtml(slotId)}', ${m.mention_id}, '${escHtml(m.mentioned_name).replace(/'/g, "\\'")}')">`
+            + `"${escHtml(m.mentioned_name)}"${m.character_name ? ' [' + escHtml(m.character_name) + ']' : ''}</div>`;
     }
     html += `</div>`;
   }
-  const esc = (s) => (s || '').replace(/"/g, '&quot;');
+  const esc = escHtml;
   const o = editingObs || {};
   html += `<div class="row">
     <input type="text" id="actor-search-${slotId}" placeholder="Search actor by name..." value="${esc(o.nconst ? (o.actor_name || '') : '')}">
@@ -607,21 +865,28 @@ function pickUnresolvedMention(slotId, mentionId, name) {
 }
 
 async function searchActorsForSlot(tconst, slotId, query) {
-  document.getElementById(`actor-search-${slotId}`).dataset.tconst = tconst;
-  if (!query) { document.getElementById(`actor-results-${slotId}`).innerHTML = ''; return; }
-  const res = await fetch(`/api/title/${tconst}/actors?q=${encodeURIComponent(query)}`);
-  const data = await res.json();
+  const searchInput = document.getElementById(`actor-search-${slotId}`);
+  if (searchInput) searchInput.dataset.tconst = tconst;
   const el = document.getElementById(`actor-results-${slotId}`);
+  if (!query) { if (el) el.innerHTML = ''; return; }
+  let data;
+  try {
+    data = await fetchJson(`/api/title/${encodeURIComponent(tconst)}/actors?q=${encodeURIComponent(query)}`);
+  } catch (e) {
+    if (el) el.innerHTML = `<div class="meta">Search failed: ${escHtml(e.message)}</div>`;
+    return;
+  }
+  if (!el) return;
   el.innerHTML = data.results.map(a =>
-    `<div class="actor-row ${a.is_cast_member ? 'cast' : ''}" onclick="chooseActor('${slotId}', '${a.nconst}', '${a.primary_name.replace(/'/g, "\\'")}')">`
-    + `${a.primary_name}${a.birth_year ? ' (' + a.birth_year + (a.death_year ? '-' + a.death_year : '') + ')' : ''}`
+    `<div class="actor-row ${a.is_cast_member ? 'cast' : ''}" onclick="chooseActor('${escHtml(slotId)}', '${escHtml(a.nconst)}', '${escHtml(a.primary_name).replace(/'/g, "\\'")}')">`
+    + `${escHtml(a.primary_name)}${a.birth_year ? ' (' + a.birth_year + (a.death_year ? '-' + a.death_year : '') + ')' : ''}`
     + `${a.is_cast_member ? ' -- cast member' : ''}</div>`
   ).join('');
 }
 
 function chooseActor(slotId, nconst, name) {
   document.getElementById(`chosen-nconst-${slotId}`).value = nconst;
-  document.getElementById(`chosen-actor-${slotId}`).innerHTML = `<span class="chosen-actor">${name}</span>`;
+  document.getElementById(`chosen-actor-${slotId}`).innerHTML = `<span class="chosen-actor">${escHtml(name)}</span>`;
   document.getElementById(`actor-results-${slotId}`).innerHTML = '';
   document.getElementById(`actor-search-${slotId}`).value = name;
 }
@@ -645,12 +910,14 @@ async function submitObservation(tconst, slotId) {
     return;
   }
   const editingId = document.getElementById(`editing-id-${slotId}`)?.value;
-  const url = editingId ? `/api/observations/${editingId}` : `/api/title/${tconst}/observations`;
+  const url = editingId ? `/api/observations/${editingId}` : `/api/title/${encodeURIComponent(tconst)}/observations`;
   const method = editingId ? 'PUT' : 'POST';
-  const res = await fetch(url, {
-    method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
-  });
-  if (!res.ok) { alert('Could not save: ' + (await res.json()).detail); return; }
+  try {
+    await fetchJson(url, { method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
+  } catch (e) {
+    alert('Could not save: ' + e.message);
+    return;
+  }
   document.getElementById(`obs-editor-${slotId}`).classList.remove('open');
   await renderObservationsForSlot(tconst, slotId);
 }
@@ -660,34 +927,48 @@ function editObservationUi(tconst, slotId, obsJson) {
   toggleObsEditor(tconst, slotId, obs);
 }
 
-async function renderObservationsForSlot(tconst, slotId) {
-  const res = await fetch(`/api/title/${tconst}/observations`);
-  const data = await res.json();
+async function renderObservationsForSlot(tconst, slotId, stale) {
+  // `stale` is an optional () => bool passed by renderAnchor's run-
+  // generation guard; direct callers (toggleObsEditor, editing, undo)
+  // pass nothing, relying on the plain element-still-present check
+  // below instead -- either way, this never writes into a panel that
+  // isn't there anymore.
+  let data;
+  try {
+    data = await fetchJson(`/api/title/${encodeURIComponent(tconst)}/observations`);
+  } catch (e) {
+    const el = document.getElementById(`obs-list-${slotId}`);
+    if (el && !(stale && stale())) el.innerHTML = `<div class="death-box">Could not load observations: ${escHtml(e.message)}</div>`;
+    return;
+  }
+  if (stale && stale()) return;
   const el = document.getElementById(`obs-list-${slotId}`);
+  if (!el) return;   // panel removed (superseded run, or closed by the user) -- nothing to update
   if (!data.observations.length) { el.innerHTML = ''; return; }
   el.innerHTML = data.observations.map(o => {
     const who = o.nconst
-      ? `<a href="#" style="color:var(--accent)" onclick="renderActorPage('${o.nconst}'); return false;">${o.actor_name || o.nconst}</a>`
-        + (o.character_name ? ' as ' + o.character_name : '')
-      : `${o.unresolved_actor_name} (unresolved -- for review)`;
+      ? `<a href="#" style="color:var(--accent)" onclick="renderActorPage('${escHtml(o.nconst)}'); return false;">${escHtml(o.actor_name || o.nconst)}</a>`
+        + (o.character_name ? ' as ' + escHtml(o.character_name) : '')
+      : `${escHtml(o.unresolved_actor_name)} (unresolved -- for review)`;
     const outcomeText = o.outcome ? OUTCOME_LABELS[o.outcome] : 'no outcome set';
     let badge = '';
     if (o.effective) {
-      if (o.effective.state === 'conflict') badge = `<span class="badge conflict">conflicts with Cinemorgue (${o.effective.cinemorgue_outcome})</span>`;
+      if (o.effective.state === 'conflict') badge = `<span class="badge conflict">conflicts with Cinemorgue (${escHtml(o.effective.cinemorgue_outcome)})</span>`;
       else if (o.effective.state === 'agreement') badge = `<span class="badge agreement">agrees with Cinemorgue</span>`;
       else if (o.effective.state === 'manual_marked_unclear') badge = `<span class="badge unclear">marked unclear</span>`;
     }
-    const narrative = o.narrative_detail ? ` [${NARRATIVE_LABELS[o.narrative_detail] || o.narrative_detail}]` : '';
+    const narrative = o.narrative_detail ? ` [${escHtml(NARRATIVE_LABELS[o.narrative_detail] || o.narrative_detail)}]` : '';
     const obsJson = encodeURIComponent(JSON.stringify(o));
+    const href = o.source_link ? safeHref(o.source_link) : null;
     return `<div class="obs-item">
       <div class="obs-head"><span><strong>Your observation:</strong> ${who} -- ${outcomeText}${narrative} ${badge}</span>
       <span>
-        <button class="secondary" style="padding:2px 8px;font-size:0.72rem" onclick="editObservationUi('${tconst}', '${slotId}', '${obsJson}')">Edit</button>
-        <button class="secondary" style="padding:2px 8px;font-size:0.72rem" onclick="undoObservationUi('${tconst}', '${slotId}', ${o.observation_id})">Undo</button>
+        <button class="secondary" style="padding:2px 8px;font-size:0.72rem" onclick="editObservationUi('${escHtml(tconst)}', '${escHtml(slotId)}', '${obsJson}')">Edit</button>
+        <button class="secondary" style="padding:2px 8px;font-size:0.72rem" onclick="undoObservationUi('${escHtml(tconst)}', '${escHtml(slotId)}', ${o.observation_id})">Undo</button>
       </span></div>
-      ${o.note ? `<div>${o.note}</div>` : ''}
-      ${o.scene_timestamp ? `<div class="meta">at ${o.scene_timestamp}</div>` : ''}
-      ${o.source_link ? `<div class="meta"><a href="${o.source_link}" target="_blank" style="color:var(--accent)">source</a></div>` : ''}
+      ${o.note ? `<div>${escHtml(o.note)}</div>` : ''}
+      ${o.scene_timestamp ? `<div class="meta">at ${escHtml(o.scene_timestamp)}</div>` : ''}
+      ${o.source_link ? (href ? `<div class="meta"><a href="${escHtml(href)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">source</a></div>` : `<div class="meta">source: ${escHtml(o.source_link)} (not a web link)</div>`) : ''}
     </div>`;
   }).join('');
 }
@@ -698,15 +979,41 @@ async function undoObservationUi(tconst, slotId, observationId) {
 }
 
 async function revealDeaths(tconst, elId) {
-  const res = await fetch(`/api/title/${tconst}/deaths`);
-  const d = await res.json();
   const el = document.getElementById(elId);
+  if (!el) return;
+  let d;
+  try {
+    d = await fetchJson(`/api/title/${encodeURIComponent(tconst)}/deaths`);
+  } catch (e) {
+    el.innerHTML = `<div class="death-box">Could not load death details: ${escHtml(e.message)} `
+      + `<button class="secondary" onclick="revealDeaths('${escHtml(tconst)}','${elId}')">Retry</button></div>`;
+    el.style.display = 'block';
+    return;
+  }
   if (!d.available) {
-    el.innerHTML = `<div class="death-box">Unavailable: ${d.reason}</div>`;
+    el.innerHTML = `<div class="death-box">Unavailable: ${escHtml(d.reason)}</div>`;
   } else {
-    el.innerHTML = `<div class="death-box">Settled deaths: ${d.total_deaths} total `
+    let html = `<div class="death-box">Settled deaths: ${d.total_deaths} total `
       + `(male ${d.male}, female ${d.female}, unknown sex ${d.unknown_sex}; `
       + `${d.film_sourced} from the film page, ${d.artist_sourced} from actor pages)</div>`;
+    if (d.events && d.events.length) {
+      html += '<div class="obs-list" style="margin-top:6px">' + d.events.map(ev => {
+        // A reversed death is a documented death followed by revival,
+        // not evidence the character survives the film's ending --
+        // labeled explicitly rather than folded into "survives"/
+        // omitted, so this is never misread as an ending-survival claim.
+        let outcomeLabel = escHtml(ev.canonical_outcome || 'unresolved');
+        if (ev.finality === 'reversed') {
+          outcomeLabel = 'documented on-screen death, then revived (not evidence of survival at the ending)';
+        } else if (ev.finality === 'retconned') {
+          outcomeLabel = 'documented death, later retconned within the story';
+        }
+        const disputedTag = ev.certainty === 'disputed' ? ' <span class="badge conflict">disputed</span>' : '';
+        return `<div class="obs-item"><div class="obs-head"><span>${escHtml(ev.character_name || '(unnamed)')}</span>`
+          + `<span class="meta">${outcomeLabel}${disputedTag}</span></div></div>`;
+      }).join('') + '</div>';
+    }
+    el.innerHTML = html;
   }
   el.style.display = 'block';
 }
@@ -720,7 +1027,7 @@ function renderContribTable(breakdown) {
   const sorted = [...breakdown].sort((a, b) => b.contribution - a.contribution);
   let rows = '';
   for (const c of sorted) {
-    rows += `<tr><td>${c.label}</td>`
+    rows += `<tr><td>${escHtml(c.label)}</td>`
           + `<td>${c.available ? fmtScore(c.raw_similarity) : 'unavailable'}</td>`
           + `<td>${c.available ? c.effective_weight.toFixed(3) : '--'}</td>`
           + `<td>${c.available ? c.contribution.toFixed(4) : '--'}</td></tr>`;
@@ -747,27 +1054,27 @@ function renderReactionBlock(tconst, current, isWatched) {
   // the save succeed). The UI now matches that instead of showing
   // controls that error out on first use.
   if (!isWatched) {
-    return `<div class="reactions" data-tconst="${tconst}">`
+    return `<div class="reactions" data-tconst="${escHtml(tconst)}">`
       + `<span class="meta">Not yet watched -- no watch-ledger entry, so there's nothing to react to yet.</span> `
-      + `<button class="secondary add-watch-entry-btn" data-tconst="${tconst}">Add to watch history</button>`
-      + `<span class="meta add-watch-entry-result" data-tconst="${tconst}"></span></div>`;
+      + `<button class="secondary add-watch-entry-btn" data-tconst="${escHtml(tconst)}">Add to watch history</button>`
+      + `<span class="meta add-watch-entry-result" data-tconst="${escHtml(tconst)}"></span></div>`;
   }
   const labels = [['loved_it','Loved it'],['liked_it','Liked it'],['mixed','Mixed'],['didnt_like_it',"Didn't like it"]];
   const activeLabel = current ? current.label : null;
   const noteVal = current && current.note ? current.note : '';
-  let html = `<div class="reactions" data-tconst="${tconst}">`;
+  let html = `<div class="reactions" data-tconst="${escHtml(tconst)}">`;
   for (const [val, text] of labels) {
     html += `<button class="secondary rxn-btn ${val===activeLabel?'active':''}" data-label="${val}">${text}</button>`;
   }
   html += `<button class="secondary rxn-clear">Clear</button>`;
-  html += `<input type="text" class="rxn-note" placeholder="optional note" value="${noteVal.replace(/"/g,'&quot;')}">`;
+  html += `<input type="text" class="rxn-note" placeholder="optional note" value="${escHtml(noteVal)}">`;
   html += `</div>`;
   return html;
 }
 
 function unreleasedBadge(d) {
   return d.is_confirmed_unreleased
-    ? ` <span class="tag" style="color:#ff9d4d;border-color:#ff9d4d">UNRELEASED (${d.release_status})</span>` : '';
+    ? ` <span class="tag" style="color:#ff9d4d;border-color:#ff9d4d">UNRELEASED (${escHtml(d.release_status)})</span>` : '';
 }
 
 function wireReactionBlock(container, tconst) {
@@ -782,11 +1089,13 @@ function wireReactionBlock(container, tconst) {
       addBtn.addEventListener('click', async () => {
         const resultEl = block.querySelector('.add-watch-entry-result');
         addBtn.disabled = true;
-        const res = await fetch('/api/watch-entry/confirm', {
-          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({tconst}),
-        });
-        const data = await res.json();
-        if (!res.ok) { resultEl.textContent = ` ${data.detail}`; addBtn.disabled = false; return; }
+        try {
+          await fetchJson('/api/watch-entry/confirm', {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({tconst}),
+          });
+        } catch (e) {
+          resultEl.textContent = ` ${e.message}`; addBtn.disabled = false; return;
+        }
         resultEl.textContent = ' Added to watch history -- refresh recommendations to see it move to Watched.';
         addBtn.remove();
       });
@@ -811,32 +1120,51 @@ function wireReactionBlock(container, tconst) {
   });
 }
 
-async function renderAnchor(tconst) {
+async function renderAnchor(tconst, myGen) {
   const container = document.getElementById('anchors');
   const block = document.createElement('div');
   block.className = 'anchor-block';
-  block.innerHTML = `<div class="loading">Loading recommendations for ${tconst}...</div>`;
+  block.innerHTML = `<div class="loading">Loading recommendations for ${escHtml(tconst)}...</div>`;
   container.appendChild(block);
+  // Guards every later continuation point below: if a newer run has
+  // started (runGeneration moved past myGen), or this specific block
+  // was removed from the page (e.g. the run was restarted and
+  // #anchors was cleared), stop touching it -- a late response from a
+  // superseded run must never overwrite what the current run rendered.
+  const stale = () => myGen !== runGeneration || !block.isConnected;
 
-  const res = await fetch(`/api/recommendations/${tconst}?top_n=10&status=${state.poolStatus}&include_unreleased=${state.includeUnreleased}`);
-  const data = await res.json();
+  let data;
+  try {
+    data = await fetchJson(
+      `/api/recommendations/${encodeURIComponent(tconst)}?top_n=10&status=${encodeURIComponent(state.poolStatus)}&include_unreleased=${state.includeUnreleased}`,
+    );
+  } catch (e) {
+    if (stale()) return;
+    block.innerHTML = `<div class="death-box">Could not load recommendations for ${escHtml(tconst)}: ${escHtml(e.message)} `
+      + `<button class="secondary" onclick="this.closest('.anchor-block').remove(); renderAnchor('${tconst}', runGeneration)">Retry</button></div>`;
+    return;
+  }
+  if (stale()) return;
   const anchor = data.anchor;
-  const anchorReaction = await getReaction(tconst);
+  let anchorReaction = { reaction: null };
+  try { anchorReaction = await getReaction(tconst); } catch { /* reaction state is best-effort display */ }
+  if (stale()) return;
 
   const anchorSlot = nextSlotId();
-  let html = `<h2>${anchor.primary_title} (${anchor.start_year || '?'})${unreleasedBadge(anchor)}</h2>`;
-  html += `<div class="meta">IMDb genres: ${anchor.imdb_genres.join(', ') || 'none recorded'} -- `
-        + `Directors: ${anchor.directors.map(d=>d.name).join(', ') || 'unknown'}</div>`;
-  html += `<div class="meta">Extended: ${anchor.extended_genres.map(g=>`<span class="tag src-${g.source}">${g.label} (${g.source})</span>`).join(' ')} `
-        + `${anchor.themes.map(t=>`<span class="tag src-wikidata">${t.label} (theme)</span>`).join(' ')}</div>`;
+  let html = `<h2>${escHtml(anchor.primary_title)} (${anchor.start_year || '?'})${unreleasedBadge(anchor)}</h2>`;
+  html += `<div class="meta">IMDb genres: ${escHtml(anchor.imdb_genres.join(', ')) || 'none recorded'} -- `
+        + `Directors: ${escHtml(anchor.directors.map(d=>d.name).join(', ')) || 'unknown'}</div>`;
+  html += `<div class="meta">Extended: ${anchor.extended_genres.map(g=>`<span class="tag src-${escHtml(g.source)}">${escHtml(g.label)} (${escHtml(g.source)})</span>`).join(' ')} `
+        + `${anchor.themes.map(t=>`<span class="tag src-wikidata">${escHtml(t.label)} (theme)</span>`).join(' ')}</div>`;
   html += renderCinemorgue(tconst, anchor.cinemorgue, anchorSlot);
   html += `<div style="margin-top:8px"><strong>Your reaction to this film:</strong></div>`;
   html += renderReactionBlock(tconst, anchorReaction.reaction, anchor.is_watched);
-  html += `<div class="pool-note" style="margin-top:10px"><strong>Pool: ${data.status}</strong> -- ${data.candidate_pool_size} eligible candidate(s), build <code>${data.build_id}</code>. ${data.candidate_pool_note}</div>`;
+  html += `<div class="pool-note" style="margin-top:10px"><strong>Pool: ${escHtml(data.status)}</strong> -- ${data.candidate_pool_size} eligible candidate(s), build <code>${escHtml(data.build_id)}</code>. ${escHtml(data.candidate_pool_note)}</div>`;
   if (data.empty) {
-    block.innerHTML = html + `<div class="death-box" style="margin-top:10px">${data.empty_reason}</div>`;
+    if (stale()) return;
+    block.innerHTML = html + `<div class="death-box" style="margin-top:10px">${escHtml(data.empty_reason)}</div>`;
     wireReactionBlock(block, tconst);
-    await renderObservationsForSlot(tconst, anchorSlot);
+    await renderObservationsForSlot(tconst, anchorSlot, stale);
     return;
   }
   html += `<div class="rec-list">`;
@@ -846,22 +1174,27 @@ async function renderAnchor(tconst) {
     const slot = nextSlotId();
     recSlots.push(slot);
     html += `<div class="rec-card">`;
-    html += `<div class="rec-head"><strong>${d.primary_title} (${d.start_year || '?'})${unreleasedBadge(d)}</strong><span class="score">score ${r.score.toFixed(3)} (${r.n_components_used} components)</span></div>`;
-    html += `<div class="meta">IMDb genres: ${d.imdb_genres.join(', ') || 'none'} -- Directors: ${d.directors.map(x=>x.name).join(', ') || 'unknown'}</div>`;
-    html += `<div class="explain">${r.explanation}</div>`;
+    html += `<div class="rec-head"><strong>${escHtml(d.primary_title)} (${d.start_year || '?'})${unreleasedBadge(d)}</strong><span class="score">score ${r.score.toFixed(3)} (${r.n_components_used} components)</span></div>`;
+    html += `<div class="meta">IMDb genres: ${escHtml(d.imdb_genres.join(', ')) || 'none'} -- Directors: ${escHtml(d.directors.map(x=>x.name).join(', ')) || 'unknown'}</div>`;
+    html += `<div class="explain">${escHtml(r.explanation)}</div>`;
     html += renderCinemorgue(r.tconst, d.cinemorgue, slot);
     html += `<details><summary>Component contributions &amp; coverage</summary>${renderContribTable(r.component_breakdown)}</details>`;
     html += `<div style="margin-top:6px"><strong>Your reaction:</strong></div>`;
-    html += renderReactionBlock(r.tconst, (await getReaction(r.tconst)).reaction, d.is_watched);
+    let rReaction = { reaction: null };
+    try { rReaction = await getReaction(r.tconst); } catch { /* best-effort */ }
+    if (stale()) return;
+    html += renderReactionBlock(r.tconst, rReaction.reaction, d.is_watched);
     html += `</div>`;
   }
   html += `</div>`;
+  if (stale()) return;
   block.innerHTML = html;
   wireReactionBlock(block, tconst);
-  await renderObservationsForSlot(tconst, anchorSlot);
+  await renderObservationsForSlot(tconst, anchorSlot, stale);
   for (let i = 0; i < data.results.length; i++) {
+    if (stale()) return;
     wireReactionBlock(block, data.results[i].tconst);
-    await renderObservationsForSlot(data.results[i].tconst, recSlots[i]);
+    await renderObservationsForSlot(data.results[i].tconst, recSlots[i], stale);
   }
 }
 
@@ -869,19 +1202,27 @@ async function renderStandaloneFilm(tconst) {
   const container = document.getElementById('standalone-films');
   const block = document.createElement('div');
   block.className = 'anchor-block';
-  block.innerHTML = `<div class="loading">Loading ${tconst}...</div>`;
+  block.innerHTML = `<div class="loading">Loading ${escHtml(tconst)}...</div>`;
   container.prepend(block);
 
-  const res = await fetch(`/api/title/${tconst}`);
-  const d = await res.json();
-  const reaction = await getReaction(tconst);
+  let d;
+  try {
+    d = await fetchJson(`/api/title/${encodeURIComponent(tconst)}`);
+  } catch (e) {
+    block.innerHTML = `<div class="death-box">Could not load this film: ${escHtml(e.message)} `
+      + `<button class="secondary" onclick="this.closest('.anchor-block').remove(); renderStandaloneFilm('${tconst}')">Retry</button> `
+      + `<button class="secondary" onclick="this.closest('.anchor-block').remove()">Close</button></div>`;
+    return;
+  }
+  let reaction = { reaction: null };
+  try { reaction = await getReaction(tconst); } catch { /* best-effort */ }
   const slot = nextSlotId();
 
-  let html = `<h2>${d.primary_title} (${d.start_year || '?'})${unreleasedBadge(d)}</h2>`;
-  html += `<div class="meta">IMDb genres: ${d.imdb_genres.join(', ') || 'none recorded'} -- `
-        + `Directors: ${d.directors.map(x=>x.name).join(', ') || 'unknown'}</div>`;
-  html += `<div class="meta">Extended: ${d.extended_genres.map(g=>`<span class="tag src-${g.source}">${g.label} (${g.source})</span>`).join(' ')} `
-        + `${d.themes.map(t=>`<span class="tag src-wikidata">${t.label} (theme)</span>`).join(' ')}</div>`;
+  let html = `<h2>${escHtml(d.primary_title)} (${d.start_year || '?'})${unreleasedBadge(d)}</h2>`;
+  html += `<div class="meta">IMDb genres: ${escHtml(d.imdb_genres.join(', ')) || 'none recorded'} -- `
+        + `Directors: ${escHtml(d.directors.map(x=>x.name).join(', ')) || 'unknown'}</div>`;
+  html += `<div class="meta">Extended: ${d.extended_genres.map(g=>`<span class="tag src-${escHtml(g.source)}">${escHtml(g.label)} (${escHtml(g.source)})</span>`).join(' ')} `
+        + `${d.themes.map(t=>`<span class="tag src-wikidata">${escHtml(t.label)} (theme)</span>`).join(' ')}</div>`;
   html += renderCinemorgue(tconst, d.cinemorgue, slot);
   html += `<div style="margin-top:8px"><strong>Your reaction to this film:</strong></div>`;
   html += renderReactionBlock(tconst, reaction.reaction, d.is_watched);
@@ -898,11 +1239,16 @@ async function renderActorPage(nconst) {
   block.innerHTML = `<div class="loading">Loading actor...</div>`;
   container.prepend(block);
 
-  const res = await fetch(`/api/person/${nconst}`);
-  if (!res.ok) { block.innerHTML = '<div class="meta">Could not load this person.</div>'; return; }
-  const d = await res.json();
+  let d;
+  try {
+    d = await fetchJson(`/api/person/${encodeURIComponent(nconst)}`);
+  } catch (e) {
+    block.innerHTML = `<div class="death-box">Could not load this person: ${escHtml(e.message)} `
+      + `<button class="secondary" onclick="this.closest('.anchor-block').remove()">Close</button></div>`;
+    return;
+  }
 
-  let html = `<h2>${d.primary_name}${d.birth_year ? ` (${d.birth_year}${d.death_year ? '-' + d.death_year : ''})` : ''}</h2>`;
+  let html = `<h2>${escHtml(d.primary_name)}${d.birth_year ? ` (${d.birth_year}${d.death_year ? '-' + d.death_year : ''})` : ''}</h2>`;
 
   // Checkpoint C3: character-level roles, kept visibly separate from
   // the manual_death_observations list below. "No documented
@@ -920,8 +1266,8 @@ async function renderActorPage(nconst) {
         ? `${NARRATIVE_ROLE_LABELS[a.narrative_role]||a.narrative_role} -- ${ENDING_STATE_LABELS[a.ending_state]||a.ending_state}${a.review_status==='disputed'?' <span class="badge conflict">disputed</span>':''}`
         : `<span class="meta">not yet assessed -- no documented information (not survival)</span>`;
       return `<div class="obs-item">
-        <div class="obs-head"><span><strong>${r.title} (${r.start_year || '?'}):</strong> ${r.character_name} -- ${status}</span></div>
-        ${a && a.evidence ? `<div>${a.evidence}</div>` : ''}
+        <div class="obs-head"><span><strong>${escHtml(r.title)} (${r.start_year || '?'}):</strong> ${escHtml(r.character_name)} -- ${status}</span></div>
+        ${a && a.evidence ? `<div>${escHtml(a.evidence)}</div>` : ''}
       </div>`;
     }).join('') + `</div>`;
   }
@@ -934,13 +1280,13 @@ async function renderActorPage(nconst) {
       const outcomeText = o.outcome ? OUTCOME_LABELS[o.outcome] : 'no outcome set';
       let badge = '';
       if (o.effective) {
-        if (o.effective.state === 'conflict') badge = `<span class="badge conflict">conflicts with Cinemorgue (${o.effective.cinemorgue_outcome})</span>`;
+        if (o.effective.state === 'conflict') badge = `<span class="badge conflict">conflicts with Cinemorgue (${escHtml(o.effective.cinemorgue_outcome)})</span>`;
         else if (o.effective.state === 'agreement') badge = `<span class="badge agreement">agrees with Cinemorgue</span>`;
         else if (o.effective.state === 'manual_marked_unclear') badge = `<span class="badge unclear">marked unclear</span>`;
       }
       return `<div class="obs-item">
-        <div class="obs-head"><span><strong>${o.film_title} (${o.film_year || '?'}):</strong> ${o.character_name || ''} -- ${outcomeText} ${badge}</span></div>
-        ${o.note ? `<div>${o.note}</div>` : ''}
+        <div class="obs-head"><span><strong>${escHtml(o.film_title)} (${o.film_year || '?'}):</strong> ${escHtml(o.character_name) || ''} -- ${outcomeText} ${badge}</span></div>
+        ${o.note ? `<div>${escHtml(o.note)}</div>` : ''}
       </div>`;
     }).join('') + `</div>`;
   }
@@ -950,12 +1296,19 @@ async function renderActorPage(nconst) {
 
 document.getElementById('find-film-btn').addEventListener('click', async () => {
   const q = document.getElementById('find-film-input').value.trim();
-  if (!q) return;
-  const res = await fetch(`/api/search/titles?q=${encodeURIComponent(q)}`);
-  const data = await res.json();
   const el = document.getElementById('find-film-results');
+  if (!q) return;
+  el.innerHTML = '<div class="loading">Searching...</div>';
+  let data;
+  try {
+    data = await fetchJson(`/api/search/titles?q=${encodeURIComponent(q)}`);
+  } catch (e) {
+    el.innerHTML = `<div class="death-box">Search failed: ${escHtml(e.message)} `
+      + `<button class="secondary" onclick="document.getElementById('find-film-btn').click()">Retry</button></div>`;
+    return;
+  }
   el.innerHTML = data.results.map(f =>
-    `<div class="result-row" onclick="renderStandaloneFilm('${f.tconst}')">${f.primary_title} (${f.start_year || '?'})</div>`
+    `<div class="result-row" onclick="renderStandaloneFilm('${escHtml(f.tconst)}')">${escHtml(f.primary_title)} (${f.start_year || '?'})</div>`
   ).join('') || '<div class="meta">No matching titles.</div>';
 });
 document.getElementById('find-film-input').addEventListener('keydown', (e) => {
@@ -968,52 +1321,65 @@ document.getElementById('watch-entry-resolve-btn').addEventListener('click', asy
   const el = document.getElementById('watch-entry-preview');
   if (!input) return;
   el.innerHTML = '<div class="loading">Resolving...</div>';
-  const res = await fetch('/api/watch-entry/resolve', {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({input}),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    el.innerHTML = `<div class="death-box">${data.detail}</div>`;
+  let data;
+  try {
+    data = await fetchJson('/api/watch-entry/resolve', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({input}),
+    });
+  } catch (e) {
+    el.innerHTML = `<div class="death-box">${escHtml(e.message)}</div>`;
     return;
   }
   const d = data.display;
   el.innerHTML = `
     <div class="rec-card">
-      <div class="rec-head"><strong>${d.primary_title} (${d.start_year || '?'})${unreleasedBadge(d)}</strong></div>
-      <div class="meta">IMDb genres: ${d.imdb_genres.join(', ') || 'none recorded'} -- Directors: ${d.directors.map(x=>x.name).join(', ') || 'unknown'}</div>
+      <div class="rec-head"><strong>${escHtml(d.primary_title)} (${d.start_year || '?'})${unreleasedBadge(d)}</strong></div>
+      <div class="meta">IMDb genres: ${escHtml(d.imdb_genres.join(', ')) || 'none recorded'} -- Directors: ${escHtml(d.directors.map(x=>x.name).join(', ')) || 'unknown'}</div>
       <div class="meta">${d.is_watched ? 'Already has a watch-ledger entry (this will add ANOTHER session -- a rewatch).' : 'Not yet watched.'}</div>
       <button id="watch-entry-confirm-btn">Confirm -- add to watch history</button>
     </div>`;
   document.getElementById('watch-entry-confirm-btn').addEventListener('click', async () => {
-    const confirmRes = await fetch('/api/watch-entry/confirm', {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({tconst: data.tconst}),
-    });
-    const confirmData = await confirmRes.json();
-    if (!confirmRes.ok) { el.innerHTML = `<div class="death-box">${confirmData.detail}</div>`; return; }
-    el.innerHTML = `<div class="pool-note">Saved: ${confirmData.display.primary_title} is now in your watch history (session ${confirmData.session.session_id}).</div>`;
+    let confirmData;
+    try {
+      confirmData = await fetchJson('/api/watch-entry/confirm', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({tconst: data.tconst}),
+      });
+    } catch (e) {
+      el.innerHTML = `<div class="death-box">${escHtml(e.message)}</div>`;
+      return;
+    }
+    el.innerHTML = `<div class="pool-note">Saved: ${escHtml(confirmData.display.primary_title)} is now in your watch history (session ${confirmData.session.session_id}).</div>`;
   });
 });
 
 // ── Characteristic search (checkpoint B) ──────────────────────────────
 let csSubtypes = [];
 (async () => {
-  const res = await fetch('/api/characteristic-search/subtypes');
-  const data = await res.json();
-  csSubtypes = data.subtypes;
   const el = document.getElementById('cs-subtypes');
-  el.innerHTML = csSubtypes.map(s =>
-    `<label class="pick"><input type="checkbox" class="cs-subtype-box" value="${s.key}"> ${s.label}</label>`
-  ).join(' ');
+  try {
+    const data = await fetchJson('/api/characteristic-search/subtypes');
+    csSubtypes = data.subtypes;
+    el.innerHTML = csSubtypes.map(s =>
+      `<label class="pick"><input type="checkbox" class="cs-subtype-box" value="${escHtml(s.key)}"> ${escHtml(s.label)}</label>`
+    ).join(' ');
+  } catch (e) {
+    el.innerHTML = `<span class="meta">Could not load subtypes: ${escHtml(e.message)}</span>`;
+  }
 })();
 
 document.getElementById('cs-person-search-btn').addEventListener('click', async () => {
   const q = document.getElementById('cs-person-input').value.trim();
   if (!q) return;
-  const res = await fetch(`/api/search/persons?q=${encodeURIComponent(q)}`);
-  const data = await res.json();
   const sel = document.getElementById('cs-person-select');
+  let data;
+  try {
+    data = await fetchJson(`/api/search/persons?q=${encodeURIComponent(q)}`);
+  } catch (e) {
+    sel.innerHTML = `<option value="">(search failed: ${escHtml(e.message)})</option>`;
+    return;
+  }
   sel.innerHTML = '<option value="">(none selected)</option>' + data.results.map(p =>
-    `<option value="${p.nconst}">${p.primary_name}${p.birth_year ? ' (b. ' + p.birth_year + ')' : ''}</option>`
+    `<option value="${escHtml(p.nconst)}">${escHtml(p.primary_name)}${p.birth_year ? ' (b. ' + p.birth_year + ')' : ''}</option>`
   ).join('');
 });
 
@@ -1056,21 +1422,22 @@ async function runCharacteristicSearch(overrides) {
 
   const el = document.getElementById('cs-results');
   el.innerHTML = '<div class="loading">Searching...</div>';
-  const res = await fetch(`/api/characteristic-search?${params.toString()}`);
-  if (!res.ok) {
-    const err = await res.json();
-    el.innerHTML = `<div class="death-box">${err.detail}</div>`;
+  let data;
+  try {
+    data = await fetchJson(`/api/characteristic-search?${params.toString()}`);
+  } catch (e) {
+    el.innerHTML = `<div class="death-box">${escHtml(e.message)} `
+      + `<button class="secondary" onclick="runCharacteristicSearch()">Retry</button></div>`;
     return;
   }
-  const data = await res.json();
 
   const renderCard = (r) => `
       <div class="rec-card">
-        <div class="rec-head"><strong onclick="renderStandaloneFilm('${r.tconst}')" style="cursor:pointer">${r.primary_title} (${r.start_year || '?'})${unreleasedBadge(r.display)}</strong></div>
-        <div class="explain">Matched because: ${r.match_reasons.join('; ')}</div>
+        <div class="rec-head"><strong onclick="renderStandaloneFilm('${escHtml(r.tconst)}')" style="cursor:pointer">${escHtml(r.primary_title)} (${r.start_year || '?'})${unreleasedBadge(r.display)}</strong></div>
+        <div class="explain">Matched because: ${escHtml(r.match_reasons.join('; '))}</div>
       </div>`;
 
-  let html = `<div class="pool-note">${data.total_matched} matched, showing ${data.returned}, pool: ${data.status}. ${data.coverage_caveat}</div>`;
+  let html = `<div class="pool-note">${data.total_matched} matched, showing ${data.returned}, pool: ${escHtml(data.status)}. ${escHtml(data.coverage_caveat)}</div>`;
   if (!data.results.length) {
     html += `<div class="meta">No confirmed matches (seeding only evidence-supported facts can honestly produce zero -- this is not an error).</div>`;
   } else {
@@ -1099,13 +1466,18 @@ document.getElementById('cs-preset-screwball-lombard').addEventListener('click',
   // Resolve Carole Lombard's real nconst (nm0001479) via the same
   // person-search path a user would use -- never hardcoded blindly
   // without the lookup step being visible/editable too.
-  const res = await fetch('/api/search/persons?q=Carole Lombard');
-  const data = await res.json();
+  let data;
+  try {
+    data = await fetchJson('/api/search/persons?q=Carole Lombard');
+  } catch (e) {
+    document.getElementById('cs-results').innerHTML = `<div class="death-box">Preset failed: ${escHtml(e.message)}</div>`;
+    return;
+  }
   const lombard = data.results.find(p => p.birth_year === 1908) || data.results[0];
   if (lombard) {
     document.getElementById('cs-person-input').value = 'Carole Lombard';
     const sel = document.getElementById('cs-person-select');
-    sel.innerHTML = data.results.map(p => `<option value="${p.nconst}">${p.primary_name}${p.birth_year ? ' (b. ' + p.birth_year + ')' : ''}</option>`).join('');
+    sel.innerHTML = data.results.map(p => `<option value="${escHtml(p.nconst)}">${escHtml(p.primary_name)}${p.birth_year ? ' (b. ' + p.birth_year + ')' : ''}</option>`).join('');
     sel.value = lombard.nconst;
   }
   document.querySelectorAll('.cs-subtype-box').forEach(b => { b.checked = (b.value === 'screwball_comedy'); });
@@ -1130,12 +1502,28 @@ document.getElementById('cs-preset-horror-survives').addEventListener('click', a
   });
 });
 
-document.getElementById('show-recs').addEventListener('click', async () => {
-  document.getElementById('anchors').innerHTML = '';
-  for (const tconst of state.selected) {
-    await renderAnchor(tconst);
+async function runRecommendations() {
+  // The one entry point for every recommendation run -- the button
+  // click AND the pool-status/Include-Planned-Canceled listeners above
+  // both call this, so changing a control refreshes already-rendered
+  // results without a second click. Bumping runGeneration first is
+  // what lets renderAnchor (and the panels it kicks off) recognize a
+  // run that started before this one as superseded and stop touching
+  // the page.
+  const myGen = ++runGeneration;
+  const anchorsEl = document.getElementById('anchors');
+  anchorsEl.innerHTML = '';
+  if (state.selected.size === 0) {
+    anchorsEl.innerHTML = '<div class="meta">No anchors selected -- pick at least one title in the shortlist above.</div>';
+    return;
   }
-});
+  for (const tconst of state.selected) {
+    if (myGen !== runGeneration) return;   // a newer run started mid-loop
+    await renderAnchor(tconst, myGen);
+  }
+}
+
+document.getElementById('show-recs').addEventListener('click', runRecommendations);
 
 loadShortlist();
 </script>
