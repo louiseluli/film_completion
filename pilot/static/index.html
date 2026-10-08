@@ -377,6 +377,39 @@ function renderCinemorgue(tconst, cm, slotId) {
 const ENDING_STATE_LABELS = { alive: 'Alive', dead: 'Dead', unclear: 'Unclear', not_reviewed: 'Not reviewed yet' };
 const NARRATIVE_ROLE_LABELS = { protagonist: 'Protagonist', supporting: 'Supporting', unresolved: 'Unresolved' };
 
+// Mirrors pilot/actor_filmography.py's OUTCOME_LABELS -- every fact
+// that can apply to one character's documented Cinemorgue outcome,
+// never mutually exclusive (a death later reversed carries BOTH
+// documented_death and death_then_revival). Shared by the film-view
+// death list and the actor-view sourced-outcomes/filmography
+// sections so they can never disagree on wording.
+const CINEMORGUE_TAG_LABELS = {
+  documented_death: 'documented death',
+  death_then_revival: 'revived after a documented death (not evidence of survival at the ending)',
+  explicit_survival: 'explicit survival evidence',
+  checked_no_death_info: 'checked -- no death information',
+  not_checked: 'not checked',
+  unresolved_identity: 'unresolved identity',
+  conflicting_evidence: 'disputed',
+};
+
+function describeEventTags(ev) {
+  // "On-screen"/"off-screen" is only ever said when the source text
+  // actually supports it (ev.presentation) -- a bare death claim
+  // never implies depiction. conflicting_evidence is deliberately
+  // excluded here -- callers render it as its own styled badge
+  // instead of inline text, so it isn't shown twice.
+  const tags = (ev.tags || []).filter(t => t !== 'conflicting_evidence');
+  const parts = tags.map(t => {
+    if (t === 'documented_death' && ev.presentation) {
+      const depiction = ev.presentation === 'on_screen' ? 'on-screen' : ev.presentation === 'off_screen' ? 'off-screen' : null;
+      if (depiction) return `documented ${depiction} death`;
+    }
+    return CINEMORGUE_TAG_LABELS[t] || t;
+  });
+  return parts.length ? escHtml(parts.join('; ')) : escHtml(ev.canonical_outcome || 'unresolved');
+}
+
 async function toggleCharacterEditor(tconst, slotId) {
   const el = document.getElementById(`char-editor-${slotId}`);
   if (el.style.display === 'block') { el.style.display = 'none'; return; }
@@ -998,23 +1031,15 @@ async function revealDeaths(tconst, elId) {
       + `${d.film_sourced} from the film page, ${d.artist_sourced} from actor pages)</div>`;
     if (d.events && d.events.length) {
       html += '<div class="obs-list" style="margin-top:6px">' + d.events.map(ev => {
-        // A reversed death is a documented death followed by revival,
-        // not evidence the character survives the film's ending --
-        // labeled explicitly rather than folded into "survives"/
-        // omitted, so this is never misread as an ending-survival claim.
-        let outcomeLabel = escHtml(ev.canonical_outcome || 'unresolved');
-        if (ev.finality === 'reversed') {
-          // "On-screen" is only ever said when the source text actually
-          // supports it (ev.presentation) -- a bare death claim never
-          // implies depiction, and the label never overstates evidence
-          // the parser didn't find.
-          const depiction = ev.presentation === 'on_screen' ? 'on-screen death' :
-            ev.presentation === 'off_screen' ? 'off-screen death' : 'death';
-          outcomeLabel = `documented ${depiction} followed by revival (not evidence of survival at the ending)`;
-        } else if (ev.finality === 'retconned') {
-          outcomeLabel = 'documented death, later retconned within the story';
+        // Every applicable fact for this character is shown together
+        // -- a death later reversed is BOTH a documented death and a
+        // revival, never one replacing the other, and never misread
+        // as evidence the character survives the film's ending.
+        let outcomeLabel = describeEventTags(ev);
+        if (ev.finality === 'retconned' && !(ev.tags || []).includes('death_then_revival')) {
+          outcomeLabel += '; later retconned within the story';
         }
-        const disputedTag = ev.certainty === 'disputed' ? ' <span class="badge conflict">disputed</span>' : '';
+        const disputedTag = (ev.tags || []).includes('conflicting_evidence') ? ' <span class="badge conflict">disputed</span>' : '';
         // Several characters can share one crowd-scene label (e.g.
         // "Hebrew at Golden Calf") -- the actor's own IMDb-canonical
         // name/nconst is what actually distinguishes these records,
@@ -1295,15 +1320,11 @@ async function renderActorPage(nconst) {
     html += `<div class="meta">No sourced Cinemorgue events recorded for this person yet.</div>`;
   } else {
     html += `<div class="obs-list">` + d.cinemorgue_film_outcomes.map(ev => {
-      let outcomeLabel = escHtml(ev.canonical_outcome || 'unresolved');
-      if (ev.finality === 'reversed') {
-        const depiction = ev.presentation === 'on_screen' ? 'on-screen death' :
-          ev.presentation === 'off_screen' ? 'off-screen death' : 'death';
-        outcomeLabel = `documented ${depiction} followed by revival (not evidence of survival at the ending)`;
-      } else if (ev.finality === 'retconned') {
-        outcomeLabel = 'documented death, later retconned within the story';
+      let outcomeLabel = describeEventTags(ev);
+      if (ev.finality === 'retconned' && !(ev.tags || []).includes('death_then_revival')) {
+        outcomeLabel += '; later retconned within the story';
       }
-      const disputedTag = ev.certainty === 'disputed' ? ' <span class="badge conflict">disputed</span>' : '';
+      const disputedTag = (ev.tags || []).includes('conflicting_evidence') ? ' <span class="badge conflict">disputed</span>' : '';
       const sources = ev.source_excerpts.length
         ? `<details><summary>${ev.source_excerpts.length} source excerpt${ev.source_excerpts.length > 1 ? 's' : ''}</summary>`
           + ev.source_excerpts.map(e => `<div class="meta">"...${escHtml(e)}..."</div>`).join('') + `</details>`
@@ -1336,7 +1357,7 @@ async function renderActorPage(nconst) {
   }
 
   const filmoId = 'filmo-' + nconst;
-  html += `<div class="pool-note" style="margin-top:10px">Full catalogued filmography -- every film in the currently imported catalog this person is credited in (IMDb title.principals) or has a confirmed identity-review resolution for, independent of whether anyone has recorded a death/survival event for it.</div>`;
+  html += `<div class="pool-note" style="margin-top:10px">Films currently linked to this person in the imported catalog -- IMDb title.principals credits, confirmed identity-review resolutions, and identifier-verified Wikidata cast statements, each labeled with its source. Never requires a documented death to appear.</div>`;
   html += `<button class="secondary" onclick="toggleActorFilmography('${escHtml(nconst)}','${filmoId}')">Show full filmography</button>`;
   html += `<div id="${filmoId}" style="display:none;margin-top:8px"></div>`;
 
@@ -1405,10 +1426,19 @@ async function runActorFilmography(nconst, filmoId) {
       ? `<div class="obs-list">` + data.films.map(f => {
           const provenanceTags = f.provenance.map(p => `<span class="tag">${escHtml(p.replace(/_/g, ' '))}</span>`).join(' ');
           const watchedTag = f.is_watched ? '<span class="tag">watched</span>' : '<span class="tag">unwatched</span>';
-          const outcomeLabel = escHtml(data.outcome_labels[f.outcome_state] || f.outcome_state);
+          // A film can carry more than one fact (e.g. documented_death
+          // AND death_then_revival at once) -- every applicable tag is
+          // shown, not just the single 'outcome_primary' pick.
+          const factLabels = f.outcome_tags.map(t => escHtml(data.outcome_labels[t] || t)).join('; ');
+          const perCharacter = (f.events || []).length > 1
+            ? '<div class="meta">' + f.events.map(ev =>
+                `${escHtml(ev.character_name || '(unnamed)')}: ${ev.tags.map(t => escHtml(data.outcome_labels[t] || t)).join('; ')}`
+              ).join(' | ') + '</div>'
+            : '';
           return `<div class="obs-item">
             <div class="obs-head"><span><strong onclick="renderStandaloneFilm('${escHtml(f.tconst)}')" style="cursor:pointer;color:var(--accent)">${escHtml(f.primary_title)} (${f.start_year || '?'})</strong> ${watchedTag} ${provenanceTags}</span></div>
-            <div class="meta">${outcomeLabel}${f.genres.length ? ' -- ' + escHtml(f.genres.join(', ')) : ''}${f.directors.length ? ' -- dir. ' + escHtml(f.directors.join(', ')) : ''}</div>
+            <div class="meta">${factLabels}${f.genres.length ? ' -- ' + escHtml(f.genres.join(', ')) : ''}${f.directors.length ? ' -- dir. ' + escHtml(f.directors.join(', ')) : ''}</div>
+            ${perCharacter}
           </div>`;
         }).join('') + `</div>`
       : '<div class="meta">No films match these filters.</div>'

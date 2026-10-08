@@ -18,7 +18,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from pilot.actor_filmography import OUTCOME_LABELS, filter_filmography, get_actor_filmography
+from pilot.actor_filmography import OUTCOME_LABELS, classify_event, filter_filmography, get_actor_filmography
 from pilot.character_evidence import (
     CharacterEvidenceError,
     add_portrayal,
@@ -231,17 +231,20 @@ def api_title_deaths(tconst: str):
         # character label with no way to tell the records apart.
         cur.execute(
             "SELECT de.event_id, de.nconst, p.primary_name, de.character_name, de.canonical_outcome, "
-            "de.finality, de.certainty, de.presentation FROM cinemorgue.death_events de "
+            "de.finality, de.certainty, de.presentation, de.death_depiction FROM cinemorgue.death_events de "
             "LEFT JOIN core.persons p ON p.nconst = de.nconst "
             "WHERE de.tconst=%s ORDER BY p.primary_name NULLS LAST, de.character_name", (tconst,),
         )
-        events = [
-            {
-                "event_id": r[0], "nconst": r[1], "actor_name": r[2], "character_name": r[3],
+        events = []
+        for r in cur.fetchall():
+            event = {
                 "canonical_outcome": r[4], "finality": r[5], "certainty": r[6], "presentation": r[7],
+                "death_depiction": r[8],
             }
-            for r in cur.fetchall()
-        ]
+            events.append({
+                "event_id": r[0], "nconst": r[1], "actor_name": r[2], "character_name": r[3],
+                **event, "tags": sorted(classify_event(event)),
+            })
         return {
             "available": True,
             "total_deaths": vector[0], "male": vector[1], "female": vector[2],
@@ -826,13 +829,13 @@ def api_person(nconst: str):
         # faith.
         cur.execute(
             "SELECT de.event_id, de.tconst, t.primary_title, t.start_year, de.character_name, "
-            "de.canonical_outcome, de.finality, de.certainty, de.presentation "
+            "de.canonical_outcome, de.finality, de.certainty, de.presentation, de.death_depiction "
             "FROM cinemorgue.death_events de JOIN core.titles t ON t.tconst = de.tconst "
             "WHERE de.nconst = %s ORDER BY t.start_year NULLS LAST, t.primary_title", (nconst,),
         )
         film_outcome_rows = cur.fetchall()
         cinemorgue_film_outcomes = []
-        for event_id, ev_tconst, title, year, char_name, outcome, finality, certainty, presentation in film_outcome_rows:
+        for event_id, ev_tconst, title, year, char_name, outcome, finality, certainty, presentation, depiction in film_outcome_rows:
             cur.execute(
                 "SELECT status FROM reporting.title_cinemorgue_status WHERE tconst=%s", (ev_tconst,),
             )
@@ -843,10 +846,15 @@ def api_person(nconst: str):
                 "WHERE des.event_id = %s", (event_id,),
             )
             source_excerpts = [r[0] for r in cur.fetchall()]
+            event = {
+                "canonical_outcome": outcome, "finality": finality, "certainty": certainty,
+                "presentation": presentation, "death_depiction": depiction,
+            }
             cinemorgue_film_outcomes.append({
                 "event_id": event_id, "tconst": ev_tconst, "film_title": title, "film_year": year,
                 "character_name": char_name, "canonical_outcome": outcome, "finality": finality,
                 "certainty": certainty, "presentation": presentation,
+                "tags": sorted(classify_event(event)),
                 "film_coverage_status": status_row[0] if status_row else "not_checked",
                 "source_excerpts": source_excerpts,
             })

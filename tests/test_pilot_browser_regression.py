@@ -337,3 +337,63 @@ class TestInertRenderingOfSourcedText:
         assert fired is False
         assert page.query_selector('img[src="x"]') is None
         assert page.page_errors == []
+
+
+@requires_browser
+class TestActorFilmographyFilters:
+    """Point 2 of the actor-view checkpoint: membership in the
+    filmography must not require a documented death, and the filters
+    must actually narrow real result membership, not just change a
+    label. Seeds its own small fixture directly in the test DB
+    (independent of the module-scoped recommendation fixtures above)
+    and tears it down itself."""
+
+    def test_no_death_record_film_is_visible_and_filterable(self, browser_pilot):
+        base_url, browser = browser_pilot
+        conninfo = os.environ[TEST_DATABASE_ENV_VAR]
+        conn = psycopg2.connect(conninfo)
+        cur = conn.cursor()
+        # tt9000001's fixture principals already include nm9000001
+        # ("Fixture Actor One") with no death_events row at all --
+        # exercises the no-death-info path directly. Add a second
+        # film reachable ONLY via an identifier-verified Wikidata cast
+        # statement (no title.principals row, no death event either).
+        cur.execute(
+            "INSERT INTO enrichment.wikidata_cast_statements "
+            "(tconst, film_qid, person_qid, person_label, nconst, statement_rank, query_label, raw_binding) "
+            "VALUES ('tt9000002', 'Q_fixture_browser_test', 'Q_fixture_person', 'Fixture Actor One', "
+            "'nm9000001', 'normal', 'pytest-browser-regression', '{}'::jsonb)",
+        )
+        conn.commit()
+        pg = browser.new_page(viewport={"width": 1280, "height": 1100})
+        page_errors = []
+        pg.on("pageerror", lambda exc: page_errors.append(str(exc)))
+        try:
+            pg.goto(base_url + "/", wait_until="networkidle")
+            pg.evaluate("renderActorPage('nm9000001')")
+            pg.wait_for_timeout(600)
+            pg.click("button:has-text('Show full filmography')")
+            pg.wait_for_timeout(600)
+
+            results_text = pg.inner_text("div[id^='filmo-'][id$='-results']")
+            assert "Fixture Feature One" in results_text    # title.principals, no death event
+            assert "Fixture Feature Two" in results_text     # wikidata_cast_statement only, no death event
+
+            # Filtering for a documented-death outcome must correctly
+            # EXCLUDE both (neither has any death_events row) --
+            # confirms the filter narrows real membership.
+            pg.select_option("select[id^='filmo-outcome-']", "documented_death")
+            pg.click("button:has-text('Apply filters')")
+            pg.wait_for_timeout(600)
+            filtered_text = pg.inner_text("div[id^='filmo-'][id$='-results']")
+            assert "Fixture Feature One" not in filtered_text
+            assert "Fixture Feature Two" not in filtered_text
+
+            assert page_errors == []
+        finally:
+            pg.close()
+            cur.execute(
+                "DELETE FROM enrichment.wikidata_cast_statements WHERE tconst='tt9000002' AND nconst='nm9000001'",
+            )
+            conn.commit()
+            conn.close()
