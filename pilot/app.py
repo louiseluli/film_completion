@@ -57,6 +57,7 @@ from pilot.reactions import LABEL_TO_FEELING, PILOT_USER_ID, get_reaction, save_
 from pilot.recommendation_service import get_recommendations
 from pilot.shortlist import select_shortlist
 from pilot.watch_entry import InvalidImdbReferenceError, TitleNotYetAcquiredError, add_watched_title, resolve_watch_entry_input
+from pilot.watched_cohort_progress import build_watched_cohort_progress
 from pilot.watched_membership import ALL, UNWATCHED, VALID_STATUSES, WATCHED
 
 app = FastAPI(title="Film Completion -- Recommendation Pilot (read-only)")
@@ -545,6 +546,19 @@ def api_unresolved_mentions(tconst: str):
     with get_conn() as conn:
         cur = conn.cursor()
         return {"mentions": get_unresolved_mentions_for_title(cur, tconst)}
+
+
+@app.get("/api/cohort/watched-progress")
+def api_watched_cohort_progress(unresolved_queue_limit: int = 200):
+    """Point 5 of the 4th-round instructions: current status of every
+    watched title, by source (TMDB/Wikidata/DDD/Cinemorgue), separating
+    identity resolution, Cinemorgue page-processing completion, actually
+    available claim/event data, and the detailed unresolved-mentions
+    queue -- see pilot.watched_cohort_progress for why these are kept
+    apart rather than collapsed into one "done" flag."""
+    with get_conn() as conn:
+        cur = conn.cursor()
+        return build_watched_cohort_progress(cur, unresolved_queue_limit=unresolved_queue_limit)
 
 
 @app.get("/api/title/{tconst}/identity-review")

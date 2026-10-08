@@ -1,0 +1,151 @@
+"""Point 5 of this round: a watched-cohort progress view covering every
+watched title, by source, separating four distinct questions that must
+never be collapsed into one another:
+
+  identity_resolution   -- for this title's cast mentions, how many are
+                            a confirmed identity vs still unresolved?
+  processing_completion -- reporting.title_cinemorgue_status's six-state
+                            vocabulary (migration 031): whether the
+                            title's own Cinemorgue page was matched and
+                            fully processed. 'complete' here means the
+                            PAGE was processed, never that every
+                            character's death or ending is known --
+                            that is what available_data and
+                            unresolved_evidence answer separately.
+  available_data         -- whether this title actually has any
+                            recorded outcome_claims/death_events at all,
+                            and from TMDB/Wikidata/DDD too.
+  unresolved_evidence    -- the actual queue of unresolved mentions,
+                            kept accessible in detail (not just a count)
+                            so it can be worked from this same view.
+
+Reuses a2_coverage_report.py's assert-verified, mutually exclusive
+bucket queries for processing_completion/available_data rather than
+reimplementing them -- those buckets are already battle-tested against
+real data; duplicating them here would risk the two reports silently
+drifting apart.
+"""
+from __future__ import annotations
+
+from pipeline.postgres.a2_coverage_report import _cinemorgue_counts, _tmdb_wikidata_ddd_counts
+
+
+def _identity_resolution_counts(cur, tconsts: list[str]) -> dict:
+    """Counted at (mentioned_name, tconst) granularity, not per-title --
+    a single title can have some cast confirmed and some still
+    unresolved at the same time, and collapsing to a single per-title
+    bucket would hide that."""
+    cur.execute(
+        "SELECT COUNT(DISTINCT (um.mentioned_name, tm.tconst)) "
+        "FROM cinemorgue.unresolved_mentions um "
+        "JOIN cinemorgue.source_pages sp ON sp.id = um.source_page_id "
+        "JOIN cinemorgue.title_matches tm ON tm.source_page_id = sp.id "
+        "WHERE tm.tconst = ANY(%s)",
+        (tconsts,),
+    )
+    unresolved_mention_pairs = cur.fetchone()[0]
+
+    cur.execute(
+        "SELECT COUNT(DISTINCT tm.tconst) "
+        "FROM cinemorgue.unresolved_mentions um "
+        "JOIN cinemorgue.source_pages sp ON sp.id = um.source_page_id "
+        "JOIN cinemorgue.title_matches tm ON tm.source_page_id = sp.id "
+        "WHERE tm.tconst = ANY(%s)",
+        (tconsts,),
+    )
+    titles_with_unresolved_mentions = cur.fetchone()[0]
+
+    # Current (non-superseded, non-undo) correction per (mentioned_name,
+    # tconst) -- the highest correction_id per pair can never itself be
+    # superseded (nothing newer exists to point back at it), so this is
+    # the bulk equivalent of pilot.identity_review.get_current_correction
+    # called once per pair, verified to agree with it (see
+    # tests/test_watched_cohort_progress.py::test_bulk_current_correction_matches_per_pair_helper).
+    cur.execute(
+        "SELECT COUNT(*) FROM ( "
+        "  SELECT DISTINCT ON (mentioned_name, tconst) action "
+        "  FROM personal.identity_corrections WHERE tconst = ANY(%s) "
+        "  ORDER BY mentioned_name, tconst, correction_id DESC "
+        ") latest WHERE latest.action != 'undo'",
+        (tconsts,),
+    )
+    confirmed_identity_pairs = cur.fetchone()[0]
+
+    return {
+        "unresolved_mention_pairs": unresolved_mention_pairs,
+        "titles_with_unresolved_mentions": titles_with_unresolved_mentions,
+        "confirmed_identity_pairs": confirmed_identity_pairs,
+    }
+
+
+def _available_data_counts(cur, tconsts: list[str]) -> dict:
+    """Whether a title has any recorded Cinemorgue outcome evidence at
+    all, independent of whether its page is 'complete' -- a title can
+    be page_matched_no_death_information (complete processing, zero
+    death data) or person_claims_only (page never matched, but cast
+    evidence exists anyway from an actor's own page)."""
+    cur.execute(
+        "SELECT COUNT(DISTINCT tconst) FROM cinemorgue.outcome_claims WHERE tconst = ANY(%s)",
+        (tconsts,),
+    )
+    titles_with_any_claim = cur.fetchone()[0]
+    cur.execute(
+        "SELECT COUNT(DISTINCT tconst) FROM cinemorgue.death_events WHERE tconst = ANY(%s)",
+        (tconsts,),
+    )
+    titles_with_any_death_event = cur.fetchone()[0]
+    cur.execute(
+        "SELECT COUNT(*) FROM cinemorgue.death_events WHERE tconst = ANY(%s) AND certainty = 'disputed'",
+        (tconsts,),
+    )
+    disputed_events_pending_review = cur.fetchone()[0]
+    return {
+        "titles_with_any_cinemorgue_claim": titles_with_any_claim,
+        "titles_with_any_death_event": titles_with_any_death_event,
+        "disputed_events_pending_review": disputed_events_pending_review,
+    }
+
+
+def _unresolved_evidence_queue(cur, tconsts: list[str], limit: int) -> list[dict]:
+    """The actual detail queue, not just a count -- kept accessible so
+    this view can be worked from directly rather than only pointing
+    elsewhere."""
+    cur.execute(
+        "SELECT tm.tconst, t.primary_title, um.mentioned_name, um.character_name, "
+        "COUNT(*) OVER (PARTITION BY tm.tconst) AS title_unresolved_count "
+        "FROM cinemorgue.unresolved_mentions um "
+        "JOIN cinemorgue.source_pages sp ON sp.id = um.source_page_id "
+        "JOIN cinemorgue.title_matches tm ON tm.source_page_id = sp.id "
+        "JOIN core.titles t ON t.tconst = tm.tconst "
+        "WHERE tm.tconst = ANY(%s) "
+        "ORDER BY title_unresolved_count DESC, tm.tconst, um.mentioned_name "
+        "LIMIT %s",
+        (tconsts, limit),
+    )
+    return [
+        {
+            "tconst": row[0], "primary_title": row[1], "mentioned_name": row[2],
+            "character_name": row[3], "title_unresolved_count": row[4],
+        }
+        for row in cur.fetchall()
+    ]
+
+
+def build_watched_cohort_progress(cur, *, unresolved_queue_limit: int = 200) -> dict:
+    cur.execute("SELECT DISTINCT tconst FROM personal.watch_sessions")
+    watched = [r[0] for r in cur.fetchall()]
+
+    return {
+        "watched_total": len(watched),
+        "sources": _tmdb_wikidata_ddd_counts(cur, watched),
+        "processing_completion": _cinemorgue_counts(cur, watched),
+        "identity_resolution": _identity_resolution_counts(cur, watched),
+        "available_data": _available_data_counts(cur, watched),
+        "unresolved_evidence_queue": _unresolved_evidence_queue(cur, watched, unresolved_queue_limit),
+        "note": (
+            "processing_completion='complete' means this title's own Cinemorgue page "
+            "was matched and fully processed. It does NOT mean every character's death "
+            "or ending is known -- see available_data and unresolved_evidence_queue for "
+            "what has actually been captured versus what remains open."
+        ),
+    }
