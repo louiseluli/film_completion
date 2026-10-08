@@ -31,6 +31,22 @@ from dataclasses import dataclass
 IMDB_NAME_RE = re.compile(r"imdb\.com/name/(nm\d+)", re.IGNORECASE)
 IMDB_TITLE_RE = re.compile(r"imdb\.com/title/(tt\d+)", re.IGNORECASE)
 
+REDIRECT_RE = re.compile(r"^\s*#REDIRECT\s*:?\s*\[\[([^\]|]+)", re.IGNORECASE)
+
+
+def extract_redirect_target(wikitext: str | None) -> str | None:
+    """A Cinemorgue page whose wikitext is a bare MediaWiki redirect
+    (confirmed real, ~2,653 pages in the pinned snapshot -- e.g.
+    "Francois Guetary" -> "#REDIRECT [[François Guétary]]", "Rick
+    Schroeder" -> "#REDIRECT [[Ricky Schroder]]") has no death/actor
+    content of its own; every one of these is an accent/spelling/
+    nickname variant of a page that DOES. Returns the target page
+    title to follow, or None if this isn't a redirect."""
+    if not wikitext:
+        return None
+    m = REDIRECT_RE.match(wikitext)
+    return m.group(1).strip() if m else None
+
 SURVIVE_RE = re.compile(r"\bsurviv(e[sd]?|ing)\b", re.IGNORECASE)
 NEGATED_SURVIVE_RE = re.compile(
     r"\b(does not|doesn'?t|never|fails to|won'?t|will not|wouldn'?t|would not|"

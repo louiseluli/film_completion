@@ -19,6 +19,8 @@ resolve_actor_name() (cinemorgue_resolve.py) picks it up on the very
 next claims-reconciliation pass with zero changes to that code."""
 from __future__ import annotations
 
+import re
+
 from pilot.manual_enrichment import get_unresolved_mentions_for_title
 
 EXCERPT_RADIUS = 200
@@ -37,6 +39,55 @@ def _excerpt(raw_wikitext: str | None, needle: str, radius: int = EXCERPT_RADIUS
     start = max(0, idx - radius)
     end = min(len(raw_wikitext), idx + len(needle) + radius)
     return raw_wikitext[start:end]
+
+
+def _actor_page_excerpt(wikitext: str | None, mentioned_name: str) -> str | None:
+    """Prefers an excerpt around the mentioned name itself; falls back
+    to a lead excerpt of the page when that exact string doesn't
+    appear verbatim (common after following a redirect -- the target
+    page's own bio text usually spells the name its own way, e.g. the
+    accented "François Guétary" rather than the ASCII redirect-source
+    "Francois Guetary"), so a found page is never reported as if it
+    were empty just because the search string doesn't recur in it."""
+    if not wikitext:
+        return None
+    return _excerpt(wikitext, mentioned_name) or wikitext[:400]
+
+
+def _resolve_actor_page(cur, mentioned_name: str, max_hops: int = 3) -> tuple[str | None, str | None, str | None]:
+    """Looks up a Cinemorgue page under this exact name and follows
+    MediaWiki redirects -- confirmed real and previously unhandled:
+    ~2,653 pages in the pinned snapshot are bare "#REDIRECT [[Target]]"
+    stubs (accent variants like "Francois Guetary" -> "François
+    Guétary", nicknames like "Rick Schroeder" -> "Ricky Schroder"),
+    almost none of them classified page_type='person' at ingest time
+    (searched 'unknown' too for exactly this reason) -- so a plain
+    page_type='person' lookup would either miss them or, worse, show
+    the redirect stub's own near-empty wikitext as if it were the
+    actor's page. Bounded to max_hops to guard against a chain/loop.
+    Returns (wikitext, final_page_title, redirected_from) -- all None
+    if nothing is found; redirected_from is None if the lookup
+    resolved directly, without following anything."""
+    from pipeline.postgres.cinemorgue_parse import extract_redirect_target
+
+    current_title = mentioned_name
+    redirected_from = None
+    for _ in range(max_hops):
+        cur.execute(
+            "SELECT raw_wikitext FROM cinemorgue.source_pages WHERE page_title=%s "
+            "AND page_type IN ('person', 'unknown') LIMIT 1", (current_title,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return None, None, redirected_from
+        wikitext = row[0]
+        target = extract_redirect_target(wikitext)
+        if target is None:
+            return wikitext, current_title, redirected_from
+        if redirected_from is None:
+            redirected_from = mentioned_name
+        current_title = target
+    return None, None, redirected_from
 
 
 def get_mention_review_context(cur, mention_id: int) -> dict:
@@ -61,12 +112,7 @@ def get_mention_review_context(cur, mention_id: int) -> dict:
     cur.execute("SELECT primary_title, start_year FROM core.titles WHERE tconst=%s", (tconst,))
     primary_title, start_year = cur.fetchone()
 
-    cur.execute(
-        "SELECT raw_wikitext FROM cinemorgue.source_pages WHERE page_type='person' AND page_title=%s LIMIT 1",
-        (mentioned_name,),
-    )
-    actor_page_row = cur.fetchone()
-    actor_page_wikitext = actor_page_row[0] if actor_page_row else None
+    actor_page_wikitext, actor_page_title, actor_page_redirected_from = _resolve_actor_page(cur, mentioned_name)
 
     cur.execute(
         "SELECT candidate_nconst, candidate_count, evidence_type, resolved, checked_at "
@@ -99,8 +145,10 @@ def get_mention_review_context(cur, mention_id: int) -> dict:
         "mention_id": mention_id, "mentioned_name": mentioned_name, "character_name": character_name,
         "tconst": tconst, "primary_title": primary_title, "start_year": start_year,
         "film_page_excerpt": _excerpt(film_wikitext, mentioned_name),
-        "actor_page_excerpt": _excerpt(actor_page_wikitext, mentioned_name) if actor_page_wikitext else None,
+        "actor_page_excerpt": _actor_page_excerpt(actor_page_wikitext, mentioned_name),
         "actor_page_found": actor_page_wikitext is not None,
+        "actor_page_title": actor_page_title,
+        "actor_page_redirected_from": actor_page_redirected_from,
         "candidate": candidate,
         "current_correction": current,
         "reconciliation_state": recon["state"],
@@ -333,36 +381,68 @@ def apply_reconciliation(conn, tconsts: list[str]) -> dict:
     return {"tconsts": tconsts, "before": before, "after": after, "reconcile_report": report}
 
 
-def search_pinned_name_basics(name_basics_path: str, mentioned_name: str) -> list[dict]:
+_DISAMBIGUATION_SUFFIX_RE = re.compile(r"\s*\((?:[IVXLCDM]+|\d+)\)\s*$")
+
+
+def _strip_disambiguation_suffix(name: str) -> str | None:
+    """Cinemorgue mentions sometimes carry an IMDb-style disambiguator
+    ("Don Lynch (II)") when the site itself needed to tell two same-
+    named people apart. IMDb's own name.basics primaryName field never
+    includes that suffix -- it disambiguates by nconst instead -- so
+    searching the full mentioned string finds nothing even when the
+    base name has real candidates (confirmed: "Don Lynch (II)" finds 0
+    in the pinned catalog; "Don Lynch" alone finds 7, several plausibly
+    period-appropriate). Returns the suffix-stripped name, or None if
+    there was no such suffix to strip."""
+    stripped = _DISAMBIGUATION_SUFFIX_RE.sub("", name)
+    return stripped if stripped != name else None
+
+
+def search_pinned_name_basics(name_basics_path: str, index_path: str, mentioned_name: str) -> list[dict]:
     """Reaches people who exist on IMDb but aren't in core.persons or
     this title's own title.principals -- the actual gap the automated
     knownForTitles resolver reports as "name candidates exist but none
     has this tconst in their own knownFor" (184 of 210 mentions in
-    batch 5 fall exactly here). Reuses cinemorgue_person_import's own
-    _read_name_basics against the FULL ~13M-person pinned catalog, not
-    the watched-cohort-scoped core.persons table -- every candidate
-    with this normalized name is returned, including ones whose
-    knownForTitles doesn't include this specific film, so a reviewer
-    can disambiguate by birth year/professions/other known titles
-    instead of being limited to what the automated tier already ruled
-    out. A missing title.principals credit never blocks this path."""
-    from pipeline.postgres.cinemorgue_person_import import _normalize_person_name, _read_name_basics
+    batch 5 fall exactly here). Queries the snapshot-keyed index
+    (name_basics_index.py) over the FULL ~13M-person pinned catalog,
+    not the watched-cohort-scoped core.persons table -- every
+    candidate with this normalized name is returned, including ones
+    whose knownForTitles doesn't include this specific film, so a
+    reviewer can disambiguate by birth year/professions/other known
+    titles instead of being limited to what the automated tier already
+    ruled out. A missing title.principals credit never blocks this
+    path. Indexed: ~0.5ms per call once the index exists (built once,
+    lazily, on first use -- the same ~20-30s a full unindexed scan
+    always cost), vs. ~22s for a scan-per-call against the real
+    13M-row catalog.
 
-    matches = _read_name_basics(name_basics_path, {mentioned_name})
-    candidates = matches.get(_normalize_person_name(mentioned_name), [])
-    return [
-        {
-            "nconst": nconst, "primary_name": real_name,
-            "birth_year": None if birth in ("\\N", "", None) else int(birth),
-            "death_year": None if death in ("\\N", "", None) else int(death),
-            "professions": [p for p in prof.split(",") if p and p != "\\N"],
-            "known_for_titles": sorted(known_for),
-        }
-        for nconst, real_name, birth, death, prof, known_for in candidates
-    ]
+    If the mentioned name as written finds nothing AND it carries an
+    IMDb-style disambiguation suffix, also searches the base name --
+    the suffix alone is never enough to pick which of the resulting
+    candidates is correct, so each one here is tagged accordingly
+    (matched_via='base_name_disambiguation_suffix_stripped') rather
+    than silently presented as if it matched the mention exactly. The
+    original mentioned_name is never altered or lost -- only the
+    search uses the stripped form."""
+    from pipeline.postgres.name_basics_index import search_index
+
+    candidates = search_index(index_path, name_basics_path, mentioned_name)
+    if candidates:
+        for c in candidates:
+            c["matched_via"] = "exact"
+        return candidates
+
+    base_name = _strip_disambiguation_suffix(mentioned_name)
+    if base_name:
+        base_candidates = search_index(index_path, name_basics_path, base_name)
+        for c in base_candidates:
+            c["matched_via"] = "base_name_disambiguation_suffix_stripped"
+        return base_candidates
+
+    return candidates
 
 
-def inspect_pinned_nconst(cur, name_basics_path: str, nconst: str) -> dict | None:
+def inspect_pinned_nconst(cur, name_basics_path: str, index_path: str, nconst: str) -> dict | None:
     """Looks up ONE specific nconst a reviewer has already found (e.g.
     on imdb.com itself, for an alias/married-name/spelling difference
     beyond what normalization catches) directly against the pinned
@@ -371,27 +451,18 @@ def inspect_pinned_nconst(cur, name_basics_path: str, nconst: str) -> dict | Non
     Also reports whether this person is already in core.persons, since
     that changes what confirm_identity vs. import_and_confirm_identity
     needs to do."""
-    from pipeline.postgres.cinemorgue_person_import import _read_name_basics_by_nconst
+    from pipeline.postgres.name_basics_index import lookup_nconst_index
 
-    rows = _read_name_basics_by_nconst(name_basics_path, {nconst})
-    row = rows.get(nconst)
-    if row is None:
+    identity = lookup_nconst_index(index_path, name_basics_path, nconst)
+    if identity is None:
         return None
-    real_name, birth, death, prof, known_for = row
     cur.execute("SELECT 1 FROM core.persons WHERE nconst=%s", (nconst,))
-    already_in_cohort = cur.fetchone() is not None
-    return {
-        "nconst": nconst, "primary_name": real_name,
-        "birth_year": None if birth in ("\\N", "", None) else int(birth),
-        "death_year": None if death in ("\\N", "", None) else int(death),
-        "professions": [p for p in prof.split(",") if p and p != "\\N"],
-        "known_for_titles": sorted(known_for),
-        "already_in_core_persons": already_in_cohort,
-    }
+    identity["already_in_core_persons"] = cur.fetchone() is not None
+    return identity
 
 
 def import_and_confirm_identity(
-    conn, name_basics_path: str, mentioned_name: str, tconst: str, nconst: str, snapshot_id: str, *,
+    conn, name_basics_path: str, index_path: str, mentioned_name: str, tconst: str, nconst: str, snapshot_id: str, *,
     note: str | None = None, supersedes_correction_id: int | None = None,
 ) -> dict:
     """The missing-person counterpart to confirm_identity: for a
@@ -410,7 +481,7 @@ def import_and_confirm_identity(
     from pipeline.postgres.cinemorgue_person_import import IMPORTER_VERSION
 
     cur = conn.cursor()
-    identity = inspect_pinned_nconst(cur, name_basics_path, nconst)
+    identity = inspect_pinned_nconst(cur, name_basics_path, index_path, nconst)
     if identity is None:
         raise IdentityReviewError(
             f"{nconst!r} is not in the pinned IMDb name.basics snapshot -- cannot import an unverifiable identity."

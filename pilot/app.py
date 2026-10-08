@@ -69,6 +69,13 @@ PINNED_NAME_BASICS_PATH = os.path.join(
     os.path.dirname(__file__), "..", "data", "raw",
     f"imdb_snapshot_{PINNED_IMDB_SNAPSHOT_ID}", "name.basics.tsv.gz",
 )
+# Derived, rebuildable index (name_basics_index.py) -- never checked
+# into git (data/*.db is gitignored). Built lazily on first use; after
+# that, a search is an indexed SQLite lookup instead of a ~13M-row
+# gzip scan (~0.5ms vs. ~22s, measured against the real pinned file).
+PINNED_NAME_BASICS_INDEX_PATH = os.path.join(
+    os.path.dirname(__file__), "..", "data", f"name_basics_index_{PINNED_IMDB_SNAPSHOT_ID}.db",
+)
 
 
 @contextmanager
@@ -204,10 +211,27 @@ def api_title_deaths(tconst: str):
             "AND component='death_content_vector'", (build_id, tconst),
         )
         vector = cur.fetchone()[0]
+        # Per-character detail, alongside the aggregate counts above --
+        # a reversed death (finality='reversed': the character is
+        # killed on screen and then comes back) is labeled as exactly
+        # that, never collapsed into "survives" or omitted as if no
+        # death were depicted. This is Cinemorgue's own in-story
+        # classification; it says nothing about narrative_role/
+        # ending_state (personal.character_assessments), which stays
+        # the only source for protagonist/ending-survival claims.
+        cur.execute(
+            "SELECT character_name, canonical_outcome, finality, certainty FROM cinemorgue.death_events "
+            "WHERE tconst=%s ORDER BY character_name", (tconst,),
+        )
+        events = [
+            {"character_name": r[0], "canonical_outcome": r[1], "finality": r[2], "certainty": r[3]}
+            for r in cur.fetchall()
+        ]
         return {
             "available": True,
             "total_deaths": vector[0], "male": vector[1], "female": vector[2],
             "unknown_sex": vector[3], "film_sourced": vector[4], "artist_sourced": vector[5],
+            "events": events,
         }
 
 
@@ -614,10 +638,11 @@ def api_identity_review_search_imdb_persons(name: str):
     core.persons/this title's own cast) for a given name -- reaches
     people the automated knownForTitles/title.principals resolvers
     correctly reported as out of reach, without requiring a
-    title.principals credit. A full-catalog scan, so this is slow
-    (multi-second) by nature -- a deliberate, occasional reviewer
-    action, not a hot path."""
-    return {"candidates": search_pinned_name_basics(PINNED_NAME_BASICS_PATH, name)}
+    title.principals credit. Indexed (name_basics_index.py): the first
+    call after a snapshot refresh pays a one-time ~30s build cost,
+    every call after that is a sub-millisecond indexed lookup, not a
+    13M-row scan."""
+    return {"candidates": search_pinned_name_basics(PINNED_NAME_BASICS_PATH, PINNED_NAME_BASICS_INDEX_PATH, name)}
 
 
 @app.get("/api/identity-review/imdb-person/{nconst}")
@@ -626,7 +651,7 @@ def api_identity_review_inspect_imdb_person(nconst: str):
     import -- never imports blind off an entered id string."""
     with get_conn() as conn:
         cur = conn.cursor()
-        identity = inspect_pinned_nconst(cur, PINNED_NAME_BASICS_PATH, nconst)
+        identity = inspect_pinned_nconst(cur, PINNED_NAME_BASICS_PATH, PINNED_NAME_BASICS_INDEX_PATH, nconst)
         if identity is None:
             raise HTTPException(404, f"{nconst} is not in the pinned IMDb name.basics snapshot.")
         return identity
@@ -652,8 +677,9 @@ def api_identity_review_import_and_confirm(mention_id: int, body: IdentityImport
             raise HTTPException(404, str(e))
         try:
             result = import_and_confirm_identity(
-                conn, PINNED_NAME_BASICS_PATH, context["mentioned_name"], context["tconst"], body.nconst,
-                PINNED_IMDB_SNAPSHOT_ID, note=body.note, supersedes_correction_id=body.supersedes_correction_id,
+                conn, PINNED_NAME_BASICS_PATH, PINNED_NAME_BASICS_INDEX_PATH, context["mentioned_name"],
+                context["tconst"], body.nconst, PINNED_IMDB_SNAPSHOT_ID,
+                note=body.note, supersedes_correction_id=body.supersedes_correction_id,
             )
         except IdentityReviewError as e:
             raise HTTPException(400, str(e))

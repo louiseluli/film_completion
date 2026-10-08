@@ -247,6 +247,126 @@ class TestIdentityReview:
 
 
 @requires_pg
+class TestActorPageRedirectAndDisambiguation:
+    """Two gaps the controller found in the earlier 20-mention review
+    round: a Cinemorgue actor-page lookup that missed redirect stubs
+    entirely (confirmed real: ~2,653 in the pinned snapshot), and a
+    disambiguation suffix like "(II)" that made an IMDb catalog search
+    find nothing even when the base name has real candidates."""
+
+    def _seed_mention(self, cur, snapshot_id, mentioned_name, tconst=TCONST):
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now()) "
+            "ON CONFLICT (snapshot_id) DO NOTHING", (snapshot_id,),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Title', 'title', 0, "
+            "%s, 'x') RETURNING id",
+            (snapshot_id, f"Some intro text. [[{mentioned_name}]] played a role and died. More text after."),
+        )
+        page_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO cinemorgue.title_matches (source_page_id, tconst, match_status, normalized_title, "
+            "normalized_year, match_method, confidence) VALUES (%s, %s, 'matched', 'Fixture Title', 2000, "
+            "'title_year_exact', 0.9)", (page_id, tconst),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.unresolved_mentions (source_page_id, mentioned_name, character_name) "
+            "VALUES (%s, %s, 'Some Role') RETURNING id", (page_id, mentioned_name),
+        )
+        return page_id, cur.fetchone()[0]
+
+    def _cleanup(self, cur, snapshot_id, mentioned_names, tconst=TCONST):
+        for name in mentioned_names:
+            cur.execute(
+                "DELETE FROM personal.identity_corrections WHERE mentioned_name=%s AND tconst=%s", (name, tconst),
+            )
+            cur.execute(
+                "DELETE FROM cinemorgue.person_identity_candidates WHERE mentioned_name=%s AND tconst=%s",
+                (name, tconst),
+            )
+        cur.execute(
+            "DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id IN "
+            "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+        )
+        cur.execute(
+            "DELETE FROM cinemorgue.title_matches WHERE source_page_id IN "
+            "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (snapshot_id,),
+        )
+        cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = %s", (snapshot_id,))
+        cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = %s", (snapshot_id,))
+        cur.connection.commit()
+
+    def test_actor_page_lookup_follows_a_real_redirect_stub(self, pg_conn):
+        # Mirrors the real, confirmed Cinemorgue case: "Francois Guetary"
+        # is a bare "#REDIRECT [[François Guétary]]" stub classified
+        # page_type='unknown', not 'person' -- a plain page_type='person'
+        # exact-title lookup finds nothing even though the real bio
+        # page exists right behind the redirect.
+        cur = pg_conn.cursor()
+        snapshot_id = "pytest-redirect"
+        mentioned_name = "Francois Guetary"
+        _, mention_id = self._seed_mention(cur, snapshot_id, mentioned_name)
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES (%s, 'p1', %s, 'unknown', 0, "
+            "'#REDIRECT [[François Guétary]]', 'x')", (snapshot_id, mentioned_name),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES (%s, 'p2', 'François Guétary', 'person', 0, "
+            "'French singer and actor, born 1915. Film Deaths: nothing documented.', 'x')", (snapshot_id,),
+        )
+        pg_conn.commit()
+        try:
+            ctx = get_mention_review_context(cur, mention_id)
+            assert ctx["actor_page_found"] is True
+            assert ctx["actor_page_title"] == "François Guétary"
+            assert ctx["actor_page_redirected_from"] == mentioned_name
+            assert "French singer" in ctx["actor_page_excerpt"]
+        finally:
+            self._cleanup(cur, snapshot_id, [mentioned_name])
+
+    def test_actor_page_lookup_without_a_redirect_is_unaffected(self, pg_conn):
+        cur = pg_conn.cursor()
+        snapshot_id, page_id, mention_id = TestIdentityReview()._seed(cur)
+        pg_conn.commit()
+        try:
+            ctx = get_mention_review_context(cur, mention_id)
+            assert ctx["actor_page_found"] is False
+            assert ctx["actor_page_redirected_from"] is None
+        finally:
+            TestIdentityReview()._cleanup(cur, snapshot_id)
+
+    def test_search_falls_back_to_base_name_when_suffixed_name_finds_nothing(self, tmp_path):
+        name_basics_path = _write_name_basics(tmp_path, [
+            ("nm0001001", "Don Lynch", "\\N", "\\N", "actor", "tt0001001"),
+            ("nm0001002", "Don Lynch", "\\N", "\\N", "producer", "tt0001002"),
+        ])
+        index_path = str(tmp_path / "index.db")
+        results = search_pinned_name_basics(name_basics_path, index_path, "Don Lynch (II)")
+        assert len(results) == 2
+        assert all(r["matched_via"] == "base_name_disambiguation_suffix_stripped" for r in results)
+        assert {r["nconst"] for r in results} == {"nm0001001", "nm0001002"}
+
+    def test_search_prefers_exact_match_and_never_falls_back_when_one_exists(self, tmp_path):
+        name_basics_path = _write_name_basics(tmp_path, [
+            ("nm0002001", "Jane Doe (II)", "\\N", "\\N", "actress", "tt0002001"),
+        ])
+        index_path = str(tmp_path / "index.db")
+        results = search_pinned_name_basics(name_basics_path, index_path, "Jane Doe (II)")
+        assert len(results) == 1
+        assert results[0]["matched_via"] == "exact"
+
+    def test_search_with_no_suffix_and_no_match_returns_empty(self, tmp_path):
+        name_basics_path = _write_name_basics(tmp_path, [])
+        index_path = str(tmp_path / "index.db")
+        assert search_pinned_name_basics(name_basics_path, index_path, "Totally Fixture Nobody") == []
+
+
+@requires_pg
 class TestFullReconciliationPipeline:
     """The end-to-end demonstration the controller asked for: an
     unresolved mention actually becoming an attributable claim/event
@@ -450,21 +570,22 @@ class TestFullReconciliationPipeline:
         name_basics_path = _write_name_basics(tmp_path, [
             (new_nconst, mentioned_name, "1945", "\\N", "actor", "tt0000001,tt0000002"),
         ])
+        index_path = str(tmp_path / "index.db")
         try:
             cur.execute("SELECT 1 FROM core.persons WHERE nconst=%s", (new_nconst,))
             assert cur.fetchone() is None  # genuinely missing beforehand
 
-            candidates = search_pinned_name_basics(name_basics_path, mentioned_name)
+            candidates = search_pinned_name_basics(name_basics_path, index_path, mentioned_name)
             assert len(candidates) == 1
             assert candidates[0]["nconst"] == new_nconst
             assert candidates[0]["birth_year"] == 1945
 
-            identity = inspect_pinned_nconst(cur, name_basics_path, new_nconst)
+            identity = inspect_pinned_nconst(cur, name_basics_path, index_path, new_nconst)
             assert identity["already_in_core_persons"] is False
             assert identity["primary_name"] == mentioned_name
 
             result = import_and_confirm_identity(
-                pg_conn, name_basics_path, mentioned_name, self.TCONST, new_nconst, "pytest-snapshot",
+                pg_conn, name_basics_path, index_path, mentioned_name, self.TCONST, new_nconst, "pytest-snapshot",
                 note="verified against pinned name.basics",
             )
             pg_conn.commit()
@@ -488,7 +609,7 @@ class TestFullReconciliationPipeline:
             # Re-importing the same already-imported person a second
             # time must not re-create them or lose first_imported_at.
             result2 = import_and_confirm_identity(
-                pg_conn, name_basics_path, mentioned_name, self.TCONST, new_nconst, "pytest-snapshot",
+                pg_conn, name_basics_path, index_path, mentioned_name, self.TCONST, new_nconst, "pytest-snapshot",
             )
             pg_conn.commit()
             assert result2["imported_new_person"] is False
@@ -497,8 +618,9 @@ class TestFullReconciliationPipeline:
 
     def test_import_rejects_nconst_not_in_pinned_catalog(self, pg_conn, tmp_path):
         name_basics_path = _write_name_basics(tmp_path, [])
+        index_path = str(tmp_path / "index.db")
         cur = pg_conn.cursor()
         with pytest.raises(IdentityReviewError, match="not in the pinned"):
             import_and_confirm_identity(
-                pg_conn, name_basics_path, "Nobody", self.TCONST, "nm0000000", "pytest-snapshot",
+                pg_conn, name_basics_path, index_path, "Nobody", self.TCONST, "nm0000000", "pytest-snapshot",
             )

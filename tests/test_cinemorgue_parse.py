@@ -3,6 +3,7 @@ from pipeline.postgres.cinemorgue_parse import (
     extract_categories,
     extract_imdb_nconst,
     extract_imdb_tconst,
+    extract_redirect_target,
     normalize_title_and_year,
     parse_person_page,
     parse_title_page,
@@ -103,6 +104,27 @@ class TestExtractImdbIds:
 
     def test_none_when_absent(self):
         assert extract_imdb_tconst(HOUSE_OF_WAX_PAGE) is None
+
+
+class TestExtractRedirectTarget:
+    def test_real_accent_variant_redirect(self):
+        # Real Cinemorgue page, confirmed in the pinned snapshot:
+        # "Francois Guetary" (ASCII) is a bare redirect to the page
+        # that actually carries his death info.
+        assert extract_redirect_target("#REDIRECT [[François Guétary]]") == "François Guétary"
+
+    def test_real_nickname_variant_redirect(self):
+        assert extract_redirect_target('#REDIRECT [[Pat Morita]]') == "Pat Morita"
+
+    def test_piped_redirect_target_uses_link_not_display_text(self):
+        assert extract_redirect_target("#REDIRECT [[Ricky Schroder|Rick Schroeder]]") == "Ricky Schroder"
+
+    def test_ordinary_page_is_not_a_redirect(self):
+        assert extract_redirect_target(VINCENT_PRICE_PAGE) is None
+
+    def test_none_and_empty_text_are_not_redirects(self):
+        assert extract_redirect_target(None) is None
+        assert extract_redirect_target("") is None
 
 
 class TestExtractCategories:
