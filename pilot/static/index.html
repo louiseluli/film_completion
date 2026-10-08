@@ -1015,7 +1015,14 @@ async function revealDeaths(tconst, elId) {
           outcomeLabel = 'documented death, later retconned within the story';
         }
         const disputedTag = ev.certainty === 'disputed' ? ' <span class="badge conflict">disputed</span>' : '';
-        return `<div class="obs-item"><div class="obs-head"><span>${escHtml(ev.character_name || '(unnamed)')}</span>`
+        // Several characters can share one crowd-scene label (e.g.
+        // "Hebrew at Golden Calf") -- the actor's own IMDb-canonical
+        // name/nconst is what actually distinguishes these records,
+        // never just the repeated character label.
+        const who = ev.nconst
+          ? `<a href="#" style="color:var(--accent)" onclick="renderActorPage('${escHtml(ev.nconst)}'); return false;">${escHtml(ev.actor_name || ev.nconst)}</a>`
+          : '<span class="meta">(actor not yet identified)</span>';
+        return `<div class="obs-item"><div class="obs-head"><span>${who} as ${escHtml(ev.character_name || '(unnamed)')}</span>`
           + `<span class="meta">${outcomeLabel}${disputedTag}</span></div></div>`;
       }).join('') + '</div>';
     }
@@ -1278,6 +1285,37 @@ async function renderActorPage(nconst) {
     }).join('') + `</div>`;
   }
 
+  // Sourced Cinemorgue film outcomes -- "which films did this actor
+  // die in?" with the actual evidence behind each one, kept visibly
+  // separate from d.death_year above (the person's own real,
+  // biographical death) and from character_roles (the separately
+  // human-assessed narrative-role layer this never substitutes for).
+  html += `<div class="pool-note" style="margin-top:10px">Sourced Cinemorgue film outcomes -- every documented death/survival event for this person, across all films, with the source excerpt behind it.</div>`;
+  if (!d.cinemorgue_film_outcomes.length) {
+    html += `<div class="meta">No sourced Cinemorgue events recorded for this person yet.</div>`;
+  } else {
+    html += `<div class="obs-list">` + d.cinemorgue_film_outcomes.map(ev => {
+      let outcomeLabel = escHtml(ev.canonical_outcome || 'unresolved');
+      if (ev.finality === 'reversed') {
+        const depiction = ev.presentation === 'on_screen' ? 'on-screen death' :
+          ev.presentation === 'off_screen' ? 'off-screen death' : 'death';
+        outcomeLabel = `documented ${depiction} followed by revival (not evidence of survival at the ending)`;
+      } else if (ev.finality === 'retconned') {
+        outcomeLabel = 'documented death, later retconned within the story';
+      }
+      const disputedTag = ev.certainty === 'disputed' ? ' <span class="badge conflict">disputed</span>' : '';
+      const sources = ev.source_excerpts.length
+        ? `<details><summary>${ev.source_excerpts.length} source excerpt${ev.source_excerpts.length > 1 ? 's' : ''}</summary>`
+          + ev.source_excerpts.map(e => `<div class="meta">"...${escHtml(e)}..."</div>`).join('') + `</details>`
+        : '';
+      return `<div class="obs-item">
+        <div class="obs-head"><span><strong onclick="renderStandaloneFilm('${escHtml(ev.tconst)}')" style="cursor:pointer;color:var(--accent)">${escHtml(ev.film_title)} (${ev.film_year || '?'})</strong>: ${escHtml(ev.character_name || '(unnamed)')} -- ${outcomeLabel}${disputedTag}</span></div>
+        <div class="meta">film coverage: ${escHtml(ev.film_coverage_status)}, certainty: ${escHtml(ev.certainty || 'unknown')}</div>
+        ${sources}
+      </div>`;
+    }).join('') + `</div>`;
+  }
+
   html += `<div class="pool-note" style="margin-top:10px">Manual observations -- every entry recorded about this person, across all their films.</div>`;
   if (!d.observations.length) {
     html += `<div class="meta">No observations recorded for this person yet.</div>`;
@@ -1296,8 +1334,85 @@ async function renderActorPage(nconst) {
       </div>`;
     }).join('') + `</div>`;
   }
+
+  const filmoId = 'filmo-' + nconst;
+  html += `<div class="pool-note" style="margin-top:10px">Full catalogued filmography -- every film in the currently imported catalog this person is credited in (IMDb title.principals) or has a confirmed identity-review resolution for, independent of whether anyone has recorded a death/survival event for it.</div>`;
+  html += `<button class="secondary" onclick="toggleActorFilmography('${escHtml(nconst)}','${filmoId}')">Show full filmography</button>`;
+  html += `<div id="${filmoId}" style="display:none;margin-top:8px"></div>`;
+
   html += `<button class="secondary" style="margin-top:10px" onclick="this.closest('.anchor-block').remove()">Close</button>`;
   block.innerHTML = html;
+}
+
+async function toggleActorFilmography(nconst, filmoId) {
+  const el = document.getElementById(filmoId);
+  if (!el) return;
+  if (el.style.display === 'block') { el.style.display = 'none'; return; }
+  el.style.display = 'block';
+  el.innerHTML = `
+    <div class="filter-row" role="radiogroup" aria-label="Filmography pool">
+      <label class="pick"><input type="radio" name="filmo-status-${filmoId}" value="all" checked> All</label>
+      <label class="pick"><input type="radio" name="filmo-status-${filmoId}" value="watched"> Watched</label>
+      <label class="pick"><input type="radio" name="filmo-status-${filmoId}" value="unwatched"> Unwatched</label>
+    </div>
+    <div class="filter-row">
+      <label>Decade</label><input type="number" id="filmo-decade-${filmoId}" step="10" min="1800" style="width:90px">
+      <label>Year</label><input type="number" id="filmo-year-${filmoId}" style="width:80px">
+      <label>Genre</label><input type="text" id="filmo-genre-${filmoId}" style="width:110px">
+    </div>
+    <div class="filter-row">
+      <label>Director</label><input type="text" id="filmo-director-${filmoId}" style="width:140px">
+      <label>Outcome</label><select id="filmo-outcome-${filmoId}"><option value="">(any)</option></select>
+      <button class="secondary" onclick="runActorFilmography('${escHtml(nconst)}','${filmoId}')">Apply filters</button>
+    </div>
+    <div id="${filmoId}-results"></div>`;
+  await runActorFilmography(nconst, filmoId);
+}
+
+async function runActorFilmography(nconst, filmoId) {
+  const resultsEl = document.getElementById(`${filmoId}-results`);
+  if (!resultsEl) return;
+  resultsEl.innerHTML = '<div class="loading">Loading...</div>';
+  const params = new URLSearchParams();
+  const statusInput = document.querySelector(`input[name="filmo-status-${filmoId}"]:checked`);
+  params.set('status', statusInput ? statusInput.value : 'all');
+  const decade = document.getElementById(`filmo-decade-${filmoId}`).value.trim();
+  if (decade) params.set('decade', decade);
+  const year = document.getElementById(`filmo-year-${filmoId}`).value.trim();
+  if (year) params.set('year', year);
+  const genre = document.getElementById(`filmo-genre-${filmoId}`).value.trim();
+  if (genre) params.set('genre', genre);
+  const director = document.getElementById(`filmo-director-${filmoId}`).value.trim();
+  if (director) params.set('director', director);
+  const outcomeSel = document.getElementById(`filmo-outcome-${filmoId}`);
+  if (outcomeSel && outcomeSel.value) params.set('outcome_state', outcomeSel.value);
+
+  let data;
+  try {
+    data = await fetchJson(`/api/person/${encodeURIComponent(nconst)}/filmography?${params.toString()}`);
+  } catch (e) {
+    resultsEl.innerHTML = `<div class="death-box">${escHtml(e.message)}</div>`;
+    return;
+  }
+  if (outcomeSel && !outcomeSel.dataset.populated) {
+    outcomeSel.innerHTML = '<option value="">(any)</option>' + Object.entries(data.outcome_labels)
+      .map(([key, label]) => `<option value="${escHtml(key)}">${escHtml(label)}</option>`).join('');
+    outcomeSel.value = params.get('outcome_state') || '';
+    outcomeSel.dataset.populated = '1';
+  }
+  resultsEl.innerHTML = `<div class="pool-note">${data.returned} of ${data.total_films} films shown.</div>` + (
+    data.films.length
+      ? `<div class="obs-list">` + data.films.map(f => {
+          const provenanceTags = f.provenance.map(p => `<span class="tag">${escHtml(p.replace(/_/g, ' '))}</span>`).join(' ');
+          const watchedTag = f.is_watched ? '<span class="tag">watched</span>' : '<span class="tag">unwatched</span>';
+          const outcomeLabel = escHtml(data.outcome_labels[f.outcome_state] || f.outcome_state);
+          return `<div class="obs-item">
+            <div class="obs-head"><span><strong onclick="renderStandaloneFilm('${escHtml(f.tconst)}')" style="cursor:pointer;color:var(--accent)">${escHtml(f.primary_title)} (${f.start_year || '?'})</strong> ${watchedTag} ${provenanceTags}</span></div>
+            <div class="meta">${outcomeLabel}${f.genres.length ? ' -- ' + escHtml(f.genres.join(', ')) : ''}${f.directors.length ? ' -- dir. ' + escHtml(f.directors.join(', ')) : ''}</div>
+          </div>`;
+        }).join('') + `</div>`
+      : '<div class="meta">No films match these filters.</div>'
+  );
 }
 
 document.getElementById('find-film-btn').addEventListener('click', async () => {

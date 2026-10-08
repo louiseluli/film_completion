@@ -18,6 +18,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from pilot.actor_filmography import OUTCOME_LABELS, filter_filmography, get_actor_filmography
 from pilot.character_evidence import (
     CharacterEvidenceError,
     add_portrayal,
@@ -223,12 +224,22 @@ def api_title_deaths(tconst: str):
         # classification; it says nothing about narrative_role/
         # ending_state (personal.character_assessments), which stays
         # the only source for protagonist/ending-survival claims.
+        # Several characters can share the same crowd-scene label (e.g.
+        # "Hebrew at Golden Calf" in The Ten Commandments) -- nconst
+        # and the actor's own IMDb-canonical name are included so each
+        # event is actually distinguishable, not just a repeated
+        # character label with no way to tell the records apart.
         cur.execute(
-            "SELECT character_name, canonical_outcome, finality, certainty, presentation "
-            "FROM cinemorgue.death_events WHERE tconst=%s ORDER BY character_name", (tconst,),
+            "SELECT de.event_id, de.nconst, p.primary_name, de.character_name, de.canonical_outcome, "
+            "de.finality, de.certainty, de.presentation FROM cinemorgue.death_events de "
+            "LEFT JOIN core.persons p ON p.nconst = de.nconst "
+            "WHERE de.tconst=%s ORDER BY p.primary_name NULLS LAST, de.character_name", (tconst,),
         )
         events = [
-            {"character_name": r[0], "canonical_outcome": r[1], "finality": r[2], "certainty": r[3], "presentation": r[4]}
+            {
+                "event_id": r[0], "nconst": r[1], "actor_name": r[2], "character_name": r[3],
+                "canonical_outcome": r[4], "finality": r[5], "certainty": r[6], "presentation": r[7],
+            }
             for r in cur.fetchall()
         ]
         return {
@@ -803,8 +814,77 @@ def api_person(nconst: str):
         # exists but says ending_state='not_reviewed').
         character_roles = get_current_assessments_for_actor(cur, nconst)
 
+        # "Which films did this actor die in?" -- every sourced
+        # Cinemorgue death_events row for this nconst, across every
+        # film, kept visibly separate from `death_year` above (the
+        # person's own real, biographical death) and from
+        # `character_roles` (the separately human-assessed narrative-
+        # role/ending-state layer, which this never substitutes for).
+        # Each entry carries its film's current coverage status and
+        # the actual source excerpt(s) the event was built from, so a
+        # reader never has to take the certainty/finality fields on
+        # faith.
+        cur.execute(
+            "SELECT de.event_id, de.tconst, t.primary_title, t.start_year, de.character_name, "
+            "de.canonical_outcome, de.finality, de.certainty, de.presentation "
+            "FROM cinemorgue.death_events de JOIN core.titles t ON t.tconst = de.tconst "
+            "WHERE de.nconst = %s ORDER BY t.start_year NULLS LAST, t.primary_title", (nconst,),
+        )
+        film_outcome_rows = cur.fetchall()
+        cinemorgue_film_outcomes = []
+        for event_id, ev_tconst, title, year, char_name, outcome, finality, certainty, presentation in film_outcome_rows:
+            cur.execute(
+                "SELECT status FROM reporting.title_cinemorgue_status WHERE tconst=%s", (ev_tconst,),
+            )
+            status_row = cur.fetchone()
+            cur.execute(
+                "SELECT DISTINCT oc.original_text_excerpt FROM cinemorgue.death_event_sources des "
+                "JOIN cinemorgue.outcome_claims oc ON oc.claim_id = des.claim_id "
+                "WHERE des.event_id = %s", (event_id,),
+            )
+            source_excerpts = [r[0] for r in cur.fetchall()]
+            cinemorgue_film_outcomes.append({
+                "event_id": event_id, "tconst": ev_tconst, "film_title": title, "film_year": year,
+                "character_name": char_name, "canonical_outcome": outcome, "finality": finality,
+                "certainty": certainty, "presentation": presentation,
+                "film_coverage_status": status_row[0] if status_row else "not_checked",
+                "source_excerpts": source_excerpts,
+            })
+
         return {
             "nconst": nconst, "primary_name": primary_name, "birth_year": birth_year, "death_year": death_year,
             "observations": observations,
             "character_roles": character_roles,
+            "cinemorgue_film_outcomes": cinemorgue_film_outcomes,
+        }
+
+
+@app.get("/api/person/{nconst}/filmography")
+def api_person_filmography(
+    nconst: str, status: str = ALL, decade: int | None = None, year: int | None = None,
+    genre: str | None = None, director: str | None = None, outcome_state: str | None = None,
+):
+    """The actor's full catalogued filmography -- "which films did
+    this actor die in?" Base set is never IMDb title.principals alone:
+    a confirmed identity-review resolution for this nconst also counts
+    (see pilot/actor_filmography.py), each film tagged with which
+    source(s) put it there. Every film gets exactly one outcome state;
+    missing information and a death-then-revival are never read as
+    survival at the ending."""
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT primary_name FROM core.persons WHERE nconst=%s", (nconst,))
+        row = cur.fetchone()
+        if row is None:
+            raise HTTPException(404, f"Unknown person {nconst}")
+        if status not in VALID_STATUSES:
+            raise HTTPException(400, f"status must be one of {VALID_STATUSES}, got {status!r}")
+        films = get_actor_filmography(cur, nconst)
+        filtered = filter_filmography(
+            films, status=status, decade=decade, year=year, genre=genre, director=director,
+            outcome_state=outcome_state,
+        )
+        return {
+            "nconst": nconst, "primary_name": row[0], "total_films": len(films), "returned": len(filtered),
+            "outcome_labels": OUTCOME_LABELS, "films": filtered,
         }
