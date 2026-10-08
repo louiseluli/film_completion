@@ -200,5 +200,51 @@
   ],
   "net_claims_delta": 21,
   "net_events_delta": 20,
-  "source_limitations": "138 of 158 originally-unresolved mentions in this batch had no matching Wikidata P161 cast statement under their exact or disambiguation-suffix-stripped name for their specific film -- genuinely unresolved, left for manual review, not re-attempted with the same method."
+  "source_limitations": "138 of 158 originally-unresolved mentions had no matching Wikidata P161 cast statement under their exact or disambiguation-suffix-stripped name for their specific film within THIS batch's own candidate search -- genuinely unresolved, left for manual review, not re-attempted with the same method. This 138 is a same-batch-candidate-search count, not the final remaining total -- see discrepancy_explanation below for why the actual after-count is 137, not 138.",
+  "discrepancy_explanation": {
+    "summary": "The 158->137 drop (21 fewer unresolved mentions) is NOT 20 confirmations + 1 unexplained; it is 20 explicit confirmations from this batch plus 1 pre-existing resolved candidate (Hector Mercado, tt0092857) that had never been applied until this batch's reconciliation touched that title as a side effect of confirming a different person in the same film.",
+    "extra_mention_accounted_for": {
+      "mentioned_name": "Hector Mercado",
+      "tconst": "tt0092857",
+      "nconst": "nm0580161",
+      "source": "cinemorgue.person_identity_candidates row id 11855, evidence_type='unique_knownfor_match', resolved=true, checked_at=2026-09-26T03:55:10 -- resolved by an earlier, unrelated session nearly two weeks before this batch ran, but never reconciled into personal.identity_corrections / applied to the title because tt0092857 was never reprocessed until now.",
+      "reconciliation_reason": "This batch confirmed 'Tim Russ' -> nm0750913 for tt0092857 (correction_id 98, created 2026-10-08T01:35:56), which put tt0092857 into this batch's recon_tconsts set. apply_reconciliation does a full delete+rebuild of a title's claims/events, re-reading ALL currently-resolved candidates for that title, not just the one just confirmed -- so the already-resolved-but-never-applied Hector Mercado candidate was picked up and applied for the first time in the same pass, reducing unresolved_mentions by 1 more than the 20 explicit confirmations alone would predict.",
+      "verification_method": "Computed before_17 = total_before(158) - (total_after(137) - after_17(63)) restricted to exactly the 17 tconsts reconciled in this batch, confirming the full 21-mention reduction is isolated to those 17 titles (not a side effect of unrelated baseline-pipeline reruns elsewhere), then cross-referenced person_identity_candidates.checked_at timestamps to find the one row resolved before this batch but applied within it."
+    },
+    "manual_review_clearances": {
+      "note": "cinemorgue.outcome_claims / cinemorgue.death_events are rebuilt destructively (full delete+reinsert) on every reconciliation pass, so the literal pre-fix row text no longer exists to diff byte-for-byte. What follows is the verified mechanism plus the current (post-fix) state of the specific claims that are sensitive to it.",
+      "mechanism": "reporting.title_cinemorgue_status (migration 031) sets status='manual_review' whenever ANY cinemorgue.death_events row for that tconst has certainty='disputed'. cinemorgue_reconcile.py sets a merged event's certainty to 'disputed' on a genuine canonical_outcome disagreement between an actor-page claim and a title-page claim about the same character, or when the parser flags a claim needs_manual_review (an unsplit composite character) -- never from a terse/unresolved listing alone.",
+      "tt0091630": {
+        "title": "Night of the Creeps (1986)",
+        "disputed_characters_now_resolved": [
+          {
+            "character": "Psycho Zombie", "nconst": "nm0744868",
+            "excerpt": "As human, he is shot in the chest with a shotgun (off-screen) by Tom Atkins... 27 years later, his buried decaying corpse is brought back to life by the alien parasites. Later he finally dies again when his head explodes being shot with a shotgun blast by Tom...",
+            "current_classification": "finality='permanent', death_depiction='permanent_death', canonical_outcome='dies', certainty='confirmed'",
+            "why_this_was_the_fix-sensitive_case": "The description contains revival language ('brought back to life') that the REVERSED_FINALITY_RE pattern alone would match, but REDEATH_AFTER_REVIVAL_RE correctly detects the later 'dies again' and keeps finality at 'permanent' rather than 'reversed' -- this is exactly the guard added in the earlier session's commit 38e5946 (the Night of the Living Dead / Harry Cooper case), now applying correctly to this title too."
+          },
+          {
+            "character": "Young Scientist", "nconst": "nm0001601",
+            "excerpt": "Throat ripped out by a possessed Ivan E. Roth... His body is later seen as police investigate in a morgue, he later returns from the dead after being possessed by one of the creeps high jacking his body. He once again dies when the slugs burst out of his head off-screen...",
+            "current_classification": "finality='permanent', death_depiction='permanent_death', canonical_outcome='dies', certainty='confirmed'",
+            "why_this_was_the_fix-sensitive_case": "Same redeath-after-revival shape ('returns from the dead' ... 'once again dies') -- the same guard applies."
+          }
+        ],
+        "conclusion": "Both of this title's revival-containing claims now resolve unambiguously to a permanent death with no disagreement against the terse title-page listings (canonical_outcome='unresolved' there, never a conflict). With no disputed death_events remaining for tt0091630, status correctly moved out of manual_review -- to incomplete_unresolved_people (not complete), because other cast mentions on this title are still unresolved."
+      },
+      "tt0095583": {
+        "title": "Maniac Cop (1988)",
+        "disputed_characters_now_resolved": [
+          {
+            "character": "Officer Matt Cordell", "nconst": "nm0120494",
+            "excerpt": "Stab to death by inmates in the prison shower; he comes back to life for revenge.",
+            "current_classification": "finality='reversed', death_depiction='temporary_or_reversed_death', canonical_outcome='survives', certainty='confirmed'",
+            "why_this_was_the_fix-sensitive_case": "This is the one actual revival in this title, with no subsequent redeath text, so REDEATH_AFTER_REVIVAL_RE correctly does not fire and finality stays 'reversed' -- consistent with, not contradicting, the terse title-page listing for the same character."
+          }
+        ],
+        "conclusion": "No death_events row for tt0095583 now has certainty='disputed', so status correctly moved out of manual_review -- also to incomplete_unresolved_people, since several of this title's cast mentions (e.g., the Captain Ripley / Commissioner Pike actor-name identity ambiguity) remain unresolved independently of this outcome question."
+      },
+      "caveat": "I cannot reconstruct the literal pre-fix claim rows byte-for-byte (they were overwritten by the destructive rebuild before this investigation), so this explanation is given at the mechanism + current-state level, not as a literal before/after row diff. The mechanism (certainty='disputed' driving manual_review, cleared by the redeath-after-revival guard) is verified against the live schema and current data, not inferred."
+    }
+  }
 }
