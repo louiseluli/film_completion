@@ -212,19 +212,23 @@ def api_title_deaths(tconst: str):
         )
         vector = cur.fetchone()[0]
         # Per-character detail, alongside the aggregate counts above --
-        # a reversed death (finality='reversed': the character is
-        # killed on screen and then comes back) is labeled as exactly
-        # that, never collapsed into "survives" or omitted as if no
-        # death were depicted. This is Cinemorgue's own in-story
+        # a reversed death (finality='reversed': the character dies,
+        # then comes back) is labeled as exactly that, never collapsed
+        # into "survives" or omitted as if no death were depicted.
+        # `presentation` (on_screen/off_screen/archival/mentioned, or
+        # None when the source doesn't say) is passed through too --
+        # the UI must say "on-screen" only when the parsed text
+        # actually supports it, never assume depiction from a bare
+        # death claim. This is Cinemorgue's own in-story
         # classification; it says nothing about narrative_role/
         # ending_state (personal.character_assessments), which stays
         # the only source for protagonist/ending-survival claims.
         cur.execute(
-            "SELECT character_name, canonical_outcome, finality, certainty FROM cinemorgue.death_events "
-            "WHERE tconst=%s ORDER BY character_name", (tconst,),
+            "SELECT character_name, canonical_outcome, finality, certainty, presentation "
+            "FROM cinemorgue.death_events WHERE tconst=%s ORDER BY character_name", (tconst,),
         )
         events = [
-            {"character_name": r[0], "canonical_outcome": r[1], "finality": r[2], "certainty": r[3]}
+            {"character_name": r[0], "canonical_outcome": r[1], "finality": r[2], "certainty": r[3], "presentation": r[4]}
             for r in cur.fetchall()
         ]
         return {

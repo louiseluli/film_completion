@@ -1,0 +1,339 @@
+"""Browser regression checks for the Recommendation Pilot frontend
+(pilot/static/index.html), covering the specific defects an
+interactive audit found and this session fixed: stale results after a
+pool/Include-Planned-Canceled control change, a crash on overlapping
+recommendation runs, no six-anchor enforcement, no failure/retry UI,
+and unescaped sourced text in innerHTML.
+
+Runs the REAL pilot app as a subprocess against film_completion_v2_test
+on a free local port -- never production, never a mocked frontend.
+Skipped entirely (not failed) when Playwright/Chromium or the test
+database aren't available, exactly like the requires_pg pattern the
+rest of this suite already uses, so a normal `pytest` run never
+requires a browser to be installed.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+
+import psycopg2
+import pytest
+
+from tests.conftest import EXPECTED_TEST_ROLE, TEST_DATABASE_ENV_VAR, _require_test_database, pg_available
+
+playwright_sync_api = pytest.importorskip(
+    "playwright.sync_api", reason="playwright not installed -- browser regression tests are optional",
+)
+
+try:
+    with playwright_sync_api.sync_playwright() as _p:
+        _b = _p.chromium.launch()
+        _b.close()
+    _CHROMIUM_AVAILABLE = True
+except Exception:
+    _CHROMIUM_AVAILABLE = False
+
+requires_browser = pytest.mark.skipif(
+    not (pg_available and _CHROMIUM_AVAILABLE),
+    reason="requires both FILM_COMPLETION_TEST_DATABASE_URL and a working Playwright/Chromium install",
+)
+
+BUILD_ID = "pytest-browser-regression"
+# tt9000001..07 watched -- SEVEN, deliberately one more than the
+# six-anchor cap, so there's an actual 7th checkbox available to click
+# and confirm gets rejected (six available checkboxes can only ever
+# prove "I clicked everything and 6 ended up checked," never that a
+# 7th attempt is refused). 08 unwatched+released (so pool switching
+# can be checked by actual membership, not just the displayed count);
+# 09 Planned (and carries the XSS payload title); 10 Canceled.
+WATCHED = [f"tt900000{i}" for i in range(1, 8)]
+UNWATCHED_RELEASED = ["tt9000008"]
+PLANNED = "tt9000009"
+CANCELED = "tt9000010"
+ALL_TCONSTS = WATCHED + UNWATCHED_RELEASED + [PLANNED, CANCELED]
+XSS_TITLE = '<img src=x onerror="window.__xss_fired=true">XSS Fixture'
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _wait_for_server(base_url: str, timeout: float = 15.0) -> None:
+    import urllib.request
+
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            urllib.request.urlopen(f"{base_url}/", timeout=1).read()
+            return
+        except Exception:
+            time.sleep(0.3)
+    raise RuntimeError(f"pilot app never became reachable at {base_url}")
+
+
+@contextlib.contextmanager
+def _seeded_fixture(conn):
+    cur = conn.cursor()
+    _require_test_database(os.environ[TEST_DATABASE_ENV_VAR])
+    cur.execute("SELECT current_user")
+    if cur.fetchone()[0] != EXPECTED_TEST_ROLE:
+        raise RuntimeError("refusing to seed browser-regression fixtures: not connected as the test role")
+
+    cur.execute(
+        "INSERT INTO personal.users (user_id, email, external_id) OVERRIDING SYSTEM VALUE "
+        "VALUES (1, 'browser-regression@example.com', gen_random_uuid()) ON CONFLICT (user_id) DO NOTHING",
+    )
+    cur.execute(
+        "INSERT INTO features.feature_builds (build_id, status, builder_contract_id, completed_at, manifest) "
+        "VALUES (%s, 'complete', 'browser-regression-fixture', now(), '{}') "
+        "ON CONFLICT (build_id) DO NOTHING", (BUILD_ID,),
+    )
+    from pilot.similarity import SIMILARITY_COMPONENTS
+
+    vectors = [(BUILD_ID, t, "imdb_genre_vector", [1.0, 0.0]) for t in ALL_TCONSTS]
+    cur.executemany(
+        "INSERT INTO features.title_vectors (build_id, tconst, component, vector) VALUES (%s,%s,%s,%s) "
+        "ON CONFLICT DO NOTHING", vectors,
+    )
+    masks = [
+        (BUILD_ID, t, component, component in ("imdb_genre_vector", "quality_vector"))
+        for t in ALL_TCONSTS for component in SIMILARITY_COMPONENTS
+    ]
+    cur.executemany(
+        "INSERT INTO features.coverage_masks (build_id, tconst, component, available) VALUES (%s,%s,%s,%s) "
+        "ON CONFLICT DO NOTHING", masks,
+    )
+    for t in WATCHED:
+        cur.execute(
+            "INSERT INTO personal.watch_sessions (user_id, tconst, started_at, current_status, source_platform) "
+            "VALUES (1, %s, now(), 'watched', 'browser-regression-fixture') RETURNING session_id", (t,),
+        )
+    cur.execute(
+        "INSERT INTO enrichment.tmdb_detail (tconst, release_status) VALUES (%s, 'Planned') "
+        "ON CONFLICT (tconst) DO UPDATE SET release_status=EXCLUDED.release_status", (PLANNED,),
+    )
+    cur.execute(
+        "INSERT INTO enrichment.tmdb_detail (tconst, release_status) VALUES (%s, 'Canceled') "
+        "ON CONFLICT (tconst) DO UPDATE SET release_status=EXCLUDED.release_status", (CANCELED,),
+    )
+    cur.execute("SELECT primary_title FROM core.titles WHERE tconst=%s", (PLANNED,))
+    original_planned_title = cur.fetchone()[0]
+    cur.execute("UPDATE core.titles SET primary_title=%s WHERE tconst=%s", (XSS_TITLE, PLANNED))
+    conn.commit()
+    try:
+        yield
+    finally:
+        cur.execute(
+            "DELETE FROM personal.watch_events WHERE session_id IN "
+            "(SELECT session_id FROM personal.watch_sessions WHERE user_id=1)",
+        )
+        cur.execute("DELETE FROM personal.watch_sessions WHERE user_id=1")
+        cur.execute("DELETE FROM personal.users WHERE user_id=1")
+        cur.execute("DELETE FROM features.title_vectors WHERE build_id=%s", (BUILD_ID,))
+        cur.execute("DELETE FROM features.coverage_masks WHERE build_id=%s", (BUILD_ID,))
+        cur.execute("DELETE FROM features.feature_builds WHERE build_id=%s", (BUILD_ID,))
+        cur.execute("UPDATE core.titles SET primary_title=%s WHERE tconst=%s", (original_planned_title, PLANNED))
+        cur.execute(
+            "UPDATE enrichment.tmdb_detail SET release_status=NULL WHERE tconst IN (%s, %s)", (PLANNED, CANCELED),
+        )
+        conn.commit()
+
+
+@pytest.fixture(scope="module")
+def browser_pilot(request):
+    """Module-scoped: one seeded fixture + one subprocess server + one
+    browser, reused across every test function below so this file
+    doesn't pay the ~2s app-startup cost per test."""
+    if not (pg_available and _CHROMIUM_AVAILABLE):
+        pytest.skip("requires both the test database and a working Playwright/Chromium install")
+
+    conninfo = os.environ[TEST_DATABASE_ENV_VAR]
+    conn = psycopg2.connect(conninfo)
+    with _seeded_fixture(conn):
+        port = _free_port()
+        env = dict(os.environ)
+        env["FILM_COMPLETION_PG_DATABASE_URL"] = conninfo
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "pilot.app:app", "--port", str(port), "--host", "127.0.0.1"],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        base_url = f"http://127.0.0.1:{port}"
+        try:
+            _wait_for_server(base_url)
+            with playwright_sync_api.sync_playwright() as p:
+                browser = p.chromium.launch()
+                try:
+                    yield base_url, browser
+                finally:
+                    browser.close()
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    conn.close()
+
+
+@pytest.fixture
+def page(browser_pilot):
+    base_url, browser = browser_pilot
+    pg = browser.new_page(viewport={"width": 1280, "height": 1100})
+    page_errors = []
+    pg.on("pageerror", lambda exc: page_errors.append(str(exc)))
+    pg.goto(base_url + "/", wait_until="networkidle")
+    pg.page_errors = page_errors  # type: ignore[attr-defined]
+    yield pg
+    pg.close()
+
+
+@requires_browser
+class TestPoolRefresh:
+    def test_switching_pool_status_refreshes_without_a_second_click(self, page):
+        checkboxes = page.query_selector_all("#shortlist input[type=checkbox]")
+        for cb in checkboxes:
+            if cb.is_checked():
+                cb.click()
+        checkboxes[0].click()
+        page.click("#show-recs")
+        page.wait_for_selector("#anchors .anchor-block")
+        page.wait_for_timeout(400)
+
+        page.click('input[name="pool-status"][value="unwatched"]')
+        page.wait_for_timeout(600)
+        unwatched_text = page.text_content("#anchors")
+        assert "Pool: unwatched" in unwatched_text
+
+        page.click('input[name="pool-status"][value="all"]')
+        page.wait_for_timeout(600)
+        all_text = page.text_content("#anchors")
+        assert "Pool: all" in all_text
+        # Not just a different label -- the released-unwatched fixture
+        # must actually be present as real result membership once the
+        # pool includes unwatched titles.
+        assert "Fixture Feature Eight" in all_text
+        assert page.page_errors == []
+
+    def test_include_unreleased_toggle_changes_result_membership(self, page):
+        checkboxes = page.query_selector_all("#shortlist input[type=checkbox]")
+        for cb in checkboxes:
+            if cb.is_checked():
+                cb.click()
+        checkboxes[0].click()
+        page.click('input[name="pool-status"][value="all"]')
+        page.click("#show-recs")
+        page.wait_for_selector("#anchors .anchor-block")
+        page.wait_for_timeout(500)
+        before_text = page.text_content("#anchors")
+        assert "Fixture Feature Ten" not in before_text  # Canceled, excluded by default
+
+        page.check("#include-unreleased-box")
+        page.wait_for_timeout(600)
+        after_text = page.text_content("#anchors")
+        assert "UNRELEASED (Canceled)" in after_text
+        assert page.page_errors == []
+
+
+@requires_browser
+class TestAnchorLimit:
+    def test_seventh_anchor_rejected_with_a_clear_message(self, page):
+        checkboxes = page.query_selector_all("#shortlist input[type=checkbox]")
+        for cb in checkboxes:
+            if cb.is_checked():
+                cb.click()
+        for cb in checkboxes:
+            cb.click()
+            page.wait_for_timeout(20)
+        checked_count = sum(1 for cb in checkboxes if cb.is_checked())
+        assert checked_count == 6
+        assert "up to 6 anchors" in page.text_content("#shortlist-msg")
+
+    def test_zero_anchors_shows_a_clear_message_not_a_blank_panel(self, page):
+        checkboxes = page.query_selector_all("#shortlist input[type=checkbox]")
+        for cb in checkboxes:
+            if cb.is_checked():
+                cb.click()
+        page.click("#show-recs")
+        page.wait_for_timeout(300)
+        assert "pick at least one" in page.text_content("#anchors").lower()
+
+
+@requires_browser
+class TestOverlappingRuns:
+    def test_rapid_pool_switches_and_reruns_never_crash(self, page):
+        checkboxes = page.query_selector_all("#shortlist input[type=checkbox]")
+        for cb in checkboxes:
+            if cb.is_checked():
+                cb.click()
+        checkboxes[0].click()
+        checkboxes[1].click()
+        page.click("#show-recs")
+        page.click('input[name="pool-status"][value="watched"]')
+        page.click('input[name="pool-status"][value="all"]')
+        page.click("#show-recs")
+        page.wait_for_timeout(1200)
+        assert page.page_errors == []
+        # The page must have settled on real content, not be stuck mid-render.
+        assert "Pool: all" in page.text_content("#anchors")
+
+
+@requires_browser
+class TestFailureAndRetry:
+    def test_a_failed_request_shows_an_error_with_a_working_retry(self, page):
+        checkboxes = page.query_selector_all("#shortlist input[type=checkbox]")
+        for cb in checkboxes:
+            if cb.is_checked():
+                cb.click()
+        checkboxes[0].click()
+
+        should_fail = {"value": True}
+
+        def _maybe_abort(route):
+            if should_fail["value"]:
+                route.abort("failed")
+            else:
+                route.continue_()
+
+        page.route("**/api/recommendations/**", _maybe_abort)
+        page.click("#show-recs")
+        page.wait_for_timeout(800)
+        error_text = page.text_content(".death-box")
+        assert "Could not load recommendations" in error_text
+        assert page.query_selector("button:has-text('Retry')") is not None
+
+        should_fail["value"] = False
+        page.click("button:has-text('Retry')")
+        page.wait_for_timeout(800)
+        assert "Could not load" not in page.text_content("#anchors")
+        page.unroute("**/api/recommendations/**")
+
+
+@requires_browser
+class TestInertRenderingOfSourcedText:
+    def test_html_like_catalog_title_renders_as_text_not_markup(self, page):
+        checkboxes = page.query_selector_all("#shortlist input[type=checkbox]")
+        for cb in checkboxes:
+            if cb.is_checked():
+                cb.click()
+        checkboxes[0].click()
+        page.click('input[name="pool-status"][value="all"]')
+        page.check("#include-unreleased-box")
+        page.click("#show-recs")
+        page.wait_for_timeout(800)
+
+        rendered_text = page.text_content("#anchors")
+        assert "XSS Fixture" in rendered_text
+        # The onerror handler must never have run, and no stray <img>
+        # element from the payload should exist in the live DOM.
+        fired = page.evaluate("() => window.__xss_fired === true")
+        assert fired is False
+        assert page.query_selector('img[src="x"]') is None
+        assert page.page_errors == []

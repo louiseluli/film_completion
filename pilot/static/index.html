@@ -1004,7 +1004,13 @@ async function revealDeaths(tconst, elId) {
         // omitted, so this is never misread as an ending-survival claim.
         let outcomeLabel = escHtml(ev.canonical_outcome || 'unresolved');
         if (ev.finality === 'reversed') {
-          outcomeLabel = 'documented on-screen death, then revived (not evidence of survival at the ending)';
+          // "On-screen" is only ever said when the source text actually
+          // supports it (ev.presentation) -- a bare death claim never
+          // implies depiction, and the label never overstates evidence
+          // the parser didn't find.
+          const depiction = ev.presentation === 'on_screen' ? 'on-screen death' :
+            ev.presentation === 'off_screen' ? 'off-screen death' : 'death';
+          outcomeLabel = `documented ${depiction} followed by revival (not evidence of survival at the ending)`;
         } else if (ev.finality === 'retconned') {
           outcomeLabel = 'documented death, later retconned within the story';
         }
