@@ -1,0 +1,204 @@
+{
+  "manifest_size": 50,
+  "manifest_source": "personal.watch_sessions JOIN cinemorgue.title_snapshot_attempts WHERE coverage_state=processing_incomplete, excluding batch5, ordered by tconst, LIMIT 50",
+  "method": "wikidata_cast_resolve (pipeline/postgres/wikidata_cast_resolve.py) -- Wikidata P161 cast-member statements cross-referenced against unresolved Cinemorgue mentions, P345 IMDb-ID crosslink, conflict/profession-flag never silently resolved",
+  "wikidata_qids_available": 50,
+  "wikidata_cast_statements_persisted": 635,
+  "candidate_matches_found": 20,
+  "conflicts_detected": 0,
+  "unique_identities_confirmed": 20,
+  "confirmed_pairs": [
+    [
+      "Brian Bloom",
+      "tt0090094",
+      "nm0089141",
+      82
+    ],
+    [
+      "Catherine Mary Stewart",
+      "tt0082817",
+      "nm0829252",
+      83
+    ],
+    [
+      "Chris Isaak",
+      "tt0095593",
+      "nm0001389",
+      84
+    ],
+    [
+      "Doug McGrath",
+      "tt0096794",
+      "nm0569789",
+      85
+    ],
+    [
+      "Howard Berger",
+      "tt0091630",
+      "nm0074205",
+      86
+    ],
+    [
+      "Jack Angel",
+      "tt0094721",
+      "nm0029460",
+      87
+    ],
+    [
+      "Ken Lerner",
+      "tt0095583",
+      "nm0503624",
+      88
+    ],
+    [
+      "Maree Cheatham",
+      "tt0094721",
+      "nm0154763",
+      89
+    ],
+    [
+      "Merete Van Kamp",
+      "tt0086058",
+      "nm0887272",
+      90
+    ],
+    [
+      "Michael Winslow",
+      "tt0087363",
+      "nm0935498",
+      91
+    ],
+    [
+      "Michele Soavi",
+      "tt0093677",
+      "nm0811714",
+      92
+    ],
+    [
+      "Mildred Shay",
+      "tt0089003",
+      "nm0789889",
+      93
+    ],
+    [
+      "Oliver Parker",
+      "tt0095294",
+      "nm0662529",
+      94
+    ],
+    [
+      "Robert Pugh",
+      "tt0082817",
+      "nm0700059",
+      95
+    ],
+    [
+      "Stephen Shellen",
+      "tt0092710",
+      "nm0791156",
+      96
+    ],
+    [
+      "Thomas F. Duffy",
+      "tt0082250",
+      "nm0240622",
+      97
+    ],
+    [
+      "Tim Russ",
+      "tt0092857",
+      "nm0750913",
+      98
+    ],
+    [
+      "Tom Woodruff Jr.",
+      "tt0095925",
+      "nm0940430",
+      99
+    ],
+    [
+      "Tony Cox",
+      "tt0094721",
+      "nm0185272",
+      100
+    ],
+    [
+      "Tutte Lemkow",
+      "tt0089893",
+      "nm0501384",
+      101
+    ]
+  ],
+  "reconciliation": {
+    "titles_in_scope": 17,
+    "title_pages_processed": 17,
+    "person_pages_reprocessed": 93,
+    "claims_inserted": 266,
+    "person_claims_readded": 94,
+    "death_events_inserted": 168,
+    "title_claims_unresolved_actor": 63,
+    "unresolved_mentions_recorded": 63
+  },
+  "coverage_state_before_after": {
+    "before": {
+      "unresolved_mentions": 158,
+      "status_distribution": {
+        "incomplete_unresolved_people": 48,
+        "manual_review": 2
+      },
+      "qids_available": 50
+    },
+    "after": {
+      "unresolved_mentions": 137,
+      "status_distribution": {
+        "complete": 6,
+        "incomplete_unresolved_people": 44
+      }
+    }
+  },
+  "title_status_transitions": [
+    [
+      "tt0082817",
+      "incomplete_unresolved_people",
+      "complete"
+    ],
+    [
+      "tt0086058",
+      "incomplete_unresolved_people",
+      "complete"
+    ],
+    [
+      "tt0091630",
+      "manual_review",
+      "incomplete_unresolved_people"
+    ],
+    [
+      "tt0092710",
+      "incomplete_unresolved_people",
+      "complete"
+    ],
+    [
+      "tt0093677",
+      "incomplete_unresolved_people",
+      "complete"
+    ],
+    [
+      "tt0095583",
+      "manual_review",
+      "incomplete_unresolved_people"
+    ],
+    [
+      "tt0095925",
+      "incomplete_unresolved_people",
+      "complete"
+    ],
+    [
+      "tt0096794",
+      "incomplete_unresolved_people",
+      "complete"
+    ]
+  ],
+  "net_claims_delta": 21,
+  "net_events_delta": 20,
+  "source_limitations": "138 of 158 originally-unresolved mentions in this batch had no matching Wikidata P161 cast statement under their exact or disambiguation-suffix-stripped name for their specific film -- genuinely unresolved, left for manual review, not re-attempted with the same method."
+}
