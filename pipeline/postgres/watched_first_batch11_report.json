@@ -1,0 +1,224 @@
+{
+  "batch_label": "batch11",
+  "manifest_size": 50,
+  "wikidata_qids_available": 50,
+  "wikidata_cast_statements_persisted": 768,
+  "candidate_matches_found": 15,
+  "conflicts_detected": 0,
+  "no_imdb_id_on_statement": 0,
+  "unique_identities_confirmed": 15,
+  "confirmed": [
+    {
+      "mentioned_name": "Alex Borstein",
+      "tconst": "tt1103153",
+      "nconst": "nm0097504",
+      "correction_id": 202,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Buck Taylor",
+      "tconst": "tt0884328",
+      "nconst": "nm0852076",
+      "correction_id": 203,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "David Jensen",
+      "tconst": "tt0884328",
+      "nconst": "nm0003861",
+      "correction_id": 204,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Ellie Harvie",
+      "tconst": "tt1259521",
+      "nconst": "nm0367762",
+      "correction_id": 205,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Gary Basaraba",
+      "tconst": "tt1111422",
+      "nconst": "nm0059630",
+      "correction_id": 206,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Gbenga Akinnagbe",
+      "tconst": "tt1111422",
+      "nconst": "nm1782153",
+      "correction_id": 207,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Huma Qureshi",
+      "tconst": "tt0993840",
+      "nconst": "nm4806622",
+      "correction_id": 208,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Igor Jijikine",
+      "tconst": "tt1243957",
+      "nconst": "nm1216826",
+      "correction_id": 209,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Jack Huston",
+      "tconst": "tt1325004",
+      "nconst": "nm1658935",
+      "correction_id": 210,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Niamh Algar",
+      "tconst": "tt11083552",
+      "nconst": "nm4862056",
+      "correction_id": 211,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Peter Kelamis",
+      "tconst": "tt1259521",
+      "nconst": "nm0445389",
+      "correction_id": 212,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Terry Chen",
+      "tconst": "tt1259521",
+      "nconst": "nm0155389",
+      "correction_id": 213,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Terry Notary",
+      "tconst": "tt1259521",
+      "nconst": "nm1024953",
+      "correction_id": 214,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Thomas Dekker",
+      "tconst": "tt1078588",
+      "nconst": "nm0215281",
+      "correction_id": 215,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Tom Lenk",
+      "tconst": "tt1259521",
+      "nconst": "nm0501937",
+      "correction_id": 216,
+      "profession_flag": null
+    }
+  ],
+  "conflicts": [],
+  "reconciliation_gross_writes": {
+    "titles_in_scope": 9,
+    "title_pages_processed": 9,
+    "person_pages_reprocessed": 63,
+    "claims_inserted": 180,
+    "person_claims_readded": 64,
+    "death_events_inserted": 115,
+    "title_claims_unresolved_actor": 23,
+    "unresolved_mentions_recorded": 23
+  },
+  "evidence_net_diff": {
+    "net_evidence_delta": 14,
+    "newly_acquired_evidence_count": 14,
+    "newly_acquired_evidence": [
+      {
+        "nconst": "nm0003861",
+        "tconst": "tt0884328",
+        "character_name": "Myron LaFleur"
+      },
+      {
+        "nconst": "nm0059630",
+        "tconst": "tt1111422",
+        "character_name": "Jerry Pollard"
+      },
+      {
+        "nconst": "nm0097504",
+        "tconst": "tt1103153",
+        "character_name": "Lily Bailey"
+      },
+      {
+        "nconst": "nm0155389",
+        "tconst": "tt1259521",
+        "character_name": "Operations Guy"
+      },
+      {
+        "nconst": "nm0215281",
+        "tconst": "tt1078588",
+        "character_name": null
+      },
+      {
+        "nconst": "nm0367762",
+        "tconst": "tt1259521",
+        "character_name": "Military Liaison"
+      },
+      {
+        "nconst": "nm0445389",
+        "tconst": "tt1259521",
+        "character_name": "Demo Guy #1"
+      },
+      {
+        "nconst": "nm0501937",
+        "tconst": "tt1259521",
+        "character_name": "Ronald The Intern"
+      },
+      {
+        "nconst": "nm0852076",
+        "tconst": "tt0884328",
+        "character_name": "Ambrose Cornell"
+      },
+      {
+        "nconst": "nm1024953",
+        "tconst": "tt1259521",
+        "character_name": "The Clown"
+      },
+      {
+        "nconst": "nm1658935",
+        "tconst": "tt1325004",
+        "character_name": "Royce King"
+      },
+      {
+        "nconst": "nm1782153",
+        "tconst": "tt1111422",
+        "character_name": "Wallace"
+      },
+      {
+        "nconst": "nm4806622",
+        "tconst": "tt0993840",
+        "character_name": "Geeta"
+      },
+      {
+        "nconst": "nm4862056",
+        "tconst": "tt11083552",
+        "character_name": "Dana Curtis"
+      }
+    ],
+    "no_longer_present_count": 0,
+    "changed_classification_count": 0,
+    "changed_classifications": [],
+    "rewritten_unchanged_count": 101
+  },
+  "before": {
+    "unresolved_mentions": 114,
+    "status_distribution": {
+      "incomplete_unresolved_people": 49,
+      "manual_review": 1
+    }
+  },
+  "after": {
+    "unresolved_mentions": 99,
+    "status_distribution": {
+      "complete": 1,
+      "incomplete_unresolved_people": 48,
+      "manual_review": 1
+    }
+  },
+  "net_unresolved_mentions_removed": 15
+}

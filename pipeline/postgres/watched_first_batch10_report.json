@@ -1,0 +1,386 @@
+{
+  "batch_label": "batch10",
+  "manifest_size": 50,
+  "wikidata_qids_available": 50,
+  "wikidata_cast_statements_persisted": 995,
+  "candidate_matches_found": 30,
+  "conflicts_detected": 0,
+  "no_imdb_id_on_statement": 3,
+  "unique_identities_confirmed": 27,
+  "confirmed": [
+    {
+      "mentioned_name": "Alex Bruhanski",
+      "tconst": "tt0362120",
+      "nconst": "nm0115813",
+      "correction_id": 175,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Angelo Tiffe",
+      "tconst": "tt0369339",
+      "nconst": "nm0863007",
+      "correction_id": 176,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Azura Skye",
+      "tconst": "tt0477139",
+      "nconst": "nm0005439",
+      "correction_id": 177,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Burt Kwouk",
+      "tconst": "tt0367478",
+      "nconst": "nm0477297",
+      "correction_id": 178,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Daniel York",
+      "tconst": "tt0419706",
+      "nconst": "nm0948679",
+      "correction_id": 179,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Elle Fanning",
+      "tconst": "tt0453467",
+      "nconst": "nm1102577",
+      "correction_id": 180,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Forrest Landis",
+      "tconst": "tt0397101",
+      "nconst": "nm1416109",
+      "correction_id": 181,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Jenae Altschwager",
+      "tconst": "tt0409182",
+      "nconst": "nm1999235",
+      "correction_id": 182,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Jeryl Prescott",
+      "tconst": "tt0397101",
+      "nconst": "nm1367802",
+      "correction_id": 183,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Johnny Messner",
+      "tconst": "tt0455944",
+      "nconst": "nm0582257",
+      "correction_id": 184,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Joseph Morgan",
+      "tconst": "tt0346491",
+      "nconst": "nm0604784",
+      "correction_id": 185,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Joshua Cox",
+      "tconst": "tt0844708",
+      "nconst": "nm0185104",
+      "correction_id": 186,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Kenneth Choi",
+      "tconst": "tt0421073",
+      "nconst": "nm0158846",
+      "correction_id": 187,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Mahershala Ali",
+      "tconst": "tt0421715",
+      "nconst": "nm0991810",
+      "correction_id": 188,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Nahuel P\u00e9rez Biscayart",
+      "tconst": "tt0420509",
+      "nconst": "nm1465580",
+      "correction_id": 189,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Nash Edgerton",
+      "tconst": "tt0455944",
+      "nconst": "nm0003482",
+      "correction_id": 190,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Ntare Mwine",
+      "tconst": "tt0450259",
+      "nconst": "nm0616543",
+      "correction_id": 191,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Oh Kwang-rok",
+      "tconst": "tt0364569",
+      "nconst": "nm1059108",
+      "correction_id": 192,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Sage Stallone",
+      "tconst": "tt0402910",
+      "nconst": "nm0821739",
+      "correction_id": 193,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Stanislav Ianevski",
+      "tconst": "tt0498353",
+      "nconst": "nm1648506",
+      "correction_id": 194,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Tanoai Reed",
+      "tconst": "tt0419706",
+      "nconst": "nm0715708",
+      "correction_id": 195,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Terry Chen",
+      "tconst": "tt0402910",
+      "nconst": "nm0155389",
+      "correction_id": 196,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Tom Wu",
+      "tconst": "tt0367478",
+      "nconst": "nm0943179",
+      "correction_id": 197,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Valerie Azlynn",
+      "tconst": "tt0409182",
+      "nconst": "nm1177286",
+      "correction_id": 198,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Vincent Laresca",
+      "tconst": "tt0373469",
+      "nconst": "nm0488095",
+      "correction_id": 199,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "William Abadie",
+      "tconst": "tt0383216",
+      "nconst": "nm1156818",
+      "correction_id": 200,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "William Devane",
+      "tconst": "tt0816692",
+      "nconst": "nm0001137",
+      "correction_id": 201,
+      "profession_flag": null
+    }
+  ],
+  "conflicts": [],
+  "reconciliation_gross_writes": {
+    "titles_in_scope": 21,
+    "title_pages_processed": 21,
+    "person_pages_reprocessed": 140,
+    "claims_inserted": 352,
+    "person_claims_readded": 141,
+    "death_events_inserted": 214,
+    "title_claims_unresolved_actor": 71,
+    "unresolved_mentions_recorded": 71
+  },
+  "evidence_net_diff": {
+    "net_evidence_delta": 26,
+    "newly_acquired_evidence_count": 26,
+    "newly_acquired_evidence": [
+      {
+        "nconst": "nm0001137",
+        "tconst": "tt0816692",
+        "character_name": "Williams"
+      },
+      {
+        "nconst": "nm0003482",
+        "tconst": "tt0455944",
+        "character_name": "Teddy's Guy"
+      },
+      {
+        "nconst": "nm0005439",
+        "tconst": "tt0477139",
+        "character_name": null
+      },
+      {
+        "nconst": "nm0115813",
+        "tconst": "tt0362120",
+        "character_name": "Tiffany's Trainer"
+      },
+      {
+        "nconst": "nm0155389",
+        "tconst": "tt0402910",
+        "character_name": "Chris Lei"
+      },
+      {
+        "nconst": "nm0158846",
+        "tconst": "tt0421073",
+        "character_name": "Boss Kim"
+      },
+      {
+        "nconst": "nm0477297",
+        "tconst": "tt0367478",
+        "character_name": null
+      },
+      {
+        "nconst": "nm0488095",
+        "tconst": "tt0373469",
+        "character_name": "Aurelio"
+      },
+      {
+        "nconst": "nm0582257",
+        "tconst": "tt0455944",
+        "character_name": "P&E Worker"
+      },
+      {
+        "nconst": "nm0604784",
+        "tconst": "tt0346491",
+        "character_name": null
+      },
+      {
+        "nconst": "nm0616543",
+        "tconst": "tt0450259",
+        "character_name": "M'Ed"
+      },
+      {
+        "nconst": "nm0715708",
+        "tconst": "tt0419706",
+        "character_name": "Dead Scientist Shot"
+      },
+      {
+        "nconst": "nm0821739",
+        "tconst": "tt0402910",
+        "character_name": "Swan"
+      },
+      {
+        "nconst": "nm0863007",
+        "tconst": "tt0369339",
+        "character_name": "Sylvester Clarke"
+      },
+      {
+        "nconst": "nm0943179",
+        "tconst": "tt0367478",
+        "character_name": null
+      },
+      {
+        "nconst": "nm0948679",
+        "tconst": "tt0419706",
+        "character_name": "Lieutenant Huengs"
+      },
+      {
+        "nconst": "nm0991810",
+        "tconst": "tt0421715",
+        "character_name": "Tizzy Weathers"
+      },
+      {
+        "nconst": "nm1059108",
+        "tconst": "tt0364569",
+        "character_name": "Suicidal Man"
+      },
+      {
+        "nconst": "nm1102577",
+        "tconst": "tt0453467",
+        "character_name": null
+      },
+      {
+        "nconst": "nm1156818",
+        "tconst": "tt0383216",
+        "character_name": "Bizu"
+      },
+      {
+        "nconst": "nm1177286",
+        "tconst": "tt0409182",
+        "character_name": "Passenger #1"
+      },
+      {
+        "nconst": "nm1367802",
+        "tconst": "tt0397101",
+        "character_name": null
+      },
+      {
+        "nconst": "nm1416109",
+        "tconst": "tt0397101",
+        "character_name": null
+      },
+      {
+        "nconst": "nm1465580",
+        "tconst": "tt0420509",
+        "character_name": null
+      },
+      {
+        "nconst": "nm1648506",
+        "tconst": "tt0498353",
+        "character_name": "Miroslav"
+      },
+      {
+        "nconst": "nm1999235",
+        "tconst": "tt0409182",
+        "character_name": "Crying Girl"
+      }
+    ],
+    "no_longer_present_count": 0,
+    "changed_classification_count": 1,
+    "changed_classifications": [
+      {
+        "nconst": "nm0199842",
+        "tconst": "tt0419706",
+        "character_name": "Corporal Eric \"Goat\" Fantom",
+        "before": {
+          "death_depiction": "permanent_death",
+          "finality": "permanent",
+          "certainty": "confirmed",
+          "canonical_outcome": "dies"
+        },
+        "after": {
+          "death_depiction": "temporary_or_reversed_death",
+          "finality": "reversed",
+          "certainty": "confirmed",
+          "canonical_outcome": "survives"
+        }
+      }
+    ],
+    "rewritten_unchanged_count": 187
+  },
+  "before": {
+    "unresolved_mentions": 165,
+    "status_distribution": {
+      "incomplete_unresolved_people": 48,
+      "manual_review": 2
+    }
+  },
+  "after": {
+    "unresolved_mentions": 138,
+    "status_distribution": {
+      "complete": 7,
+      "incomplete_unresolved_people": 41,
+      "manual_review": 2
+    }
+  },
+  "net_unresolved_mentions_removed": 27
+}

@@ -1,0 +1,35 @@
+{
+  "purpose": "Point 5 of this round's controller instructions: inspect a bounded sample of 20 watched, source_absent titles against the existing pinned local Cinemorgue dump only (never the live website), checking film aliases, redirects, and actor-page references, to separate recoverable matching gaps from genuine snapshot gaps.",
+  "method": "Sampled 20 watched titles with cinemorgue.title_snapshot_attempts.coverage_state='source_absent', weighted toward Horror/Thriller/Sci-Fi/Crime/Mystery IMDb genres (a plain tconst-ordered sample skewed entirely to 1913-1925 silent-era comedies/dramas Cinemorgue -- a death-tracking wiki -- would plausibly never have covered at all, which would have made the sample uninformative about recoverable gaps specifically). For each title: (1) searched cinemorgue.source_pages.page_title with a broad ILIKE substring match on the title's first distinctive word, across every page_type including 'unknown' (where redirects live in this snapshot), to catch an alias/redirect/alternate-year page the automated matcher might have missed; (2) checked cinemorgue.outcome_claims for any pre-existing person-page (actor-page) reference to the tconst, independent of a title-page match. No live Cinemorgue access was used at any point -- only the pinned snapshot already imported into cinemorgue.source_pages.",
+  "result": "All 20 sampled titles: zero plausible candidate page found by alias/redirect search, and zero actor-page (person-page) references found either. Every one is a GENUINE snapshot gap, not a recoverable matching failure.",
+  "recoverable_matching_gaps_found": 0,
+  "genuine_snapshot_gaps_found": 20,
+  "notable_near_misses_checked_and_ruled_out": [
+    {"tconst": "tt0026029", "title": "The 39 Steps (1935)", "note": "Only 'The 39 Steps (2008)' exists in the snapshot -- the 2008 remake, not the 1935 Hitchcock original. Different film, correctly not matched."},
+    {"tconst": "tt0046911", "title": "Diabolique (1955)", "note": "Only 'Diabolique (1996)' exists -- the American remake, not the 1955 French original. Different film, correctly not matched."},
+    {"tconst": "tt0038787", "title": "Notorious (1946)", "note": "Only 'Notorious (2009)' and 'Rancho Notorious (1952)' exist -- neither is the 1946 Hitchcock film. Different films, correctly not matched."}
+  ],
+  "titles_checked": [
+    {"tconst": "tt0003565", "title": "Where Is Coletti?", "year": 1913},
+    {"tconst": "tt0021647", "title": "Beauty and the Boss", "year": 1932},
+    {"tconst": "tt0023622", "title": "Trouble in Paradise", "year": 1932},
+    {"tconst": "tt0023940", "title": "Design for Living", "year": 1933},
+    {"tconst": "tt0024617", "title": "The Story of Temple Drake", "year": 1933},
+    {"tconst": "tt0026029", "title": "The 39 Steps", "year": 1935},
+    {"tconst": "tt0027521", "title": "The Devil-Doll", "year": 1936},
+    {"tconst": "tt0028632", "title": "Skeleton on Horseback", "year": 1937},
+    {"tconst": "tt0029695", "title": "True Confession", "year": 1937},
+    {"tconst": "tt0029811", "title": "Young and Innocent", "year": 1937},
+    {"tconst": "tt0031359", "title": "Angel Street", "year": 1940},
+    {"tconst": "tt0036613", "title": "Arsenic and Old Lace", "year": 1944},
+    {"tconst": "tt0036855", "title": "Gaslight", "year": 1944},
+    {"tconst": "tt0038109", "title": "Spellbound", "year": 1945},
+    {"tconst": "tt0038787", "title": "Notorious", "year": 1946},
+    {"tconst": "tt0042004", "title": "Under Capricorn", "year": 1949},
+    {"tconst": "tt0042792", "title": "No Way Out", "year": 1950},
+    {"tconst": "tt0046026", "title": "The Magnetic Monster", "year": 1953},
+    {"tconst": "tt0046186", "title": "Phantom from Space", "year": 1953},
+    {"tconst": "tt0046911", "title": "Diabolique", "year": 1955}
+  ],
+  "interpretation": "This is consistent with, not contradictory to, Cinemorgue's own stated scope as a death-tracking genre wiki -- several of these (Arsenic and Old Lace, Gaslight, Notorious, Diabolique, The 39 Steps) are respected classic thrillers/mysteries with real on-screen deaths, yet none has a page in this snapshot, suggesting the wiki's community coverage genuinely skews toward more overt/modern horror content rather than classic-era prestige thrillers, independent of a title actually containing a death. No action taken on any of these 20 titles beyond this read-only audit -- they remain source_absent, correctly, and are not candidates for the alias-matching logic to be changed."
+}

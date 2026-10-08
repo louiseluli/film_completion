@@ -1,0 +1,337 @@
+{
+  "batch_label": "batch12",
+  "manifest_size": 50,
+  "wikidata_qids_available": 50,
+  "wikidata_cast_statements_persisted": 847,
+  "candidate_matches_found": 24,
+  "conflicts_detected": 0,
+  "no_imdb_id_on_statement": 0,
+  "unique_identities_confirmed": 24,
+  "confirmed": [
+    {
+      "mentioned_name": "Bashar Rahal",
+      "tconst": "tt2333784",
+      "nconst": "nm0706666",
+      "correction_id": 217,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Booboo Stewart",
+      "tconst": "tt1673434",
+      "nconst": "nm1559927",
+      "correction_id": 218,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Brian Schaeffer",
+      "tconst": "tt2395427",
+      "nconst": "nm3169259",
+      "correction_id": 219,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Charlie Bewley",
+      "tconst": "tt1673434",
+      "nconst": "nm3404934",
+      "correction_id": 220,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Christopher Heyerdahl",
+      "tconst": "tt1673434",
+      "nconst": "nm0382216",
+      "correction_id": 221,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Daniel Cudmore",
+      "tconst": "tt1673434",
+      "nconst": "nm1214436",
+      "correction_id": 222,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Fares Fares",
+      "tconst": "tt1599348",
+      "nconst": "nm0267241",
+      "correction_id": 223,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Frank Deal",
+      "tconst": "tt2024469",
+      "nconst": "nm1478067",
+      "correction_id": 224,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Jake McLaughlin",
+      "tconst": "tt1599348",
+      "nconst": "nm2474864",
+      "correction_id": 225,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Jason Day",
+      "tconst": "tt23468450",
+      "nconst": "nm2991942",
+      "correction_id": 226,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "J\u00f3hannes Haukur J\u00f3hannesson",
+      "tconst": "tt2406566",
+      "nconst": "nm1778512",
+      "correction_id": 227,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Julia Jones",
+      "tconst": "tt1673434",
+      "nconst": "nm1247407",
+      "correction_id": 228,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Keith Jardine",
+      "tconst": "tt2737304",
+      "nconst": "nm2077124",
+      "correction_id": 229,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Keith Jardine",
+      "tconst": "tt2911666",
+      "nconst": "nm2077124",
+      "correction_id": 230,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Kevin Rankin",
+      "tconst": "tt2334879",
+      "nconst": "nm0710271",
+      "correction_id": 231,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Kobna Holdbrook-Smith",
+      "tconst": "tt1590193",
+      "nconst": "nm1506183",
+      "correction_id": 232,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Malcolm Goodwin",
+      "tconst": "tt2199571",
+      "nconst": "nm0329511",
+      "correction_id": 233,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Manny Montana",
+      "tconst": "tt2717822",
+      "nconst": "nm2861303",
+      "correction_id": 234,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Mark Ashworth",
+      "tconst": "tt1825683",
+      "nconst": "nm0039327",
+      "correction_id": 235,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Robert Kazinsky",
+      "tconst": "tt1649418",
+      "nconst": "nm2059117",
+      "correction_id": 236,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Sibongile Mlambo",
+      "tconst": "tt1712192",
+      "nconst": "nm4479052",
+      "correction_id": 237,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Spencer Wilding",
+      "tconst": "tt1646987",
+      "nconst": "nm1872855",
+      "correction_id": 238,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Taylor Handley",
+      "tconst": "tt2737304",
+      "nconst": "nm0359623",
+      "correction_id": 239,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Vincent Leclerc",
+      "tconst": "tt2334879",
+      "nconst": "nm1296188",
+      "correction_id": 240,
+      "profession_flag": null
+    }
+  ],
+  "conflicts": [],
+  "reconciliation_gross_writes": {
+    "titles_in_scope": 17,
+    "title_pages_processed": 17,
+    "person_pages_reprocessed": 110,
+    "claims_inserted": 301,
+    "person_claims_readded": 114,
+    "death_events_inserted": 186,
+    "title_claims_unresolved_actor": 26,
+    "unresolved_mentions_recorded": 26
+  },
+  "evidence_net_diff": {
+    "net_evidence_delta": 24,
+    "newly_acquired_evidence_count": 24,
+    "newly_acquired_evidence": [
+      {
+        "nconst": "nm0039327",
+        "tconst": "tt1825683",
+        "character_name": "Security Guard"
+      },
+      {
+        "nconst": "nm0267241",
+        "tconst": "tt1599348",
+        "character_name": "Vargas"
+      },
+      {
+        "nconst": "nm0329511",
+        "tconst": "tt2199571",
+        "character_name": "Officer Colston"
+      },
+      {
+        "nconst": "nm0359623",
+        "tconst": "tt2737304",
+        "character_name": null
+      },
+      {
+        "nconst": "nm0382216",
+        "tconst": "tt1673434",
+        "character_name": null
+      },
+      {
+        "nconst": "nm0706666",
+        "tconst": "tt2333784",
+        "character_name": "Chief Commander"
+      },
+      {
+        "nconst": "nm0710271",
+        "tconst": "tt2334879",
+        "character_name": "Carl Killick"
+      },
+      {
+        "nconst": "nm1214436",
+        "tconst": "tt1673434",
+        "character_name": null
+      },
+      {
+        "nconst": "nm1247407",
+        "tconst": "tt1673434",
+        "character_name": null
+      },
+      {
+        "nconst": "nm1296188",
+        "tconst": "tt2334879",
+        "character_name": "Agent Ryan Todd"
+      },
+      {
+        "nconst": "nm1478067",
+        "tconst": "tt2024469",
+        "character_name": "Charles Wheeler"
+      },
+      {
+        "nconst": "nm1506183",
+        "tconst": "tt1590193",
+        "character_name": "Oliver"
+      },
+      {
+        "nconst": "nm1559927",
+        "tconst": "tt1673434",
+        "character_name": null
+      },
+      {
+        "nconst": "nm1778512",
+        "tconst": "tt2406566",
+        "character_name": "Yuri Bakhtin"
+      },
+      {
+        "nconst": "nm1872855",
+        "tconst": "tt1646987",
+        "character_name": "Minotaur"
+      },
+      {
+        "nconst": "nm2059117",
+        "tconst": "tt1649418",
+        "character_name": "Perini"
+      },
+      {
+        "nconst": "nm2077124",
+        "tconst": "tt2737304",
+        "character_name": "Yelling Marauder"
+      },
+      {
+        "nconst": "nm2077124",
+        "tconst": "tt2911666",
+        "character_name": "Kuzma"
+      },
+      {
+        "nconst": "nm2474864",
+        "tconst": "tt1599348",
+        "character_name": "CIA Agent Miller"
+      },
+      {
+        "nconst": "nm2861303",
+        "tconst": "tt2717822",
+        "character_name": "Alonzo Reyes"
+      },
+      {
+        "nconst": "nm2991942",
+        "tconst": "tt23468450",
+        "character_name": "Father Camera"
+      },
+      {
+        "nconst": "nm3169259",
+        "tconst": "tt2395427",
+        "character_name": "Strucker Mercenary"
+      },
+      {
+        "nconst": "nm3404934",
+        "tconst": "tt1673434",
+        "character_name": null
+      },
+      {
+        "nconst": "nm4479052",
+        "tconst": "tt1712192",
+        "character_name": "Bianca"
+      }
+    ],
+    "no_longer_present_count": 0,
+    "changed_classification_count": 0,
+    "changed_classifications": [],
+    "rewritten_unchanged_count": 162
+  },
+  "before": {
+    "unresolved_mentions": 119,
+    "status_distribution": {
+      "incomplete_unresolved_people": 49,
+      "manual_review": 1
+    }
+  },
+  "after": {
+    "unresolved_mentions": 95,
+    "status_distribution": {
+      "complete": 9,
+      "incomplete_unresolved_people": 40,
+      "manual_review": 1
+    }
+  },
+  "net_unresolved_mentions_removed": 24
+}
