@@ -291,9 +291,33 @@ def resolve_actor_name(
     return None
 
 
+_TRAILING_PAREN_RE = re.compile(r"^(?P<base>.*?)\s*\((?P<parenthetical>[^)]*)\)\s*$")
+
+
 def resolve_claim_title(cur, title: str, year: int | None) -> str | None:
     """For a PERSON-page claim's unresolved 'Title|Year' string --
     same conservative rule as resolve_title_page's fallback path:
-    exactly one candidate or nothing."""
+    exactly one candidate or nothing.
+
+    Real case this fallback exists for: a Cinemorgue person-page bullet
+    like "'''Diabolique''' (''Les Diaboliques; The Devils; The
+    Friends'') '''(1955)'''" leaves an embedded AKA parenthetical in
+    the title string once the trailing year is stripped --
+    "Diabolique (Les Diaboliques; The Devils; The Friends)" -- which
+    never exact-matches core.titles.primary_title on its own (found
+    via Vera Clouzot's and Pamela Carme's person pages, both of which
+    have this exact shape). If the direct lookup finds nothing AND the
+    title string ends in a parenthetical, retry once with it stripped
+    -- never a fuzzy/partial match, still the same exact-title-plus-
+    year rule, just applied to the base title instead of the
+    AKA-decorated one."""
     candidates = _find_title_by_normalized_title_year(cur, title, year)
+    if len(candidates) == 1:
+        return candidates[0]
+    if candidates:
+        return None   # genuinely ambiguous -- never guess
+    m = _TRAILING_PAREN_RE.match(title)
+    if not m or not m.group("base"):
+        return None
+    candidates = _find_title_by_normalized_title_year(cur, m.group("base"), year)
     return candidates[0] if len(candidates) == 1 else None

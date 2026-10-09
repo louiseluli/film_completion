@@ -346,14 +346,18 @@ def reconciliation_status(cur, mentioned_name: str, tconst: str) -> dict:
     }
 
 
-def apply_reconciliation(conn, tconsts: list[str]) -> dict:
+def apply_reconciliation(conn, tconsts: list[str], *, extra_person_page_ids: list[int] | None = None) -> dict:
     """The working, explicit way to turn confirmed identity
     corrections (or a parser/classification fix) into actual enriched
     claims/events/coverage -- bounded to an explicit tconst list, never
     a sweep. Thin wrapper around the EXISTING, already-tested
-    cinemorgue_reconcile.populate_title_page_claims_for_titles (no
-    changes to that function), recording a before/after diff so the
-    effect of applying it is visible, not just asserted."""
+    cinemorgue_reconcile.populate_title_page_claims_for_titles,
+    recording a before/after diff so the effect of applying it is
+    visible, not just asserted. extra_person_page_ids passes straight
+    through -- see that function's own docstring for the recoverable-
+    gap case it exists for (a verified person-page claim with no
+    pre-existing title-page match or outcome_claims row to auto-
+    discover from)."""
     from pipeline.postgres.cinemorgue_reconcile import populate_title_page_claims_for_titles
 
     cur = conn.cursor()
@@ -376,7 +380,7 @@ def apply_reconciliation(conn, tconsts: list[str]) -> dict:
         return {"status": status, "claims": claims, "events": events}
 
     before = _snapshot()
-    report = populate_title_page_claims_for_titles(conn, tconsts)
+    report = populate_title_page_claims_for_titles(conn, tconsts, extra_person_page_ids=extra_person_page_ids)
     after = _snapshot()
     return {"tconsts": tconsts, "before": before, "after": after, "reconcile_report": report}
 

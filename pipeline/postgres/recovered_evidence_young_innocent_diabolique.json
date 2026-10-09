@@ -1,0 +1,90 @@
+{
+  "cases": [
+    {
+      "tconst": "tt0029811",
+      "film": "Young and Innocent (1937)",
+      "person_page_title": "Pamela Carme",
+      "nconst": "nm0138340",
+      "page_id": 24889,
+      "before": {
+        "status": "source_absent",
+        "outcome_claims": 0,
+        "death_events": 0
+      },
+      "after": {
+        "status": "incomplete_unresolved_people",
+        "outcome_claims": 1,
+        "death_events": 1
+      },
+      "reconcile_report": {
+        "titles_in_scope": 1,
+        "title_pages_processed": 0,
+        "person_pages_reprocessed": 1,
+        "claims_inserted": 1,
+        "person_claims_readded": 1,
+        "death_events_inserted": 1,
+        "title_claims_unresolved_actor": 0,
+        "unresolved_mentions_recorded": 0
+      },
+      "imported_claims": [
+        {
+          "character_name": "Christine Clay",
+          "outcome_claimed": "dies",
+          "excerpt": "*'''''Young and Innocent''''' (''The Girl Was Young'') '''(1937)''' [''Christine Clay'']: Strangled (off-screen) with a belt by her ex-husband; her body is shown afterwards washed up on the beach when [[Derrick De Marney]] discovers her."
+        }
+      ],
+      "imported_events": [
+        {
+          "character_name": "Christine Clay",
+          "canonical_outcome": "dies",
+          "finality": "permanent",
+          "certainty": "confirmed",
+          "death_depiction": "permanent_death"
+        }
+      ]
+    },
+    {
+      "tconst": "tt0046911",
+      "film": "Diabolique (1955)",
+      "person_page_title": "Vera Clouzot",
+      "nconst": "nm0167243",
+      "page_id": 22587,
+      "before": {
+        "status": "source_absent",
+        "outcome_claims": 0,
+        "death_events": 0
+      },
+      "after": {
+        "status": "incomplete_unresolved_people",
+        "outcome_claims": 1,
+        "death_events": 1
+      },
+      "reconcile_report": {
+        "titles_in_scope": 1,
+        "title_pages_processed": 0,
+        "person_pages_reprocessed": 1,
+        "claims_inserted": 1,
+        "person_claims_readded": 1,
+        "death_events_inserted": 1,
+        "title_claims_unresolved_actor": 0,
+        "unresolved_mentions_recorded": 0
+      },
+      "imported_claims": [
+        {
+          "character_name": "Christina Delassalle",
+          "outcome_claimed": "dies",
+          "excerpt": "*'''''Diabolique''''' ''(Les Diaboliques; The Devils; The Friends)'' '''(1955)''' [''Christina Delassalle'']: Dies of a heart attack from shock when the seemingly dead [[Paul Meurisse]] emerges from a bathtub, as part of his and [[Simone Signoret]]\u2019s plan to literally scare her to death."
+        }
+      ],
+      "imported_events": [
+        {
+          "character_name": "Christina Delassalle",
+          "canonical_outcome": "dies",
+          "finality": "permanent",
+          "certainty": "confirmed",
+          "death_depiction": "permanent_death"
+        }
+      ]
+    }
+  ]
+}

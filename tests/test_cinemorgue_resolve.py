@@ -339,3 +339,24 @@ class TestResolveClaimTitle:
         cur = pg_conn.cursor()
         result = resolve_claim_title(cur, "Definitely Not A Real Title Xyz", 1899)
         assert result is None
+
+    def test_strips_an_embedded_aka_parenthetical_before_the_year(self, pg_conn):
+        # Real case found this round: a Cinemorgue person-page bullet's
+        # title_year string can carry an embedded AKA note between the
+        # title and the year ("'''Title''' (''AKA'') '''(Year)'''"),
+        # which parse_person_page leaves attached to the title once the
+        # trailing year is stripped off -- "Title (AKA)" never
+        # exact-matches primary_title on its own. Verified against two
+        # real titles (Young and Innocent / Diabolique) that had this
+        # exact shape and were unrecoverable before this fallback.
+        cur = pg_conn.cursor()
+        cur.execute("SELECT tconst, primary_title, start_year FROM core.titles WHERE start_year IS NOT NULL LIMIT 1")
+        real_tconst, title, year = cur.fetchone()
+        decorated = f"{title} (Some Alternate Title)"
+        result = resolve_claim_title(cur, decorated, year)
+        assert result == real_tconst
+
+    def test_still_returns_none_when_the_stripped_base_also_does_not_resolve(self, pg_conn):
+        cur = pg_conn.cursor()
+        result = resolve_claim_title(cur, "Definitely Not A Real Title Xyz (Some Alternate Title)", 1899)
+        assert result is None

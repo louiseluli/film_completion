@@ -118,6 +118,92 @@ class TestPopulateTitlePageClaimsForTitles:
 
 
 @requires_pg
+class TestExtraPersonPageIds:
+    """extra_person_page_ids: the recoverable-gap case (point 1/3 of
+    this round) -- a person page names a film by title+year with NO
+    title page and NO pre-existing outcome_claims row for it at all,
+    so the function's own auto-discovery (only pages that ALREADY
+    intersect the scope) would never find it on its own."""
+
+    @pytest.fixture
+    def person_page_with_no_prior_link(self, pg_conn):
+        cur = pg_conn.cursor()
+        cur.execute(
+            "SELECT p.nconst, p.primary_name, t.tconst, t.primary_title, t.start_year "
+            "FROM core.title_principals pr JOIN core.persons p ON p.nconst = pr.nconst "
+            "JOIN core.titles t ON t.tconst = pr.tconst WHERE pr.category IN ('actor','actress') "
+            "AND NOT EXISTS (SELECT 1 FROM cinemorgue.outcome_claims oc "
+            "WHERE oc.nconst = p.nconst AND oc.tconst = t.tconst) "
+            "AND NOT EXISTS (SELECT 1 FROM cinemorgue.title_matches tm WHERE tm.tconst = t.tconst) LIMIT 1",
+        )
+        row = cur.fetchone()
+        assert row is not None, "fixture needs at least 1 untouched (actor,title) pair with no title_matches row"
+        nconst, name, tconst, title, year = row
+
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (SNAPSHOT_ID,),
+        )
+        wikitext = (
+            f"[{name}] ({year})\n\n== Film Deaths ==\n"
+            f"*'''''{title}''''' '''({year})''' [''Some Character'']: Shot to death.\n"
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES (%s, %s, %s, 'person', 0, %s, 'x') RETURNING id",
+            (SNAPSHOT_ID, name, name, wikitext),
+        )
+        page_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO cinemorgue.person_matches (source_page_id, nconst, match_status, match_method, "
+            "confidence, evidence) VALUES (%s, %s, 'matched', 'embedded_imdb_link', 1.0, 'fixture')",
+            (page_id, nconst),
+        )
+        pg_conn.commit()
+        yield {"page_id": page_id, "tconst": tconst, "nconst": nconst}
+
+        cur.execute(
+            "DELETE FROM cinemorgue.death_event_sources WHERE claim_id IN (SELECT claim_id FROM "
+            "cinemorgue.outcome_claims oc JOIN cinemorgue.source_pages sp ON sp.id = oc.source_page_id "
+            "WHERE sp.snapshot_id = %s)", (SNAPSHOT_ID,),
+        )
+        cur.execute(
+            "DELETE FROM cinemorgue.death_events WHERE claim_id IN (SELECT claim_id FROM cinemorgue.outcome_claims oc "
+            "JOIN cinemorgue.source_pages sp ON sp.id = oc.source_page_id WHERE sp.snapshot_id = %s)", (SNAPSHOT_ID,),
+        )
+        cur.execute(
+            "DELETE FROM cinemorgue.outcome_claims WHERE source_page_id IN "
+            "(SELECT id FROM cinemorgue.source_pages WHERE snapshot_id = %s)", (SNAPSHOT_ID,),
+        )
+        cur.execute("DELETE FROM cinemorgue.person_matches WHERE source_page_id = %s", (page_id,))
+        cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id = %s", (SNAPSHOT_ID,))
+        cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id = %s", (SNAPSHOT_ID,))
+        cur.execute("UPDATE cinemorgue.title_snapshot_attempts SET coverage_state='not_attempted' WHERE tconst=%s", (tconst,))
+        pg_conn.commit()
+
+    def test_without_extra_person_page_ids_nothing_is_found(self, pg_conn, person_page_with_no_prior_link):
+        tconst = person_page_with_no_prior_link["tconst"]
+        report = populate_title_page_claims_for_titles(pg_conn, [tconst])
+        assert report["claims_inserted"] == 0
+
+    def test_with_extra_person_page_ids_the_claim_is_recovered(self, pg_conn, person_page_with_no_prior_link):
+        cur = pg_conn.cursor()
+        tconst = person_page_with_no_prior_link["tconst"]
+        page_id = person_page_with_no_prior_link["page_id"]
+        nconst = person_page_with_no_prior_link["nconst"]
+        report = populate_title_page_claims_for_titles(pg_conn, [tconst], extra_person_page_ids=[page_id])
+        assert report["claims_inserted"] == 1
+        assert report["death_events_inserted"] == 1
+        cur.execute(
+            "SELECT character_name, original_text_excerpt FROM cinemorgue.outcome_claims "
+            "WHERE tconst=%s AND nconst=%s", (tconst, nconst),
+        )
+        rows = cur.fetchall()
+        assert len(rows) == 1
+        assert rows[0][0] == "Some Character"
+
+
+@requires_pg
 class TestMergesCorroboratingPersonAndTitlePageClaims:
     """Real bug this covers: Gone with the Wind's Olivia de Havilland
     had a claim on her own person page AND on the title page, and the

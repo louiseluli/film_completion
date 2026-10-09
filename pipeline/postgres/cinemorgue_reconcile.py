@@ -454,7 +454,9 @@ def populate_claims(conn, snapshot_id: str, resolved_person_pages: dict[str, str
     }
 
 
-def populate_title_page_claims_for_titles(conn, tconsts: list[str]) -> dict:
+def populate_title_page_claims_for_titles(
+    conn, tconsts: list[str], *, extra_person_page_ids: list[int] | None = None,
+) -> dict:
     """Bounded counterpart to populate_claims: re-derives outcome_claims/
     death_events for an explicit tconst list -- never the snapshot-wide
     delete-and-recompute populate_claims performs, and never touching
@@ -475,6 +477,17 @@ def populate_title_page_claims_for_titles(conn, tconsts: list[str]) -> dict:
     run). Re-parsing both sides and clustering them together, exactly
     like populate_claims does, is what actually merges corroborating
     descriptions of the same event.
+
+    extra_person_page_ids: an explicit, caller-verified list of person
+    page ids to ALSO include, beyond the auto-discovered already-
+    intersecting set -- for the real recoverable-gap case this exists
+    for: a person page that names a film by title/year with no
+    title-page match and no pre-existing outcome_claims row at all, so
+    the auto-discovery query above would never find it on its own. The
+    caller is responsible for having verified the match (see
+    pipeline/postgres/import_person_page_recovered_evidence.py) --
+    still bounded to a caller-supplied, explicit page list, never an
+    unscoped sweep.
 
     Ends by recomputing cinemorgue.title_snapshot_attempts for exactly
     these tconsts, so a title whose cast is now fully resolved actually
@@ -500,6 +513,19 @@ def populate_title_page_claims_for_titles(conn, tconsts: list[str]) -> dict:
         "WHERE sp.page_type = 'person' AND oc.tconst = ANY(%s)", (tconsts,),
     )
     person_page_rows = cur.fetchall()
+
+    if extra_person_page_ids:
+        already = {r[0] for r in person_page_rows}
+        cur.execute(
+            "SELECT DISTINCT sp.id, sp.raw_wikitext, pm.nconst FROM cinemorgue.source_pages sp "
+            "JOIN cinemorgue.person_matches pm ON pm.source_page_id = sp.id AND pm.match_status = 'matched' "
+            "WHERE sp.page_type = 'person' AND sp.id = ANY(%s)", (extra_person_page_ids,),
+        )
+        for row in cur.fetchall():
+            if row[0] not in already:
+                person_page_rows.append(row)
+                already.add(row[0])
+
     person_page_ids = [r[0] for r in person_page_rows]
     all_page_ids = title_page_ids + person_page_ids
 
