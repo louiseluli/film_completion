@@ -1746,16 +1746,24 @@ async function renderCohortProgress() {
   const live = d.enrichment_field_matrix.current_live_coverage;
   const FIELD_LABELS = {
     plot_text: 'Plot text', keywords: 'Keywords', extended_themes: 'Extended themes (Wikidata)',
-    ddd_data: 'DDD data', cinemorgue_evidence: 'Cinemorgue evidence',
-    character_ending_assessments: 'Character/ending assessments',
+    ddd_data: 'DDD data',
   };
   html += `<div class="obs-item"><div class="obs-head"><span><strong>Enrichment fields populated (current, live)</strong></span></div>`
     + `<div class="meta">${escHtml(d.concepts.enrichment_fields_populated)}</div>`
-    + `<div class="meta" style="margin-top:4px"><strong>IMDb canonical</strong> (identity/credits/crew/core genres) -- `
+    + `<div class="meta" style="margin-top:4px"><strong>IMDb canonical</strong> (available principals/crew/genre records -- not a claim of exhaustive cast coverage) -- `
     + Object.entries(live.imdb_canonical).map(([f, c]) => `${f}: ${fmtDist(c)}`).join(' | ') + `</div>`
     + Object.entries(FIELD_LABELS).map(([key, label]) =>
         `<div style="margin-top:4px"><span class="tag">${escHtml(label)}</span> ${fmtDist(live[key])}</div>`
       ).join('')
+    + `<div style="margin-top:4px"><span class="tag">Cinemorgue -- source assertions</span> ${fmtDist(live.cinemorgue_evidence.source_assertions)}</div>`
+    + `<div style="margin-top:4px"><span class="tag">Cinemorgue -- canonical events</span> ${fmtDist(live.cinemorgue_evidence.canonical_events)}`
+    + ` <span class="badge conflict">disputed, pending review: ${live.cinemorgue_evidence.disputed_events_pending_review_count}</span></div>`
+    + `<div class="meta" style="margin-top:4px">Cinemorgue identity resolution (independent of evidence presence above) -- `
+    + Object.entries(live.cinemorgue_evidence.identity_resolution).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`).join(' | ') + `</div>`
+    + `<div style="margin-top:4px"><span class="tag">Character/ending assessments</span> `
+    + Object.entries(live.character_ending_assessments).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`).join('  ') + `</div>`
+    + `<div style="margin-top:4px"><span class="tag">Protagonist-set review</span> `
+    + Object.entries(live.protagonist_set_review).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`).join('  ') + `</div>`
     + `<div class="meta" style="margin-top:4px">Supplemental genres (never canonical, always source-labeled) -- `
     + `TMDB: ${fmtDist(live.supplemental_genres.tmdb_genres)} | Wikidata: ${fmtDist(live.supplemental_genres.wikidata_genres)}</div>`
     + `</div>`;

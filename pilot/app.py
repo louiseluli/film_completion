@@ -57,6 +57,7 @@ from pilot.reactions import LABEL_TO_FEELING, PILOT_USER_ID, get_reaction, save_
 from pilot.recommendation_service import get_recommendations
 from pilot.shortlist import select_shortlist
 from pilot.watch_entry import InvalidImdbReferenceError, TitleNotYetAcquiredError, add_watched_title, resolve_watch_entry_input
+from pilot.enrichment_field_matrix import title_field_detail
 from pilot.watched_cohort_progress import build_watched_cohort_progress
 from pilot.watched_membership import ALL, UNWATCHED, VALID_STATUSES, WATCHED
 
@@ -559,6 +560,19 @@ def api_watched_cohort_progress(unresolved_queue_limit: int = 200):
     with get_conn() as conn:
         cur = conn.cursor()
         return build_watched_cohort_progress(cur, unresolved_queue_limit=unresolved_queue_limit)
+
+
+@app.get("/api/title/{tconst}/field-detail")
+def api_title_field_detail(tconst: str):
+    """The per-title drill-down behind /api/cohort/watched-progress's
+    aggregate enrichment_field_matrix -- actual content, missing-field
+    reasons, and provenance for ONE title, not just a count."""
+    with get_conn() as conn:
+        cur = conn.cursor()
+        result = title_field_detail(cur, tconst)
+        if not result["found"]:
+            raise HTTPException(404, f"Unknown tconst {tconst}")
+        return result
 
 
 @app.get("/api/title/{tconst}/identity-review")
