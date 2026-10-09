@@ -1,35 +1,195 @@
 {
-  "purpose": "Point 5 of this round's controller instructions: inspect a bounded sample of 20 watched, source_absent titles against the existing pinned local Cinemorgue dump only (never the live website), checking film aliases, redirects, and actor-page references, to separate recoverable matching gaps from genuine snapshot gaps.",
-  "method": "Sampled 20 watched titles with cinemorgue.title_snapshot_attempts.coverage_state='source_absent', weighted toward Horror/Thriller/Sci-Fi/Crime/Mystery IMDb genres (a plain tconst-ordered sample skewed entirely to 1913-1925 silent-era comedies/dramas Cinemorgue -- a death-tracking wiki -- would plausibly never have covered at all, which would have made the sample uninformative about recoverable gaps specifically). For each title: (1) searched cinemorgue.source_pages.page_title with a broad ILIKE substring match on the title's first distinctive word, across every page_type including 'unknown' (where redirects live in this snapshot), to catch an alias/redirect/alternate-year page the automated matcher might have missed; (2) checked cinemorgue.outcome_claims for any pre-existing person-page (actor-page) reference to the tconst, independent of a title-page match. No live Cinemorgue access was used at any point -- only the pinned snapshot already imported into cinemorgue.source_pages.",
-  "result": "All 20 sampled titles: zero plausible candidate page found by alias/redirect search, and zero actor-page (person-page) references found either. Every one is a GENUINE snapshot gap, not a recoverable matching failure.",
-  "recoverable_matching_gaps_found": 0,
-  "genuine_snapshot_gaps_found": 20,
-  "notable_near_misses_checked_and_ruled_out": [
-    {"tconst": "tt0026029", "title": "The 39 Steps (1935)", "note": "Only 'The 39 Steps (2008)' exists in the snapshot -- the 2008 remake, not the 1935 Hitchcock original. Different film, correctly not matched."},
-    {"tconst": "tt0046911", "title": "Diabolique (1955)", "note": "Only 'Diabolique (1996)' exists -- the American remake, not the 1955 French original. Different film, correctly not matched."},
-    {"tconst": "tt0038787", "title": "Notorious (1946)", "note": "Only 'Notorious (2009)' and 'Rancho Notorious (1952)' exist -- neither is the 1946 Hitchcock film. Different films, correctly not matched."}
+  "purpose": "CORRECTED re-run of point 1's source-absence audit, superseding this round's first attempt (which used an unordered ILIKE first-word LIMIT-8 search and wrongly concluded '20 genuine snapshot gaps'). Controller correctly identified that method as neither exhaustive, alias-aware, nor redirect-aware.",
+  "method_summary": "See pipeline/postgres/source_absent_audit.py for the full, reusable, tested implementation. For each title: built every alias (primary_title, original_title, every core.title_akas.title -- not just one string), ran a full deterministic scan (no LIMIT) of all 31,672 title/unknown Cinemorgue pages comparing punctuation/hyphen/apostrophe/accent-normalized strings, followed any matching redirect to its target via the existing extract_redirect_target and checked whether the target exists, and independently searched each title's top-billed cast's own Cinemorgue PERSON PAGE raw wikitext for any alias (not relying on already-imported outcome_claims, which only reflects text the parser already turned into a structured claim).",
+  "bugs_found_and_fixed_during_this_audit": [
+    "A Cyrillic-only Cinemorgue page title (Керр Смит) normalized to an empty string once non-ASCII characters were stripped, and empty-string-equals-empty-string was silently matching EVERY film whose alias list also contained a non-Latin-only AKA -- this produced a false recoverable_matching_gap for 17 of 20 titles on the first pass. Fixed by never treating an empty normalization as a match (regression test added).",
+    "A same-title-string match whose OWN Cinemorgue page carries an explicit, different year (The Devils (1971), Ken Russell's unrelated film, sharing an AKA string with Diabolique (1955)) was initially counted as a same-film match. Fixed by comparing the candidate page's embedded year against the target film's actual start_year and routing a mismatch into remakes_or_unrelated_same_title_excluded, kept separate per instruction, never silently merged into the real result."
   ],
-  "titles_checked": [
-    {"tconst": "tt0003565", "title": "Where Is Coletti?", "year": 1913},
-    {"tconst": "tt0021647", "title": "Beauty and the Boss", "year": 1932},
-    {"tconst": "tt0023622", "title": "Trouble in Paradise", "year": 1932},
-    {"tconst": "tt0023940", "title": "Design for Living", "year": 1933},
-    {"tconst": "tt0024617", "title": "The Story of Temple Drake", "year": 1933},
-    {"tconst": "tt0026029", "title": "The 39 Steps", "year": 1935},
-    {"tconst": "tt0027521", "title": "The Devil-Doll", "year": 1936},
-    {"tconst": "tt0028632", "title": "Skeleton on Horseback", "year": 1937},
-    {"tconst": "tt0029695", "title": "True Confession", "year": 1937},
-    {"tconst": "tt0029811", "title": "Young and Innocent", "year": 1937},
-    {"tconst": "tt0031359", "title": "Angel Street", "year": 1940},
-    {"tconst": "tt0036613", "title": "Arsenic and Old Lace", "year": 1944},
-    {"tconst": "tt0036855", "title": "Gaslight", "year": 1944},
-    {"tconst": "tt0038109", "title": "Spellbound", "year": 1945},
-    {"tconst": "tt0038787", "title": "Notorious", "year": 1946},
-    {"tconst": "tt0042004", "title": "Under Capricorn", "year": 1949},
-    {"tconst": "tt0042792", "title": "No Way Out", "year": 1950},
-    {"tconst": "tt0046026", "title": "The Magnetic Monster", "year": 1953},
-    {"tconst": "tt0046186", "title": "Phantom from Space", "year": 1953},
-    {"tconst": "tt0046911", "title": "Diabolique", "year": 1955}
+  "results_by_classification": {
+    "recoverable_matching_gap": [
+      "tt0029811",
+      "tt0046911"
+    ],
+    "unresolved_possible_match": [],
+    "no_evidence_found": [
+      "tt0003565",
+      "tt0021647",
+      "tt0023622",
+      "tt0023940",
+      "tt0024617",
+      "tt0026029",
+      "tt0027521",
+      "tt0028632",
+      "tt0029695",
+      "tt0031359",
+      "tt0036613",
+      "tt0036855",
+      "tt0038109",
+      "tt0038787",
+      "tt0042004",
+      "tt0042792",
+      "tt0046026",
+      "tt0046186"
+    ]
+  },
+  "recoverable_matching_gaps_detail": [
+    {
+      "tconst": "tt0029811",
+      "title": "Young and Innocent (1937)",
+      "evidence_location": "Person page 'Pamela Carme' (page_id 24889), Film Deaths section",
+      "evidence_excerpt": "Young and Innocent (The Girl Was Young) (1937) [Christine Clay]: Strangled (off-screen) with a belt by her...",
+      "why_the_automated_matcher_missed_it": "This is a complete, substantive death claim on the actress's own person page, naming BOTH the UK title and the US alternate title 'The Girl Was Young' with the correct year. No title page for this film exists in the snapshot at all, and this person-page claim was never cross-referenced into person_claims_only coverage for tt0029811.",
+      "action_taken": "None -- read-only audit. This is now documented as a concrete, specific recoverable gap for the identity-resolution/reconciliation pipeline to pick up explicitly in a future round (person-page-only title linking), not auto-applied here."
+    },
+    {
+      "tconst": "tt0046911",
+      "title": "Diabolique (1955)",
+      "evidence_location": "Person page 'Vera Clouzot' (page_id 22587), Film Deaths section",
+      "evidence_excerpt": "Diabolique (Les Diaboliques; The Devils; The Friends) (1955) [Christina Delassalle]: Dies of a heart attack from shock when the seemingly dead Paul Meurisse emerges from a bathtub, as part of his and Simone Signoret's plan to literally scare her to death.",
+      "why_the_automated_matcher_missed_it": "No dedicated 1955 title page exists in this snapshot -- only 'Diabolique (1996)' (the American remake, correctly excluded as a different-year same-title match) and 'The Devils (1971)' (an unrelated Ken Russell film that happens to share one of Diabolique's own AKAs, also correctly excluded). The ORIGINAL film's only coverage in this snapshot is this one actress's person-page entry, which includes the exact 1955 year and the correct AKA list.",
+      "action_taken": "None -- read-only audit, documented for a future round."
+    }
   ],
-  "interpretation": "This is consistent with, not contradictory to, Cinemorgue's own stated scope as a death-tracking genre wiki -- several of these (Arsenic and Old Lace, Gaslight, Notorious, Diabolique, The 39 Steps) are respected classic thrillers/mysteries with real on-screen deaths, yet none has a page in this snapshot, suggesting the wiki's community coverage genuinely skews toward more overt/modern horror content rather than classic-era prestige thrillers, independent of a title actually containing a death. No action taken on any of these 20 titles beyond this read-only audit -- they remain source_absent, correctly, and are not candidates for the alias-matching logic to be changed."
+  "remakes_or_unrelated_same_title_excluded_detail": [
+    {
+      "tconst": "tt0024617",
+      "title": "The Story of Temple Drake (1933)",
+      "excluded_pages": [
+        "Sanctuary (2008 TV series)",
+        "Sanctuary (2008 series)"
+      ],
+      "note": "Different, unrelated 2008 production sharing the novel's alternate title 'Sanctuary'."
+    },
+    {
+      "tconst": "tt0026029",
+      "title": "The 39 Steps (1935)",
+      "excluded_pages": [
+        "The 39 Steps (2008)"
+      ],
+      "note": "The 2008 TV remake, not the 1935 Hitchcock original."
+    },
+    {
+      "tconst": "tt0038787",
+      "title": "Notorious (1946)",
+      "excluded_pages": [
+        "Notorious (2009)"
+      ],
+      "note": "Unrelated 2009 film, not the 1946 Hitchcock original."
+    },
+    {
+      "tconst": "tt0042792",
+      "title": "No Way Out (1950)",
+      "excluded_pages": [
+        "No Way Out (1987)",
+        "No Way Out (2023)"
+      ],
+      "note": "Two later, unrelated films sharing the same plain title."
+    },
+    {
+      "tconst": "tt0046911",
+      "title": "Diabolique (1955)",
+      "excluded_pages": [
+        "Diabolique (1996)",
+        "The Devils (1971)"
+      ],
+      "note": "1996 American remake, and an unrelated 1971 Ken Russell film sharing one of Diabolique's own AKAs ('The Devils') -- verified by reading both pages directly."
+    }
+  ],
+  "no_evidence_found_detail": {
+    "count": 18,
+    "titles": [
+      {
+        "tconst": "tt0003565",
+        "title": "Where Is Coletti?",
+        "year": 1913
+      },
+      {
+        "tconst": "tt0021647",
+        "title": "Beauty and the Boss",
+        "year": 1932
+      },
+      {
+        "tconst": "tt0023622",
+        "title": "Trouble in Paradise",
+        "year": 1932
+      },
+      {
+        "tconst": "tt0023940",
+        "title": "Design for Living",
+        "year": 1933
+      },
+      {
+        "tconst": "tt0024617",
+        "title": "The Story of Temple Drake",
+        "year": 1933
+      },
+      {
+        "tconst": "tt0026029",
+        "title": "The 39 Steps",
+        "year": 1935
+      },
+      {
+        "tconst": "tt0027521",
+        "title": "The Devil-Doll",
+        "year": 1936
+      },
+      {
+        "tconst": "tt0028632",
+        "title": "Skeleton on Horseback",
+        "year": 1937
+      },
+      {
+        "tconst": "tt0029695",
+        "title": "True Confession",
+        "year": 1937
+      },
+      {
+        "tconst": "tt0031359",
+        "title": "Angel Street",
+        "year": 1940
+      },
+      {
+        "tconst": "tt0036613",
+        "title": "Arsenic and Old Lace",
+        "year": 1944
+      },
+      {
+        "tconst": "tt0036855",
+        "title": "Gaslight",
+        "year": 1944
+      },
+      {
+        "tconst": "tt0038109",
+        "title": "Spellbound",
+        "year": 1945
+      },
+      {
+        "tconst": "tt0038787",
+        "title": "Notorious",
+        "year": 1946
+      },
+      {
+        "tconst": "tt0042004",
+        "title": "Under Capricorn",
+        "year": 1949
+      },
+      {
+        "tconst": "tt0042792",
+        "title": "No Way Out",
+        "year": 1950
+      },
+      {
+        "tconst": "tt0046026",
+        "title": "The Magnetic Monster",
+        "year": 1953
+      },
+      {
+        "tconst": "tt0046186",
+        "title": "Phantom from Space",
+        "year": 1953
+      }
+    ],
+    "interpretation": "Within this specific, documented, reproducible search scope (every known alias, a full deterministic page-title scan, redirect-following, and a raw-text search of each film's own cast's person pages), no evidence was found. This is NOT asserted as proof the film has no Cinemorgue coverage anywhere, under any name, discoverable by any method -- only that this bounded search found nothing. No outcome (survives/no deaths/anything else) is implied or asserted for any of these titles; they simply remain source_absent, correctly, pending any future broader method."
+  },
+  "no_live_cinemorgue_access_used": true
 }
