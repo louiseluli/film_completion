@@ -24,6 +24,20 @@ class TestPreviouslyProcessedTconsts:
         monkeypatch.setattr(mod, "MANIFEST_DIR", str(tmp_path))
         assert _previously_processed_tconsts() == {"tt1", "tt2", "tt3"}
 
+    def test_a_non_batch_prefixed_label_is_still_excluded(self, tmp_path, monkeypatch):
+        # Real bug this round: the glob used to require the literal
+        # substring "batch" right after "watched_first_", so a label
+        # like "watched_identity_13" (chosen specifically to avoid
+        # confusion with the paused full-catalog Batch 13) silently
+        # stopped being excluded from the next run at all.
+        (tmp_path / "watched_first_watched_identity_13_manifest.json").write_text(
+            json.dumps([{"tconst": "tt4"}]),
+        )
+        import pipeline.postgres.run_watched_first_batch as mod
+
+        monkeypatch.setattr(mod, "MANIFEST_DIR", str(tmp_path))
+        assert _previously_processed_tconsts() == {"tt4"}
+
     def test_empty_directory_returns_empty_set(self, tmp_path, monkeypatch):
         import pipeline.postgres.run_watched_first_batch as mod
 

@@ -41,11 +41,17 @@ MANIFEST_DIR = "pipeline/postgres"
 
 
 def _previously_processed_tconsts() -> set[str]:
-    """Every tconst that has ever appeared in a watched_first_batch*_manifest.json
+    """Every tconst that has ever appeared in a watched_first_*_manifest.json
     in this directory -- the exclusion set, so a new batch never repeats
-    a title already worked."""
+    a title already worked. Deliberately NOT anchored to the literal
+    substring "batch" -- a real bug found and fixed this round: the
+    glob used to be "watched_first_batch*_manifest.json", which
+    silently stopped matching the moment batch labels were changed to
+    "watched_identity_N" (to avoid confusion with the paused full-
+    catalog Batch 13), so that manifest's titles were not being
+    excluded from the next run at all."""
     seen: set[str] = set()
-    for path in glob.glob(os.path.join(MANIFEST_DIR, "watched_first_batch*_manifest.json")):
+    for path in glob.glob(os.path.join(MANIFEST_DIR, "watched_first_*_manifest.json")):
         with open(path) as f:
             seen |= {row["tconst"] for row in json.load(f)}
     return seen

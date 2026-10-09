@@ -1,0 +1,314 @@
+{
+  "batch_label": "watched_identity_13",
+  "manifest_size": 50,
+  "wikidata_qids_available": 50,
+  "wikidata_cast_statements_persisted": 563,
+  "candidate_matches_found": 13,
+  "conflicts_detected": 0,
+  "no_imdb_id_on_statement": 0,
+  "newly_resolved_identities_count": 13,
+  "newly_resolved_identities": [
+    {
+      "mentioned_name": "Joey Ansah",
+      "tconst": "tt7556122",
+      "nconst": "nm1438275",
+      "correction_id": 241,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Keith Jardine",
+      "tconst": "tt31176520",
+      "nconst": "nm2077124",
+      "correction_id": 242,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Nargis Fakhri",
+      "tconst": "tt3079380",
+      "nconst": "nm3668216",
+      "correction_id": 243,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Paul Williams (I)",
+      "tconst": "tt3890160",
+      "nconst": "nm0931437",
+      "correction_id": 244,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Rob Delaney",
+      "tconst": "tt5463162",
+      "nconst": "nm3008739",
+      "correction_id": 245,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Robbie Jones",
+      "tconst": "tt4463894",
+      "nconst": "nm0429129",
+      "correction_id": 246,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Ryan Kiera Armstrong",
+      "tconst": "tt7349950",
+      "nconst": "nm8740834",
+      "correction_id": 247,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Steffan Rhodri",
+      "tconst": "tt6246322",
+      "nconst": "nm0722560",
+      "correction_id": 248,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Talitha Bateman",
+      "tconst": "tt5140878",
+      "nconst": "nm5145057",
+      "correction_id": 249,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Waris Ahluwalia",
+      "tconst": "tt7181546",
+      "nconst": "nm1753302",
+      "correction_id": 250,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "William Belleau",
+      "tconst": "tt31176520",
+      "nconst": "nm1372589",
+      "correction_id": 251,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Xavier Dolan",
+      "tconst": "tt7349950",
+      "nconst": "nm0230859",
+      "correction_id": 252,
+      "profession_flag": null
+    },
+    {
+      "mentioned_name": "Zach Woods",
+      "tconst": "tt3079380",
+      "nconst": "nm2046855",
+      "correction_id": 253,
+      "profession_flag": null
+    }
+  ],
+  "conflicts": [],
+  "reconciliation_gross_writes": {
+    "titles_in_scope": 10,
+    "title_pages_processed": 10,
+    "person_pages_reprocessed": 64,
+    "claims_inserted": 155,
+    "person_claims_readded": 67,
+    "death_events_inserted": 87,
+    "title_claims_unresolved_actor": 12,
+    "unresolved_mentions_recorded": 12
+  },
+  "evidence_accounting": {
+    "newly_attributable_existing_source_assertions_count": 13,
+    "newly_attributable_existing_source_assertions": [
+      {
+        "source_page_id": 19484,
+        "nconst": "nm2046855",
+        "character_name": "Man in Purple Tie",
+        "tconst": "tt3079380",
+        "excerpt": "*[[Zach Woods]] [''Man in Purple Tie'']"
+      },
+      {
+        "source_page_id": 19484,
+        "nconst": "nm3668216",
+        "character_name": "Lia",
+        "tconst": "tt3079380",
+        "excerpt": "*[[Nargis Fakhri]] [''Lia'']"
+      },
+      {
+        "source_page_id": 32558,
+        "nconst": "nm0931437",
+        "character_name": "\"The Butcher\"",
+        "tconst": "tt3890160",
+        "excerpt": "*[[Paul Williams (I)|Paul Williams]]\u00a0[''\"The Butcher\"'']"
+      },
+      {
+        "source_page_id": 34835,
+        "nconst": "nm5145057",
+        "character_name": null,
+        "tconst": "tt5140878",
+        "excerpt": "*[[Talitha Bateman]] (Janice)"
+      },
+      {
+        "source_page_id": 37784,
+        "nconst": "nm3008739",
+        "character_name": "Peter",
+        "tconst": "tt5463162",
+        "excerpt": "*[[Rob Delaney]] [''Peter''] (undone)"
+      },
+      {
+        "source_page_id": 38742,
+        "nconst": "nm0230859",
+        "character_name": "Adrian Mellon",
+        "tconst": "tt7349950",
+        "excerpt": "*[[Xavier Dolan]]\u00a0[''Adrian Mellon'']"
+      },
+      {
+        "source_page_id": 38742,
+        "nconst": "nm8740834",
+        "character_name": "Victoria Fuller",
+        "tconst": "tt7349950",
+        "excerpt": "*[[Ryan Kiera Armstrong]] [''Victoria Fuller'']"
+      },
+      {
+        "source_page_id": 50981,
+        "nconst": "nm0429129",
+        "character_name": "Sergeant Keith Williams",
+        "tconst": "tt4463894",
+        "excerpt": "*[[Robbie Jones]] [''Sergeant Keith Williams'']"
+      },
+      {
+        "source_page_id": 57711,
+        "nconst": "nm1438275",
+        "character_name": "Keane",
+        "tconst": "tt7556122",
+        "excerpt": "*[[Joey Ansah]] [''Keane'']"
+      },
+      {
+        "source_page_id": 64024,
+        "nconst": "nm0722560",
+        "character_name": "The Surgeon",
+        "tconst": "tt6246322",
+        "excerpt": "*[[Steffan Rhodri]] [''The'' ''Surgeon'']"
+      },
+      {
+        "source_page_id": 71383,
+        "nconst": "nm1753302",
+        "character_name": "The Eye",
+        "tconst": "tt7181546",
+        "excerpt": "*[[Waris Ahluwalia]] [''The Eye'']"
+      },
+      {
+        "source_page_id": 86353,
+        "nconst": "nm1372589",
+        "character_name": "Butterfly Jimenez",
+        "tconst": "tt31176520",
+        "excerpt": "* [[William Belleau]] [''Butterfly Jimenez'']"
+      },
+      {
+        "source_page_id": 86353,
+        "nconst": "nm2077124",
+        "character_name": "Antifa Terrorist 2",
+        "tconst": "tt31176520",
+        "excerpt": "* [[Keith Jardine]] [''Antifa Terrorist 2'']"
+      }
+    ],
+    "new_source_assertions_acquired_count": 0,
+    "new_source_assertions_acquired": [],
+    "canonical_events_added_count": 13,
+    "canonical_events_added": [
+      {
+        "nconst": "nm0230859",
+        "tconst": "tt7349950",
+        "character_name": "Adrian Mellon",
+        "event_sequence": 1
+      },
+      {
+        "nconst": "nm0429129",
+        "tconst": "tt4463894",
+        "character_name": "Sergeant Keith Williams",
+        "event_sequence": 1
+      },
+      {
+        "nconst": "nm0722560",
+        "tconst": "tt6246322",
+        "character_name": "The Surgeon",
+        "event_sequence": 1
+      },
+      {
+        "nconst": "nm0931437",
+        "tconst": "tt3890160",
+        "character_name": "\"The Butcher\"",
+        "event_sequence": 1
+      },
+      {
+        "nconst": "nm1372589",
+        "tconst": "tt31176520",
+        "character_name": "Butterfly Jimenez",
+        "event_sequence": 1
+      },
+      {
+        "nconst": "nm1438275",
+        "tconst": "tt7556122",
+        "character_name": "Keane",
+        "event_sequence": 1
+      },
+      {
+        "nconst": "nm1753302",
+        "tconst": "tt7181546",
+        "character_name": "The Eye",
+        "event_sequence": 1
+      },
+      {
+        "nconst": "nm2046855",
+        "tconst": "tt3079380",
+        "character_name": "Man in Purple Tie",
+        "event_sequence": 1
+      },
+      {
+        "nconst": "nm2077124",
+        "tconst": "tt31176520",
+        "character_name": "Antifa Terrorist 2",
+        "event_sequence": 1
+      },
+      {
+        "nconst": "nm3008739",
+        "tconst": "tt5463162",
+        "character_name": "Peter",
+        "event_sequence": 1
+      },
+      {
+        "nconst": "nm3668216",
+        "tconst": "tt3079380",
+        "character_name": "Lia",
+        "event_sequence": 1
+      },
+      {
+        "nconst": "nm5145057",
+        "tconst": "tt5140878",
+        "character_name": null,
+        "event_sequence": 1
+      },
+      {
+        "nconst": "nm8740834",
+        "tconst": "tt7349950",
+        "character_name": "Victoria Fuller",
+        "event_sequence": 1
+      }
+    ],
+    "canonical_events_removed_count": 0,
+    "canonical_events_removed": [],
+    "reclassified_events_count": 0,
+    "reclassified_events": [],
+    "events_rewritten_unchanged_count": 74
+  },
+  "before": {
+    "unresolved_mentions": 176,
+    "status_distribution": {
+      "incomplete_unresolved_people": 47,
+      "manual_review": 3
+    }
+  },
+  "after": {
+    "unresolved_mentions": 163,
+    "status_distribution": {
+      "complete": 3,
+      "incomplete_unresolved_people": 44,
+      "manual_review": 3
+    }
+  },
+  "net_unresolved_mentions_removed": 13
+}

@@ -1,0 +1,71 @@
+{
+  "batch_label": "watched_identity_14",
+  "manifest_size": 13,
+  "wikidata_qids_available": 13,
+  "wikidata_cast_statements_persisted": 139,
+  "candidate_matches_found": 1,
+  "conflicts_detected": 0,
+  "no_imdb_id_on_statement": 0,
+  "newly_resolved_identities_count": 1,
+  "newly_resolved_identities": [
+    {
+      "mentioned_name": "Sergey Shnurov",
+      "tconst": "tt7888964",
+      "nconst": "nm1460167",
+      "correction_id": 254,
+      "profession_flag": null
+    }
+  ],
+  "conflicts": [],
+  "reconciliation_gross_writes": {
+    "titles_in_scope": 1,
+    "title_pages_processed": 1,
+    "person_pages_reprocessed": 5,
+    "claims_inserted": 15,
+    "person_claims_readded": 5,
+    "death_events_inserted": 11,
+    "title_claims_unresolved_actor": 3,
+    "unresolved_mentions_recorded": 3
+  },
+  "evidence_accounting": {
+    "newly_attributable_existing_source_assertions_count": 1,
+    "newly_attributable_existing_source_assertions": [
+      {
+        "source_page_id": 62175,
+        "nconst": "nm1460167",
+        "character_name": "Hitman Valentin",
+        "tconst": "tt7888964",
+        "excerpt": "*[[Sergey Shnurov]] [''Hitman Valentin'']"
+      }
+    ],
+    "new_source_assertions_acquired_count": 0,
+    "new_source_assertions_acquired": [],
+    "canonical_events_added_count": 1,
+    "canonical_events_added": [
+      {
+        "nconst": "nm1460167",
+        "tconst": "tt7888964",
+        "character_name": "Hitman Valentin",
+        "event_sequence": 1
+      }
+    ],
+    "canonical_events_removed_count": 0,
+    "canonical_events_removed": [],
+    "reclassified_events_count": 0,
+    "reclassified_events": [],
+    "events_rewritten_unchanged_count": 10
+  },
+  "before": {
+    "unresolved_mentions": 42,
+    "status_distribution": {
+      "incomplete_unresolved_people": 13
+    }
+  },
+  "after": {
+    "unresolved_mentions": 41,
+    "status_distribution": {
+      "incomplete_unresolved_people": 13
+    }
+  },
+  "net_unresolved_mentions_removed": 1
+}
