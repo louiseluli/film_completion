@@ -138,11 +138,19 @@ def title_display(cur, tconst: str) -> dict:
     cm_row = cur.fetchone()
     cinemorgue_status = cm_row[0] if cm_row else "not_checked"
 
-    cur.execute(
-        "SELECT available, reason FROM features.coverage_masks WHERE build_id=%s AND tconst=%s "
-        "AND component='death_content_vector'", (latest_build_id(cur), tconst),
+    # death_data_available gates whether the "Reveal death details"
+    # button (-> /api/title/{tconst}/deaths, which reads LIVE evidence)
+    # even appears -- real bug fixed this round: this used to be gated
+    # on the FROZEN feature-build coverage mask, so newly-imported
+    # evidence (e.g. Young and Innocent, Diabolique, #Alive) had no way
+    # to be reached from the UI at all until the feature build was
+    # rebuilt, which stays paused by standing instruction. Gated on
+    # live Cinemorgue status instead, same rule
+    # /api/title/{tconst}/deaths itself uses.
+    death_data_available = cinemorgue_status not in ("not_checked", "source_absent")
+    unavailable_reason = None if death_data_available else (
+        "cinemorgue_source_absent" if cinemorgue_status == "source_absent" else "cinemorgue_not_checked"
     )
-    death_mask = cur.fetchone()
 
     # release_status (migration 042): TMDB's own field verbatim, or
     # None meaning "not yet checked" -- never inferred from other
@@ -168,8 +176,8 @@ def title_display(cur, tconst: str) -> dict:
         "is_confirmed_unreleased": release_status is not None and release_status != "Released",
         "cinemorgue": {
             "status": cinemorgue_status,
-            "death_data_available": bool(death_mask and death_mask[0]),
-            "unavailable_reason": death_mask[1] if death_mask and not death_mask[0] else None,
+            "death_data_available": death_data_available,
+            "unavailable_reason": unavailable_reason,
         },
     }
 
@@ -197,32 +205,41 @@ def api_title(tconst: str):
 
 @app.get("/api/title/{tconst}/deaths")
 def api_title_deaths(tconst: str):
-    """Spoiler-gated: only the actual death_content_vector value and
-    what it means, fetched separately from the main title display."""
+    """Spoiler-gated death/survival detail -- CURRENT Cinemorgue
+    evidence, read live and independently of any feature build's own
+    coverage mask. Real bug fixed this round: the previous version
+    returned {"available": False} whenever the FROZEN
+    death_content_vector mask was unavailable, before ever looking at
+    cinemorgue.death_events -- hiding newly-imported evidence (e.g.
+    Young and Innocent, Diabolique, #Alive) from this view entirely
+    until the feature build was rebuilt, which this round's standing
+    rule keeps paused. And its 'available' path mixed the FROZEN
+    vector's aggregate counts with a freshly-queried event list, which
+    can disagree the moment live data changes after the build.
+
+    current_* fields below are always computed live, from
+    reporting.cinemorgue_feature_evidence (the same settled/disputed/
+    possible/uncertain evidence_class policy
+    pipeline.postgres.build_features.build_death_content_vector itself
+    is built from -- reused, not re-derived, so the two can't drift
+    apart in what counts as "settled"). frozen_feature_build is kept as
+    its own, clearly separate section for comparison, never merged
+    into current_*."""
     with get_conn() as conn:
         cur = conn.cursor()
-        build_id = latest_build_id(cur)
-        cur.execute(
-            "SELECT available, reason FROM features.coverage_masks WHERE build_id=%s AND tconst=%s "
-            "AND component='death_content_vector'", (build_id, tconst),
-        )
-        mask = cur.fetchone()
-        if mask is None or not mask[0]:
-            return {"available": False, "reason": mask[1] if mask else "no_coverage_mask_row"}
-        cur.execute(
-            "SELECT vector FROM features.title_vectors WHERE build_id=%s AND tconst=%s "
-            "AND component='death_content_vector'", (build_id, tconst),
-        )
-        vector = cur.fetchone()[0]
-        # Per-character detail, alongside the aggregate counts above --
-        # a reversed death (finality='reversed': the character dies,
-        # then comes back) is labeled as exactly that, never collapsed
-        # into "survives" or omitted as if no death were depicted.
-        # `presentation` (on_screen/off_screen/archival/mentioned, or
-        # None when the source doesn't say) is passed through too --
-        # the UI must say "on-screen" only when the parsed text
-        # actually supports it, never assume depiction from a bare
-        # death claim. This is Cinemorgue's own in-story
+
+        cur.execute("SELECT status FROM reporting.title_cinemorgue_status WHERE tconst=%s", (tconst,))
+        row = cur.fetchone()
+        cinemorgue_status = row[0] if row else None
+
+        # Per-character detail -- a reversed death (finality='reversed':
+        # the character dies, then comes back) is labeled as exactly
+        # that, never collapsed into "survives" or omitted as if no
+        # death were depicted. `presentation` (on_screen/off_screen/
+        # archival/mentioned, or None when the source doesn't say) is
+        # passed through too -- the UI must say "on-screen" only when
+        # the parsed text actually supports it, never assume depiction
+        # from a bare death claim. This is Cinemorgue's own in-story
         # classification; it says nothing about narrative_role/
         # ending_state (personal.character_assessments), which stays
         # the only source for protagonist/ending-survival claims.
@@ -247,11 +264,77 @@ def api_title_deaths(tconst: str):
                 "event_id": r[0], "nconst": r[1], "actor_name": r[2], "character_name": r[3],
                 **event, "tags": sorted(classify_event(event)),
             })
-        return {
-            "available": True,
-            "total_deaths": vector[0], "male": vector[1], "female": vector[2],
-            "unknown_sex": vector[3], "film_sourced": vector[4], "artist_sourced": vector[5],
+
+        # Same evidence_class policy the frozen vector is built from
+        # (migration 038), read live -- settled_death is the only class
+        # that counts as a confirmed, undisputed death; disputed/
+        # possible/uncertain/identity_unresolved stay visible as their
+        # own distinct counts, never folded into "no deaths".
+        cur.execute(
+            "SELECT evidence_class, evidence_source_type FROM reporting.cinemorgue_feature_evidence WHERE tconst=%s",
+            (tconst,),
+        )
+        evidence_rows = cur.fetchall()
+        by_class: dict[str, list[str]] = {}
+        for evidence_class, source_type in evidence_rows:
+            by_class.setdefault(evidence_class, []).append(source_type)
+        settled_deaths = by_class.get("settled_death", [])
+
+        if cinemorgue_status in (None, "not_checked", "source_absent"):
+            current_available = False
+            current_reason = "cinemorgue_not_matched_or_not_yet_processed"
+        elif not evidence_rows:
+            # A fully-checked page with literally nothing claimed for
+            # anyone (e.g. 12 Angry Men -- a real Cinemorgue page,
+            # category tags only, no Male/Female Deaths section at
+            # all) is a genuine, checked result -- "no death
+            # information documented", never read as "confirmed nobody
+            # dies" or "protagonists survive". Character/ending survival
+            # is personal.character_assessments' claim alone, never this
+            # endpoint's.
+            current_available = True
+            current_reason = "no_death_information_documented"
+        else:
+            current_available = True
+            current_reason = None
+
+        current = {
+            "cinemorgue_status": cinemorgue_status,
+            "settled_death_count": len(settled_deaths),
+            "settled_death_film_sourced": sum(1 for s in settled_deaths if s == "film"),
+            "settled_death_artist_sourced": sum(1 for s in settled_deaths if s == "artist"),
+            "settled_survives_count": len(by_class.get("settled_survives", [])),
+            "disputed_count": len(by_class.get("disputed", [])),
+            "possible_count": len(by_class.get("possible", [])),
+            "uncertain_count": len(by_class.get("uncertain", [])),
+            "identity_unresolved_count": len(by_class.get("identity_unresolved", [])),
             "events": events,
+        }
+
+        # Frozen feature-build section -- what recommendation scoring
+        # ACTUALLY has today, kept separate, never merged into current_*.
+        build_id = latest_build_id(cur)
+        cur.execute(
+            "SELECT available, reason FROM features.coverage_masks WHERE build_id=%s AND tconst=%s "
+            "AND component='death_content_vector'", (build_id, tconst),
+        )
+        mask = cur.fetchone()
+        frozen = {"build_id": build_id, "available": bool(mask and mask[0]),
+                  "reason": mask[1] if mask else "no_coverage_mask_row"}
+        if frozen["available"]:
+            cur.execute(
+                "SELECT vector FROM features.title_vectors WHERE build_id=%s AND tconst=%s "
+                "AND component='death_content_vector'", (build_id, tconst),
+            )
+            vector = cur.fetchone()[0]
+            frozen.update({
+                "total_deaths": vector[0], "male": vector[1], "female": vector[2],
+                "unknown_sex": vector[3], "film_sourced": vector[4], "artist_sourced": vector[5],
+            })
+
+        return {
+            "tconst": tconst, "available": current_available, "reason": current_reason,
+            "current": current, "frozen_feature_build": frozen,
         }
 
 

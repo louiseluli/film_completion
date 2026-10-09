@@ -1043,11 +1043,28 @@ async function revealDeaths(tconst, elId) {
   if (!d.available) {
     el.innerHTML = `<div class="death-box">Unavailable: ${escHtml(d.reason)}</div>`;
   } else {
-    let html = `<div class="death-box">Settled deaths: ${d.total_deaths} total `
-      + `(male ${d.male}, female ${d.female}, unknown sex ${d.unknown_sex}; `
-      + `${d.film_sourced} from the film page, ${d.artist_sourced} from actor pages)</div>`;
-    if (d.events && d.events.length) {
-      html += '<div class="obs-list" style="margin-top:6px">' + d.events.map(ev => {
+    const c = d.current;
+    let html;
+    if (c.cinemorgue_status === 'page_matched_no_death_information' && c.settled_death_count === 0
+        && c.disputed_count === 0 && c.possible_count === 0 && c.uncertain_count === 0) {
+      // A fully-checked Cinemorgue page with literally nothing
+      // documented for anyone -- never read as "confirmed nobody
+      // dies" or "protagonists survive". Character/ending survival is
+      // personal.character_assessments' claim alone, never this box's.
+      html = `<div class="death-box">No death information documented on this title's Cinemorgue page. `
+        + `This does not mean nobody dies or that protagonists survive -- it means this specific source has nothing recorded.</div>`;
+    } else {
+      html = `<div class="death-box">Current settled deaths: ${c.settled_death_count} `
+        + `(${c.settled_death_film_sourced} from the film page, ${c.settled_death_artist_sourced} from actor pages)`
+        + (c.settled_survives_count ? `; ${c.settled_survives_count} settled survives` : '')
+        + (c.disputed_count ? ` <span class="badge conflict">${c.disputed_count} disputed</span>` : '')
+        + (c.possible_count ? `; ${c.possible_count} possible (unsettled)` : '')
+        + (c.uncertain_count ? `; ${c.uncertain_count} uncertain` : '')
+        + (c.identity_unresolved_count ? `; ${c.identity_unresolved_count} identity-unresolved` : '')
+        + `</div>`;
+    }
+    if (c.events && c.events.length) {
+      html += '<div class="obs-list" style="margin-top:6px">' + c.events.map(ev => {
         // Every applicable fact for this character is shown together
         // -- a death later reversed is BOTH a documented death and a
         // revival, never one replacing the other, and never misread
@@ -1068,6 +1085,13 @@ async function revealDeaths(tconst, elId) {
           + `<span class="meta">${outcomeLabel}${disputedTag}</span></div></div>`;
       }).join('') + '</div>';
     }
+    const f = d.frozen_feature_build;
+    html += `<div class="meta" style="margin-top:8px">Frozen feature build (${escHtml(f.build_id || 'none')}, `
+      + `separate from current evidence above -- what recommendation scoring actually has today): `
+      + (f.available
+          ? `${f.total_deaths} total (male ${f.male}, female ${f.female}, unknown sex ${f.unknown_sex})`
+          : `unavailable (${escHtml(f.reason)})`)
+      + `</div>`;
     el.innerHTML = html;
   }
   el.style.display = 'block';

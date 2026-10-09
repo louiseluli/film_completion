@@ -397,3 +397,122 @@ class TestActorFilmographyFilters:
             )
             conn.commit()
             conn.close()
+
+
+@requires_browser
+class TestFilmDeathDetailReadsCurrentEvidence:
+    """Point 1 of this round's fourth correction: /api/title/{tconst}/deaths
+    (and the 'Reveal death details' button's own visibility, gated in
+    title_display) must read LIVE Cinemorgue evidence, never gated on
+    or mixed with the frozen feature build's own coverage_masks row --
+    which the module-scoped browser_pilot fixture above seeds as
+    UNAVAILABLE for death_content_vector on every fixture title (only
+    imdb_genre_vector/quality_vector are seeded available), so this
+    class exercises the real "frozen mask unavailable" case directly,
+    with real assertions on visible page text, not just an absent-
+    console-errors check."""
+
+    def test_frozen_mask_unavailable_does_not_suppress_current_evidence(self, browser_pilot):
+        base_url, browser = browser_pilot
+        conninfo = os.environ[TEST_DATABASE_ENV_VAR]
+        conn = psycopg2.connect(conninfo)
+        cur = conn.cursor()
+        snapshot_id = "pytest-deaths-live"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Title', 'title', 0, 'x', 'x') "
+            "RETURNING id", (snapshot_id,),
+        )
+        page_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO cinemorgue.outcome_claims (source_page_id, nconst, tconst, character_name, "
+            "outcome_claimed, original_text_excerpt) VALUES (%s, 'nm9000001', 'tt9000001', 'Fixture Victim', "
+            "'dies', 'Fixture excerpt: shot to death.') RETURNING claim_id", (page_id,),
+        )
+        claim_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO cinemorgue.death_events (claim_id, nconst, tconst, character_name, death_description, "
+            "certainty, finality, canonical_outcome, death_depiction) VALUES (%s, 'nm9000001', 'tt9000001', "
+            "'Fixture Victim', 'dies', 'confirmed', 'permanent', 'dies', 'permanent_death')", (claim_id,),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.title_snapshot_attempts (tconst, coverage_state) VALUES "
+            "('tt9000001', 'processing_incomplete') ON CONFLICT (tconst) DO UPDATE SET "
+            "coverage_state='processing_incomplete'",
+        )
+        conn.commit()
+        try:
+            cur.execute(
+                "SELECT available FROM features.coverage_masks WHERE build_id=%s AND tconst='tt9000001' "
+                "AND component='death_content_vector'", (BUILD_ID,),
+            )
+            # death_content_vector isn't in SIMILARITY_COMPONENTS, so the
+            # fixture never seeds a row for it at all -- the real
+            # "no_coverage_mask_row" case, not merely available=False.
+            assert cur.fetchone() is None, "fixture precondition: frozen mask row must not exist"
+
+            pg = browser.new_page(viewport={"width": 1280, "height": 1100})
+            page_errors = []
+            pg.on("pageerror", lambda exc: page_errors.append(str(exc)))
+            try:
+                pg.goto(base_url + "/", wait_until="networkidle")
+                pg.evaluate("renderStandaloneFilm('tt9000001')")
+                pg.wait_for_timeout(600)
+                assert pg.query_selector("button:has-text('Reveal death details')") is not None, (
+                    "the reveal button must appear even though the frozen feature-build mask is unavailable"
+                )
+                pg.click("button:has-text('Reveal death details')")
+                pg.wait_for_timeout(600)
+                visible = pg.inner_text("#standalone-films")
+                assert "Fixture Victim" in visible
+                assert "documented death" in visible
+                assert "unavailable (no_coverage_mask_row)" in visible or "unavailable" in visible
+                assert page_errors == []
+            finally:
+                pg.close()
+        finally:
+            cur.execute("DELETE FROM cinemorgue.death_events WHERE tconst='tt9000001'")
+            cur.execute("DELETE FROM cinemorgue.outcome_claims WHERE tconst='tt9000001'")
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id=%s", (snapshot_id,))
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id=%s", (snapshot_id,))
+            cur.execute("UPDATE cinemorgue.title_snapshot_attempts SET coverage_state='not_attempted' WHERE tconst='tt9000001'")
+            conn.commit()
+            conn.close()
+
+    def test_category_only_page_reports_no_death_information_not_survival(self, browser_pilot):
+        base_url, browser = browser_pilot
+        conninfo = os.environ[TEST_DATABASE_ENV_VAR]
+        conn = psycopg2.connect(conninfo)
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO cinemorgue.title_snapshot_attempts (tconst, coverage_state) VALUES "
+            "('tt9000003', 'matched_checked') ON CONFLICT (tconst) DO UPDATE SET coverage_state='matched_checked'",
+        )
+        conn.commit()
+        try:
+            pg = browser.new_page(viewport={"width": 1280, "height": 900})
+            page_errors = []
+            pg.on("pageerror", lambda exc: page_errors.append(str(exc)))
+            try:
+                pg.goto(base_url + "/", wait_until="networkidle")
+                pg.evaluate("renderStandaloneFilm('tt9000003')")
+                pg.wait_for_timeout(600)
+                pg.click("button:has-text('Reveal death details')")
+                pg.wait_for_timeout(600)
+                death_box_text = pg.inner_text(".death-box")
+                assert "No death information documented" in death_box_text
+                # The box explicitly disclaims the two wrong readings
+                # of a zero/empty result -- never silently just empty.
+                assert "does not mean nobody dies" in death_box_text
+                assert "protagonists survive" in death_box_text   # only inside the disclaimer sentence
+                assert page_errors == []
+            finally:
+                pg.close()
+        finally:
+            cur.execute("UPDATE cinemorgue.title_snapshot_attempts SET coverage_state='not_attempted' WHERE tconst='tt9000003'")
+            conn.commit()
+            conn.close()
