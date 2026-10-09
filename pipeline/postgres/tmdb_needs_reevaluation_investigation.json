@@ -1,0 +1,27 @@
+{
+  "purpose": "Point 5 of this round's third correction: individually investigate the 18 watched titles with enrichment.tmdb_identity.resolution_state='needs_reevaluation' -- determine whether each needs an identity correction, a supported title-type route, a permitted detail retry, or a documented unresolved status. No live TMDB queries were made; existing provider limits/access restrictions retained throughout.",
+  "method": "Read enrichment.tmdb_identity (tmdb_id, media_type, resolved_at) and core.titles.title_type for all 18 directly, then traced the needs_reevaluation state's own origin in pipeline/postgres/reconcile_enrichment.py's code comments (migration 036).",
+  "finding": "All 18 of 18 are television content (title_type IN tvSeries/tvMiniSeries/tvMovie/tvEpisode), zero exceptions -- and all 18 have tmdb_id=NULL, media_type=NULL, resolved_at=NULL, i.e. never actually resolved at all, not merely stale.",
+  "root_cause": "reconcile_enrichment.py's own comment documents this exactly: needs_reevaluation (migration 036) marks 'a TV title whose prior no_match came from the movie_results-only bug' -- the resolver this pipeline syncs from only ever searched TMDB's MOVIE results, so every TV-typed watched title was structurally unresolvable through it regardless of whether it actually exists on TMDB. This is a known, already-categorized, documented state -- not a new finding requiring further per-title investigation, and not 18 individual identity-correction cases (none of these titles have any identity ambiguity; they simply were never searched the right way).",
+  "disposition": "documented_unresolved_status -- a supported TV-aware search route does not exist in this pipeline (the actual TMDB querying happens in an external SQLite-based tool outside this repo per reconcile_enrichment.py's own comments; reconcile_enrichment.py only syncs SQLite -> Postgres and is explicitly written to let a needs_reevaluation row move forward once that external tool has a genuine TV-aware result). Building a new TV-search route was judged out of scope for this checkpoint ('retain existing provider limits and access restrictions' -- a new TMDB TV-endpoint integration is new live-API work, not a retry of the existing one). No identity correction, retry, or repair was performed here; this is reported as the documented unresolved status it already is.",
+  "titles": [
+    {"tconst": "tt0078672", "title": "Pride and Prejudice", "year": 1980, "title_type": "tvMiniSeries"},
+    {"tconst": "tt0098800", "title": "The Fresh Prince of Bel-Air", "year": 1990, "title_type": "tvSeries"},
+    {"tconst": "tt0099864", "title": "IT", "year": 1990, "title_type": "tvMiniSeries"},
+    {"tconst": "tt0112130", "title": "Pride and Prejudice", "year": 1995, "title_type": "tvMiniSeries"},
+    {"tconst": "tt0118254", "title": "Ally McBeal", "year": 1997, "title_type": "tvSeries"},
+    {"tconst": "tt0135659", "title": "Storm of the Century", "year": 1999, "title_type": "tvMiniSeries"},
+    {"tconst": "tt0209297", "title": "Sabrina, Down Under", "year": 1999, "title_type": "tvMovie"},
+    {"tconst": "tt0211878", "title": "La usurpadora", "year": 1998, "title_type": "tvSeries"},
+    {"tconst": "tt0248654", "title": "Six Feet Under", "year": 2001, "title_type": "tvSeries"},
+    {"tconst": "tt0259153", "title": "Rose Red", "year": 2002, "title_type": "tvMiniSeries"},
+    {"tconst": "tt0355987", "title": "Salem's Lot", "year": 2004, "title_type": "tvMiniSeries"},
+    {"tconst": "tt0361217", "title": "Nip/Tuck", "year": 2003, "title_type": "tvSeries"},
+    {"tconst": "tt0734604", "title": "Number 12 Looks Just Like You", "year": 1964, "title_type": "tvEpisode"},
+    {"tconst": "tt0877057", "title": "Death Note", "year": 2006, "title_type": "tvSeries"},
+    {"tconst": "tt1366312", "title": "Emma", "year": 2009, "title_type": "tvMiniSeries"},
+    {"tconst": "tt26628595", "title": "Marry My Husband", "year": 2024, "title_type": "tvSeries"},
+    {"tconst": "tt29311377", "title": "Dreaming of a Freaking Fairytale", "year": 2024, "title_type": "tvMiniSeries"},
+    {"tconst": "tt38353551", "title": "Dynamite Kiss", "year": 2025, "title_type": "tvSeries"}
+  ]
+}

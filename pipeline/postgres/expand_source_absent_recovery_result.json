@@ -1,0 +1,2844 @@
+{
+  "sample_size": 50,
+  "sample_tconsts": [
+    "tt0004457",
+    "tt0015864",
+    "tt0031762",
+    "tt0029695",
+    "tt0034428",
+    "tt0036554",
+    "tt0050539",
+    "tt0050083",
+    "tt0060584",
+    "tt0073121",
+    "tt0080717",
+    "tt0091188",
+    "tt0100029",
+    "tt0100405",
+    "tt0110598",
+    "tt0117276",
+    "tt0125971",
+    "tt0106627",
+    "tt0183790",
+    "tt0170016",
+    "tt0236348",
+    "tt0265930",
+    "tt0313737",
+    "tt0360139",
+    "tt0386588",
+    "tt0420683",
+    "tt0462519",
+    "tt0762107",
+    "tt0970468",
+    "tt1124215",
+    "tt0842929",
+    "tt0380366",
+    "tt0893412",
+    "tt0842926",
+    "tt1361313",
+    "tt1535438",
+    "tt1700467",
+    "tt1885331",
+    "tt2381941",
+    "tt3205394",
+    "tt4867110",
+    "tt7149336",
+    "tt4019560",
+    "tt4997624",
+    "tt10620868",
+    "tt10366460",
+    "tt13989030",
+    "tt19264600",
+    "tt31828554",
+    "tt11390036"
+  ],
+  "recovered_count": 2,
+  "recovered": [
+    {
+      "tconst": "tt0050083",
+      "film_year": 1957,
+      "aliases_checked": [
+        "12 Angry Men",
+        "12 Homens e uma Senten\u00e7a",
+        "12 Hommes en col\u00e8re",
+        "12 Mard-e khashmgin",
+        "12 Ng\u01b0\u1eddi \u0110\u00e0n \u00d4ng Gi\u1eadn D\u1eef",
+        "12 Oameni m\u00e2nio\u015fi",
+        "12 Rei\u00f0ir Menn",
+        "12 dusm\u012bgi v\u012bri",
+        "12 edsvorne menn",
+        "12 edsvurna m\u00e4n",
+        "12 gnevnih ljudi",
+        "12 gniewnych ludzi",
+        "12 gnjevnih ljudi",
+        "12 hombres en pugna",
+        "12 hombres sin piedad",
+        "12 jahldor erkak",
+        "12 jeznih mo\u017e",
+        "12 ljutih mu\u0161karaca",
+        "12 oameni furio\u0219i",
+        "12 q\u0259z\u0259bli ki\u015fi",
+        "12 vihast meest",
+        "12 \u00d6fkeli Adam",
+        "12 \u012ft\u016b\u017eusi\u0173 vyr\u0173",
+        "12 \u0420\u0430\u0437'\u044e\u0448\u0430\u043d\u044b\u0445 \u043c\u0443\u0436\u0447\u044b\u043d",
+        "12 \u0430\u0448\u0443\u043b\u044b \u043a\u0456\u0441\u0456",
+        "12 \u0433\u043d\u0435\u0432\u043d\u0438\u0445 \u0459\u0443\u0434\u0438",
+        "12 \u0440a\u0437\u0433\u043d\u0435\u0432\u0430\u043d\u043d\u044b\u0445 \u043c\u0443\u0436\u0447\u0438\u043d",
+        "12 \u0440\u0430\u0437\u0433\u043d\u0435\u0432\u0430\u043d\u043d\u044b\u0445 \u043c\u0443\u0436\u0447\u0438\u043d",
+        "12 \u0440\u0430\u0437\u0433\u043d\u0435\u0432\u0435\u043d\u0438 \u043c\u044a\u0436\u0435",
+        "12 \u0440\u043e\u0437\u0433\u043d\u0456\u0432\u0430\u043d\u0438\u0445 \u0447\u043e\u043b\u043e\u0432\u0456\u043a\u0456\u0432",
+        "12\uba85\uc758 \uc131\ub09c \uc0ac\ub78c\ub4e4",
+        "De 12 gezworenen",
+        "De twaalf gezworenen",
+        "Die 12 Geschworenen",
+        "Die zw\u00f6lf Geschworenen",
+        "Doce hombres en pugna",
+        "Doce hombres sin piedad",
+        "Dotze homes sense pietat",
+        "Douze Hommes en col\u00e8re",
+        "Douze hommes en col\u00e8re",
+        "Doze Homens e Uma Senten\u00e7a",
+        "Doze Homens em F\u00faria",
+        "Dvan\u00e1ct rozhn\u011bvan\u00fdch mu\u017e\u016f",
+        "Dvan\u00e1s\u0165 rozhnevan\u00fdch mu\u017eov",
+        "Dwunastu gniewnych ludzi",
+        "Juryns beslut",
+        "Juuni nin no okoreru otoko",
+        "La parola ai giurati",
+        "Oi 12 enorkoi",
+        "Tizenk\u00e9t d\u00fch\u00f6s ember",
+        "Tolv vrede m\u00e6nd",
+        "Twelve Angry Men",
+        "Valamiesten ratkaisu",
+        "\u039f\u03b9 12 \u03ad\u03bd\u03bf\u03c1\u03ba\u03bf\u03b9",
+        "\u039f\u03b9 \u03b4\u03ce\u03b4\u03b5\u03ba\u03b1 \u03ad\u03bd\u03bf\u03c1\u03ba\u03bf\u03b9",
+        "\u5341\u4e8c\u4eba\u306e\u6012\u308c\u308b\u7537",
+        "\u5341\u4e8c\u6012\u6c49",
+        "\u5341\u4e8c\u6012\u6f22"
+      ],
+      "title_page_candidates": [
+        {
+          "page_id": 39231,
+          "page_title": "12 Angry Men (1957)",
+          "page_type": "unknown",
+          "page_year": 1957,
+          "is_redirect": false,
+          "redirect_target": null,
+          "is_different_year_same_title": false,
+          "year_confirmed": true
+        }
+      ],
+      "remakes_or_unrelated_same_title_excluded": [],
+      "actor_page_hits": [],
+      "classification": "recoverable_matching_gap",
+      "title_links_rejected_by_resolver": [],
+      "imported": true,
+      "title_links_created": [
+        {
+          "page_id": 39231,
+          "page_title": "12 Angry Men (1957)",
+          "match": {
+            "tconst": "tt0050083",
+            "match_status": "matched",
+            "match_method": "title_year_exact",
+            "confidence": 0.9,
+            "normalized_title": "12 Angry Men",
+            "normalized_year": 1957,
+            "alternative_title_evidence": null,
+            "cast_overlap_evidence": null,
+            "id": null
+          }
+        }
+      ],
+      "reconcile_report": {
+        "titles_in_scope": 1,
+        "title_pages_processed": 0,
+        "person_pages_reprocessed": 0,
+        "claims_inserted": 0,
+        "person_claims_readded": 0,
+        "death_events_inserted": 0,
+        "title_claims_unresolved_actor": 0,
+        "unresolved_mentions_recorded": 0
+      }
+    },
+    {
+      "tconst": "tt10620868",
+      "film_year": 2020,
+      "aliases_checked": [
+        "#Alive",
+        "#Alive: T\u00f4i C\u00f2n S\u1ed1ng",
+        "#Alone",
+        "#OmonQolish",
+        "#Saraitda",
+        "#Sobreviva",
+        "#TirikQolish",
+        "#T\u00fal\u00e9l\u0151k",
+        "#Vivo",
+        "#amLeben",
+        "#\u00cenVia\u021b\u0103",
+        "#\u017div",
+        "#\u0416\u0438\u0432",
+        "#\u0416\u0438\u0432\u0438\u0439",
+        "#\u0432\u044b\u0436\u0438\u0442\u044c",
+        "#\u6d3b\u7740",
+        "#\u751f\u304d\u3066\u3044\u308b"
+      ],
+      "title_page_candidates": [
+        {
+          "page_id": 75600,
+          "page_title": "Alone (2020)",
+          "page_type": "title",
+          "page_year": 2020,
+          "is_redirect": false,
+          "redirect_target": null,
+          "is_different_year_same_title": false,
+          "year_confirmed": true
+        }
+      ],
+      "remakes_or_unrelated_same_title_excluded": [
+        {
+          "page_id": 30455,
+          "page_title": "Alive (1993)",
+          "page_type": "title",
+          "page_year": 1993,
+          "is_redirect": false,
+          "redirect_target": null,
+          "is_different_year_same_title": true,
+          "year_confirmed": false
+        },
+        {
+          "page_id": 94909,
+          "page_title": "Alone (2017)",
+          "page_type": "title",
+          "page_year": 2017,
+          "is_redirect": false,
+          "redirect_target": null,
+          "is_different_year_same_title": true,
+          "year_confirmed": false
+        }
+      ],
+      "actor_page_hits": [
+        {
+          "actor_name": "Jeon Bae-soo",
+          "nconst": "nm3482978",
+          "person_page_id": 62922,
+          "person_page_title": "Jeon Bae-soo",
+          "character_name": "Masked Man",
+          "excerpt": "*'''''#Alive '''(#Saraitda)'' '''(2020)''\u00a0'''''[''Masked Man'']: After being bitten by zombiefied [[Chae-kyung Lee]] (his wife), he was shot by [[Park Shin-hye]].",
+          "has_accepted_identity_link": true,
+          "confirmed": true
+        }
+      ],
+      "classification": "recoverable_matching_gap",
+      "title_links_rejected_by_resolver": [],
+      "imported": true,
+      "title_links_created": [],
+      "reconcile_report": {
+        "titles_in_scope": 1,
+        "title_pages_processed": 0,
+        "person_pages_reprocessed": 1,
+        "claims_inserted": 1,
+        "person_claims_readded": 1,
+        "death_events_inserted": 1,
+        "title_claims_unresolved_actor": 0,
+        "unresolved_mentions_recorded": 0
+      }
+    }
+  ],
+  "unresolved_leads_count": 1,
+  "unresolved_leads": [
+    {
+      "tconst": "tt0100029",
+      "film_year": 1990,
+      "aliases_checked": [
+        "A.W.O.L.",
+        "A.W.O.L.: Absent Without Leave",
+        "Aslan Y\u00fcrek",
+        "Coeur de lion",
+        "Coraz\u00f3n de le\u00f3n",
+        "Full Contact",
+        "Inima de leu",
+        "Lavlje srce",
+        "Leon",
+        "Levie srdce",
+        "Le\u00e3o Branco, o Lutador sem Lei",
+        "Le\u00f3n: peleador sin ley",
+        "Lion - the Streetfighter",
+        "Lion Heart - Too Tough to Die -",
+        "Lionheart",
+        "Lionheart - Scommessa vincente",
+        "Lionheart - liian kova kuolemaan",
+        "Lionheart: El luchador",
+        "Li\u016bta\u0161irdis",
+        "Lv\u00ed srdce",
+        "Lwie serce",
+        "L\u00f5vis\u00fcda",
+        "O Legion\u00e1rio",
+        "Oroszl\u00e1nsz\u00edv",
+        "Verkeerd gegokt",
+        "Wrong Bet",
+        "\u039a\u03c9\u03b4\u03b9\u03ba\u03cc\u03c2 \u039b\u03b5\u03bf\u03bd\u03c4\u03cc\u03ba\u03b1\u03c1\u03b4\u03bf\u03c2",
+        "\u041b\u044a\u0432\u0441\u043a\u043e \u0441\u044a\u0440\u0446\u0435",
+        "\u0421\u0430\u043c\u043e\u0432\u043e\u043b\u043a\u0430",
+        "\u0932\u093e\u092f\u0928 \u0939\u093e\u0930\u094d\u091f",
+        "\u30e9\u30a4\u30aa\u30f3\u30cf\u30fc\u30c8",
+        "\u94c1\u62f3\u65e0\u654c"
+      ],
+      "title_page_candidates": [
+        {
+          "page_id": 2030,
+          "page_title": "Leon",
+          "page_type": "unknown",
+          "page_year": null,
+          "is_redirect": true,
+          "redirect_target": "Leon Robinson",
+          "is_different_year_same_title": false,
+          "year_confirmed": false,
+          "redirect_target_exists_in_snapshot": false,
+          "redirect_target_page_id": null,
+          "redirect_target_year_confirmed": false
+        }
+      ],
+      "remakes_or_unrelated_same_title_excluded": [
+        {
+          "page_id": 24204,
+          "page_title": "Leon (1994)",
+          "page_type": "title",
+          "page_year": 1994,
+          "is_redirect": false,
+          "redirect_target": null,
+          "is_different_year_same_title": true,
+          "year_confirmed": false
+        }
+      ],
+      "actor_page_hits": [],
+      "classification": "unresolved_possible_match"
+    }
+  ],
+  "no_evidence_count": 47,
+  "unresolved_mentions_reason_queue": {
+    "sampled": 500,
+    "counts_by_reason": {
+      "absent_supplemental_credit": 229,
+      "missing_imdb_crosslink": 85,
+      "conflicting_identity": 1,
+      "actor_page_alias_unconfirmed": 0,
+      "ambiguous_character_or_person_attribution": 7,
+      "insufficient_evidence": 178
+    },
+    "by_reason": {
+      "absent_supplemental_credit": [
+        {
+          "mentioned_name": "Ailen Sit",
+          "tconst": "tt0082153",
+          "character_name": "Du Gang"
+        },
+        {
+          "mentioned_name": "Chi Tai Lam",
+          "tconst": "tt0082153",
+          "character_name": "Chen Shengkang"
+        },
+        {
+          "mentioned_name": "Wai-Man Tam",
+          "tconst": "tt0082153",
+          "character_name": "Qi's Man"
+        },
+        {
+          "mentioned_name": "Hsiang Lin Yin",
+          "tconst": "tt0082174",
+          "character_name": "Cao De Yu"
+        },
+        {
+          "mentioned_name": "Terry Leonard",
+          "tconst": "tt0082250",
+          "character_name": "Sniper In Tree"
+        },
+        {
+          "mentioned_name": "Pat Welsh",
+          "tconst": "tt0083866",
+          "character_name": "E.T."
+        },
+        {
+          "mentioned_name": "Larry J. Franco",
+          "tconst": "tt0084787",
+          "character_name": "Lars"
+        },
+        {
+          "mentioned_name": "Chi Tai Lam",
+          "tconst": "tt0084921",
+          "character_name": "Lin Ren Yi"
+        },
+        {
+          "mentioned_name": "Hsiang Lin Yin",
+          "tconst": "tt0084921",
+          "character_name": "Hong's Man"
+        },
+        {
+          "mentioned_name": "Ka-Leung Wong",
+          "tconst": "tt0084921",
+          "character_name": "Hong's Man"
+        },
+        {
+          "mentioned_name": "Kin-Ping Chow",
+          "tconst": "tt0084921",
+          "character_name": "Hong's Man"
+        },
+        {
+          "mentioned_name": "Rocky Wing Cheung Ho",
+          "tconst": "tt0084921",
+          "character_name": "Bao Tong"
+        },
+        {
+          "mentioned_name": "Yiu-Sing Cheung",
+          "tconst": "tt0084921",
+          "character_name": "Tan Zheng-Yong"
+        },
+        {
+          "mentioned_name": "Brad Leland",
+          "tconst": "tt0085253",
+          "character_name": "Drive-in teenager"
+        },
+        {
+          "mentioned_name": "Ed French",
+          "tconst": "tt0085253",
+          "character_name": "Bill"
+        },
+        {
+          "mentioned_name": "Art Evans",
+          "tconst": "tt0085333",
+          "character_name": "Auto Assembly Worker"
+        },
+        {
+          "mentioned_name": "Frank Welker",
+          "tconst": "tt0085382",
+          "character_name": "Cujo The Dog"
+        },
+        {
+          "mentioned_name": "Curtis Credel",
+          "tconst": "tt0087262",
+          "character_name": "Bates"
+        },
+        {
+          "mentioned_name": "Bill Bryan",
+          "tconst": "tt0087332",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Harrison Ray",
+          "tconst": "tt0087332",
+          "character_name": "Zuul"
+        },
+        {
+          "mentioned_name": "Mark Bryan Wilson",
+          "tconst": "tt0087332",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Terri Hardin",
+          "tconst": "tt0087332",
+          "character_name": "Vinz Clortho"
+        },
+        {
+          "mentioned_name": "Hank Calia",
+          "tconst": "tt0088944",
+          "character_name": "Latin Man"
+        },
+        {
+          "mentioned_name": "Nick Dimitri",
+          "tconst": "tt0088944",
+          "character_name": "Guerrilla Guarding Plane"
+        },
+        {
+          "mentioned_name": "Phil Adams",
+          "tconst": "tt0088944",
+          "character_name": "Officer"
+        },
+        {
+          "mentioned_name": "Tony Brubaker",
+          "tconst": "tt0088944",
+          "character_name": "Man Arius"
+        },
+        {
+          "mentioned_name": "Annie Loeffler",
+          "tconst": "tt0088993",
+          "character_name": "Female Cave Zombie Shot By John"
+        },
+        {
+          "mentioned_name": "Barry Gress",
+          "tconst": "tt0088993",
+          "character_name": "Major Cooper's Corpse"
+        },
+        {
+          "mentioned_name": "Enid Earle",
+          "tconst": "tt0088993",
+          "character_name": "Church Hat Lady Zombie Who Attacks Miguel"
+        },
+        {
+          "mentioned_name": "Howard Berger",
+          "tconst": "tt0088993",
+          "character_name": "Spinaround Cave Zombie Shot by John"
+        },
+        {
+          "mentioned_name": "Jeff Monahan",
+          "tconst": "tt0088993",
+          "character_name": "Featured Zombie"
+        },
+        {
+          "mentioned_name": "Joe Savini",
+          "tconst": "tt0088993",
+          "character_name": "Gaunt Mustachioed White Striped Sweatered Zombie Shot By Steel In Mines"
+        },
+        {
+          "mentioned_name": "Mark Tierno",
+          "tconst": "tt0088993",
+          "character_name": "Lab Zombie"
+        },
+        {
+          "mentioned_name": "Pat Logan",
+          "tconst": "tt0088993",
+          "character_name": "Bald Mustachioed Zombie Shot by Steel In Mines"
+        },
+        {
+          "mentioned_name": "Jazzer Jeyes",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Tip Tipping",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Trevor Steedman",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Giovanni Cianfriglia",
+          "tconst": "tt0089457",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Omero Capanna",
+          "tconst": "tt0089457",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Jeff Imada",
+          "tconst": "tt0089880",
+          "character_name": "Tay's Soldier"
+        },
+        {
+          "mentioned_name": "Stefano Maria Mioni",
+          "tconst": "tt0089893",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Al Magliochetti",
+          "tconst": "tt0090057",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Peter Iasillo Jr.",
+          "tconst": "tt0090057",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Harvey Waldman",
+          "tconst": "tt0090094",
+          "character_name": "Gateman"
+        },
+        {
+          "mentioned_name": "John Loughlin",
+          "tconst": "tt0090094",
+          "character_name": "Soldier"
+        },
+        {
+          "mentioned_name": "Jim Wilkey",
+          "tconst": "tt0090859",
+          "character_name": "Apartment Killer #2"
+        },
+        {
+          "mentioned_name": "Joe Stone",
+          "tconst": "tt0090859",
+          "character_name": "Killer #1"
+        },
+        {
+          "mentioned_name": "Jeroen Krabbe",
+          "tconst": "tt0091306",
+          "character_name": "Mark Van Meter"
+        },
+        {
+          "mentioned_name": "Ritchie Montgomery",
+          "tconst": "tt0091544",
+          "character_name": "Deputy Spiro"
+        },
+        {
+          "mentioned_name": "David B. Miller",
+          "tconst": "tt0091630",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Earl Ellis",
+          "tconst": "tt0091630",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Ted Rae",
+          "tconst": "tt0091630",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "David Fonteno",
+          "tconst": "tt0092857",
+          "character_name": "Frank Bauggs"
+        },
+        {
+          "mentioned_name": "J.P. Romano",
+          "tconst": "tt0092857",
+          "character_name": "Masked Man #2"
+        },
+        {
+          "mentioned_name": "Russell Solberg",
+          "tconst": "tt0092857",
+          "character_name": "Police Car Driver"
+        },
+        {
+          "mentioned_name": "Tom Everett",
+          "tconst": "tt0092857",
+          "character_name": "Max Green"
+        },
+        {
+          "mentioned_name": "Gerald Papasian",
+          "tconst": "tt0094293",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Charles Schneider",
+          "tconst": "tt0094721",
+          "character_name": "The Hanging Man"
+        },
+        {
+          "mentioned_name": "John Zacherle",
+          "tconst": "tt0094793",
+          "character_name": "Aylmer"
+        },
+        {
+          "mentioned_name": "Kevin Cole",
+          "tconst": "tt0095294",
+          "character_name": "The Chatterer Human Form"
+        },
+        {
+          "mentioned_name": "Jesse Grey Walken",
+          "tconst": "tt0095444",
+          "character_name": "Co-ed"
+        },
+        {
+          "mentioned_name": "Randy Doke",
+          "tconst": "tt0095444",
+          "character_name": "Puppet Show Dude"
+        },
+        {
+          "mentioned_name": "Bernie Pock",
+          "tconst": "tt0095583",
+          "character_name": "Sam"
+        },
+        {
+          "mentioned_name": "Corey Michael Eubanks",
+          "tconst": "tt0095583",
+          "character_name": "Officer Bremmer"
+        },
+        {
+          "mentioned_name": "Frank Pesce",
+          "tconst": "tt0095583",
+          "character_name": "Watchman"
+        },
+        {
+          "mentioned_name": "Jill Gatsby",
+          "tconst": "tt0095583",
+          "character_name": "Cassie Philips"
+        },
+        {
+          "mentioned_name": "Leo Rossi",
+          "tconst": "tt0095583",
+          "character_name": "Mayor's Chief of Staff"
+        },
+        {
+          "mentioned_name": "Luke Walter",
+          "tconst": "tt0095583",
+          "character_name": "Musician"
+        },
+        {
+          "mentioned_name": "Patrick Wright",
+          "tconst": "tt0095583",
+          "character_name": "Prison Guard"
+        },
+        {
+          "mentioned_name": "Rocky Giordani",
+          "tconst": "tt0095583",
+          "character_name": "Officer Fowler"
+        },
+        {
+          "mentioned_name": "Teddy M. Haggarty",
+          "tconst": "tt0095583",
+          "character_name": "Prison Guard"
+        },
+        {
+          "mentioned_name": "Frank Ferrara",
+          "tconst": "tt0095593",
+          "character_name": "Vinnie \"The Slug\""
+        },
+        {
+          "mentioned_name": "Frank Gio",
+          "tconst": "tt0095593",
+          "character_name": "Nick \"The Snake\""
+        },
+        {
+          "mentioned_name": "Steve Vignari",
+          "tconst": "tt0095593",
+          "character_name": "Stevarino"
+        },
+        {
+          "mentioned_name": "Gregory Tal",
+          "tconst": "tt0095956",
+          "character_name": "Interrogator"
+        },
+        {
+          "mentioned_name": "Iyad Hajjaj",
+          "tconst": "tt0095956",
+          "character_name": "Arabic Shop Assistant"
+        },
+        {
+          "mentioned_name": "Paul Pinnt",
+          "tconst": "tt0095956",
+          "character_name": "Russian Tank Commander"
+        },
+        {
+          "mentioned_name": "Eric Mansker",
+          "tconst": "tt0095963",
+          "character_name": "Ali"
+        },
+        {
+          "mentioned_name": "Peter Dvorsky",
+          "tconst": "tt0096320",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Alex Morris",
+          "tconst": "tt0096945",
+          "character_name": "Deacon"
+        },
+        {
+          "mentioned_name": "Dave Bartholomew",
+          "tconst": "tt0096945",
+          "character_name": "Ski Lodge Killer #5"
+        },
+        {
+          "mentioned_name": "Glenn R. Wilder",
+          "tconst": "tt0096945",
+          "character_name": "Ski Lodge Killer #2"
+        },
+        {
+          "mentioned_name": "Sh\u00f4 Kosugi",
+          "tconst": "tt0096945",
+          "character_name": "The Assassin"
+        },
+        {
+          "mentioned_name": "Tiger Chung Lee",
+          "tconst": "tt0096945",
+          "character_name": "Casino Bodyguard #2"
+        },
+        {
+          "mentioned_name": "Woody Watson",
+          "tconst": "tt0096945",
+          "character_name": "Swinarski"
+        },
+        {
+          "mentioned_name": "Peter Stader",
+          "tconst": "tt0098084",
+          "character_name": "Timmy Baterman Zombie"
+        },
+        {
+          "mentioned_name": "Ed Gale",
+          "tconst": "tt0099253",
+          "character_name": "Suit-Performer of Chucky"
+        },
+        {
+          "mentioned_name": "Vince Melocchi",
+          "tconst": "tt0099253",
+          "character_name": "Technician"
+        },
+        {
+          "mentioned_name": "Abdul Salaam El Razzac",
+          "tconst": "tt0099385",
+          "character_name": "Priest"
+        },
+        {
+          "mentioned_name": "Kamel Krifa",
+          "tconst": "tt0099385",
+          "character_name": "Keel"
+        },
+        {
+          "mentioned_name": "Frank Welker",
+          "tconst": "tt0099700",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Michael Todd",
+          "tconst": "tt0100438",
+          "character_name": "Puppet Toulon"
+        },
+        {
+          "mentioned_name": "Carl Ciarfalio",
+          "tconst": "tt0100502",
+          "character_name": "Gun Store Robber"
+        },
+        {
+          "mentioned_name": "David Dwyer",
+          "tconst": "tt0100502",
+          "character_name": "Little League Coach"
+        },
+        {
+          "mentioned_name": "Lily Chen",
+          "tconst": "tt0100502",
+          "character_name": "Desperate Woman"
+        },
+        {
+          "mentioned_name": "Joel Kramer",
+          "tconst": "tt0100802",
+          "character_name": "Harry's Henchman"
+        },
+        {
+          "mentioned_name": "Michael Gregory",
+          "tconst": "tt0100802",
+          "character_name": "Rebel Lieutenant"
+        },
+        {
+          "mentioned_name": "John Pappas",
+          "tconst": "tt0100814",
+          "character_name": "Roadworker Carmine"
+        },
+        {
+          "mentioned_name": "Gregg Dandridge",
+          "tconst": "tt0100935",
+          "character_name": "Bobby Ray Lemon"
+        },
+        {
+          "mentioned_name": "Alan Marcus",
+          "tconst": "tt0101309",
+          "character_name": "Joe Mac"
+        },
+        {
+          "mentioned_name": "John Ashker",
+          "tconst": "tt0101309",
+          "character_name": "Guidry"
+        },
+        {
+          "mentioned_name": "Jon Paul Jones",
+          "tconst": "tt0101309",
+          "character_name": "James"
+        },
+        {
+          "mentioned_name": "Ramon Estevez",
+          "tconst": "tt0101309",
+          "character_name": "Pedro"
+        },
+        {
+          "mentioned_name": "Warren A. Stevens",
+          "tconst": "tt0101309",
+          "character_name": "Barker"
+        },
+        {
+          "mentioned_name": "Lindsay Merrithew",
+          "tconst": "tt0101492",
+          "character_name": "Roger"
+        },
+        {
+          "mentioned_name": "Georges Bejue",
+          "tconst": "tt0101764",
+          "character_name": "Thug Who Mauls Danielle"
+        },
+        {
+          "mentioned_name": "Siu-Wah Chan",
+          "tconst": "tt0101764",
+          "character_name": "Klimax Klub Gangster"
+        },
+        {
+          "mentioned_name": "Tat-Chiu Lee",
+          "tconst": "tt0101764",
+          "character_name": "Triad Thug #1"
+        },
+        {
+          "mentioned_name": "Dick Ziker",
+          "tconst": "tt0102266",
+          "character_name": "Marcone's Goon"
+        },
+        {
+          "mentioned_name": "Don Pulford",
+          "tconst": "tt0102266",
+          "character_name": "Marcone's Goon"
+        },
+        {
+          "mentioned_name": "Frank Ferrara",
+          "tconst": "tt0102266",
+          "character_name": "Milo's Goon"
+        },
+        {
+          "mentioned_name": "John Meier",
+          "tconst": "tt0102266",
+          "character_name": "Marcone's Goon"
+        },
+        {
+          "mentioned_name": "Manny Perry",
+          "tconst": "tt0102266",
+          "character_name": "Cigar Thug"
+        },
+        {
+          "mentioned_name": "Matt Johnston",
+          "tconst": "tt0102266",
+          "character_name": "Ponytail Hitman"
+        },
+        {
+          "mentioned_name": "John Cann",
+          "tconst": "tt0102728",
+          "character_name": "Young Dead Soldier"
+        },
+        {
+          "mentioned_name": "Michael Todd",
+          "tconst": "tt0102728",
+          "character_name": "Deathcore Zombie"
+        },
+        {
+          "mentioned_name": "Takao Komine",
+          "tconst": "tt0103064",
+          "character_name": "Galleria Janitor"
+        },
+        {
+          "mentioned_name": "Tom MacDonald",
+          "tconst": "tt0103064",
+          "character_name": "Cop"
+        },
+        {
+          "mentioned_name": "Bob Bragg",
+          "tconst": "tt0104409",
+          "character_name": "Male Cop"
+        },
+        {
+          "mentioned_name": "Dave Keen",
+          "tconst": "tt0104409",
+          "character_name": "Taxi Driver"
+        },
+        {
+          "mentioned_name": "Robert Hammond",
+          "tconst": "tt0104409",
+          "character_name": "Chatterer Cenobite"
+        },
+        {
+          "mentioned_name": "Rosemary Gore",
+          "tconst": "tt0104409",
+          "character_name": "Date"
+        },
+        {
+          "mentioned_name": "Steven Painter",
+          "tconst": "tt0104409",
+          "character_name": "Young Guy"
+        },
+        {
+          "mentioned_name": "Todd Davis",
+          "tconst": "tt0104409",
+          "character_name": "Pedestrian"
+        },
+        {
+          "mentioned_name": "Scott McElroy",
+          "tconst": "tt0105236",
+          "character_name": "Cop"
+        },
+        {
+          "mentioned_name": "Charles Croughwell",
+          "tconst": "tt0105428",
+          "character_name": "Mary Sleepwalker"
+        },
+        {
+          "mentioned_name": "Michael Reid MacKay",
+          "tconst": "tt0105428",
+          "character_name": "Charles Sleepwalker"
+        },
+        {
+          "mentioned_name": "Tom Lister",
+          "tconst": "tt0105698",
+          "character_name": "GR55"
+        },
+        {
+          "mentioned_name": "Kim Robillard",
+          "tconst": "tt0106582",
+          "character_name": "U.S. Treasury Jet Pilot"
+        },
+        {
+          "mentioned_name": "Mike Weis",
+          "tconst": "tt0106582",
+          "character_name": "Mike-Co-Pilot"
+        },
+        {
+          "mentioned_name": "Pat Romano",
+          "tconst": "tt0106856",
+          "character_name": "Gang Member #3"
+        },
+        {
+          "mentioned_name": "Jim Wilkey",
+          "tconst": "tt0106977",
+          "character_name": "Bus Driver"
+        },
+        {
+          "mentioned_name": "Doc Duhame",
+          "tconst": "tt0107362",
+          "character_name": "Benedict's Henchman"
+        },
+        {
+          "mentioned_name": "Frank Patton III",
+          "tconst": "tt0107362",
+          "character_name": "Cop Touched By Death"
+        },
+        {
+          "mentioned_name": "Henry Kingi",
+          "tconst": "tt0107362",
+          "character_name": "Vivaldi Thug Wheelman"
+        },
+        {
+          "mentioned_name": "Jim Palmer",
+          "tconst": "tt0107362",
+          "character_name": "Benedict's Henchman"
+        },
+        {
+          "mentioned_name": "Matt Johnston",
+          "tconst": "tt0107362",
+          "character_name": "Vivaldi Gunman"
+        },
+        {
+          "mentioned_name": "Pete Antico",
+          "tconst": "tt0107362",
+          "character_name": "Gunman"
+        },
+        {
+          "mentioned_name": "James Lorinz",
+          "tconst": "tt0107978",
+          "character_name": "Upset Driver"
+        },
+        {
+          "mentioned_name": "Alan McCoy",
+          "tconst": "tt0108255",
+          "character_name": "Devo Technician"
+        },
+        {
+          "mentioned_name": "Tim MacMenamin",
+          "tconst": "tt0109578",
+          "character_name": "Mickey"
+        },
+        {
+          "mentioned_name": "Don Shanks",
+          "tconst": "tt0109686",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Daniel Villarreal",
+          "tconst": "tt0109890",
+          "character_name": "Luis Mendoza"
+        },
+        {
+          "mentioned_name": "Kenny Endoso",
+          "tconst": "tt0109890",
+          "character_name": "Sheriff's Van Driver"
+        },
+        {
+          "mentioned_name": "James 'Kimo' Wills",
+          "tconst": "tt0110093",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Patrick St. Esprit",
+          "tconst": "tt0110093",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Henry Kingi",
+          "tconst": "tt0110475",
+          "character_name": "Dorian Tyrell's Henchmen"
+        },
+        {
+          "mentioned_name": "Phillip Boardman",
+          "tconst": "tt0110475",
+          "character_name": "Guard"
+        },
+        {
+          "mentioned_name": "Scott McElroy",
+          "tconst": "tt0110475",
+          "character_name": "Niko's Thug 1"
+        },
+        {
+          "mentioned_name": "Ben Reed",
+          "tconst": "tt0111082",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Dennis Redfield",
+          "tconst": "tt0111082",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Howard S. Miller",
+          "tconst": "tt0111082",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Steph DuVall",
+          "tconst": "tt0111082",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Steve Parrish",
+          "tconst": "tt0111082",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Wayne Grace",
+          "tconst": "tt0111082",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Brent Sexton",
+          "tconst": "tt0111255",
+          "character_name": "Manny"
+        },
+        {
+          "mentioned_name": "Carl Ciarfalio",
+          "tconst": "tt0111255",
+          "character_name": "Ned's Thug In Hotel Room"
+        },
+        {
+          "mentioned_name": "Gene Hartline",
+          "tconst": "tt0111255",
+          "character_name": "Kitchen Thug #3"
+        },
+        {
+          "mentioned_name": "Jeff Moldovan",
+          "tconst": "tt0111255",
+          "character_name": "Kitchen Thug #2"
+        },
+        {
+          "mentioned_name": "Mario Roberts",
+          "tconst": "tt0111255",
+          "character_name": "Kitchen Thug #1"
+        },
+        {
+          "mentioned_name": "Steven Chase",
+          "tconst": "tt0111255",
+          "character_name": "Ned's Thug In Hotel Room"
+        },
+        {
+          "mentioned_name": "Tony Munafo",
+          "tconst": "tt0111255",
+          "character_name": "Tony"
+        },
+        {
+          "mentioned_name": "Charles Andre",
+          "tconst": "tt0111438",
+          "character_name": "Knife Goon #2"
+        },
+        {
+          "mentioned_name": "Ian Tracey",
+          "tconst": "tt0111438",
+          "character_name": "Soldier"
+        },
+        {
+          "mentioned_name": "James Lew",
+          "tconst": "tt0111438",
+          "character_name": "Knife Goon #1"
+        },
+        {
+          "mentioned_name": "Tom Glass",
+          "tconst": "tt0111438",
+          "character_name": "Wagon Driver"
+        },
+        {
+          "mentioned_name": "Al Kamarr",
+          "tconst": "tt0111503",
+          "character_name": "Terrorist Henchman"
+        },
+        {
+          "mentioned_name": "Armen Ksajikian",
+          "tconst": "tt0111503",
+          "character_name": "Juno's Chauffeur"
+        },
+        {
+          "mentioned_name": "Mark Winn",
+          "tconst": "tt0111503",
+          "character_name": "Arab Terrorist"
+        },
+        {
+          "mentioned_name": "Ryken Zane",
+          "tconst": "tt0111503",
+          "character_name": "Snowboarder"
+        },
+        {
+          "mentioned_name": "Sergio Kato",
+          "tconst": "tt0111503",
+          "character_name": "Bread Van Terrorist #3"
+        },
+        {
+          "mentioned_name": "Tony De Leon",
+          "tconst": "tt0111503",
+          "character_name": "Terrorist"
+        },
+        {
+          "mentioned_name": "David Gianopoulos",
+          "tconst": "tt0112625",
+          "character_name": "Detective Ray Levesque"
+        },
+        {
+          "mentioned_name": "Randy Oglesby",
+          "tconst": "tt0112625",
+          "character_name": "Heyward Sullivan"
+        },
+        {
+          "mentioned_name": "Cole S. McKay",
+          "tconst": "tt0113376",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "David Naughton",
+          "tconst": "tt0113376",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Frank Roach",
+          "tconst": "tt0113376",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Karl Makinen",
+          "tconst": "tt0113376",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Stephanie Champlin",
+          "tconst": "tt0113376",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Tom Reilly",
+          "tconst": "tt0113376",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Martin McDougall",
+          "tconst": "tt0113492",
+          "character_name": "Twist"
+        },
+        {
+          "mentioned_name": "Michael Reid MacKay",
+          "tconst": "tt0114369",
+          "character_name": "Theodore \"Victor\" Allen"
+        },
+        {
+          "mentioned_name": "Esther Scott",
+          "tconst": "tt0114508",
+          "character_name": "Angela Cardoza"
+        },
+        {
+          "mentioned_name": "Frank Welker",
+          "tconst": "tt0114508",
+          "character_name": "Alien Sil"
+        },
+        {
+          "mentioned_name": "Justin Armao",
+          "tconst": "tt0114508",
+          "character_name": "Bystander"
+        },
+        {
+          "mentioned_name": "Roman G\u00fcttinger",
+          "tconst": "tt0114508",
+          "character_name": "Doctor"
+        },
+        {
+          "mentioned_name": "Dan Rosenberg",
+          "tconst": "tt0114576",
+          "character_name": "SWAT Team Member"
+        },
+        {
+          "mentioned_name": "Dwayne Pintoff",
+          "tconst": "tt0114576",
+          "character_name": "Secret Service Supervisor"
+        },
+        {
+          "mentioned_name": "Gilbert B. Combs",
+          "tconst": "tt0114576",
+          "character_name": "Secret Service #1"
+        },
+        {
+          "mentioned_name": "Jack Erdie",
+          "tconst": "tt0114576",
+          "character_name": "Scratch"
+        },
+        {
+          "mentioned_name": "Manny Perry",
+          "tconst": "tt0114576",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Mark Hager",
+          "tconst": "tt0114576",
+          "character_name": "Elevator Secret Service Agent"
+        },
+        {
+          "mentioned_name": "Rick LeFevour",
+          "tconst": "tt0114576",
+          "character_name": "Ante Room Secret Service Agent"
+        },
+        {
+          "mentioned_name": "Rosine 'Ace' Hatem",
+          "tconst": "tt0114576",
+          "character_name": "Concessionaire"
+        },
+        {
+          "mentioned_name": "Thomas Saccio",
+          "tconst": "tt0114576",
+          "character_name": "Foss Helicopter Pilot"
+        },
+        {
+          "mentioned_name": "David Powledge",
+          "tconst": "tt0114814",
+          "character_name": "Bodyguard #2"
+        },
+        {
+          "mentioned_name": "Kevin Loreque",
+          "tconst": "tt0114857",
+          "character_name": "Animatronic Bartender"
+        },
+        {
+          "mentioned_name": "Richard Atchley",
+          "tconst": "tt0114857",
+          "character_name": "Rowdy Guy At UFC Match"
+        },
+        {
+          "mentioned_name": "Jeanine Jackson",
+          "tconst": "tt0115963",
+          "character_name": "Jenny"
+        },
+        {
+          "mentioned_name": "John Lees",
+          "tconst": "tt0116040",
+          "character_name": "Jonno"
+        },
+        {
+          "mentioned_name": "Mark Chadwick",
+          "tconst": "tt0116040",
+          "character_name": "Gem Thief #1"
+        },
+        {
+          "mentioned_name": "Tony Munafo",
+          "tconst": "tt0116040",
+          "character_name": "Cannister Truck Driver"
+        },
+        {
+          "mentioned_name": "A.J. Nay",
+          "tconst": "tt0116213",
+          "character_name": "Sniper #2"
+        },
+        {
+          "mentioned_name": "Bruce Holman",
+          "tconst": "tt0116213",
+          "character_name": "FBI Agent Firing Machine Gun"
+        },
+        {
+          "mentioned_name": "Dan Warner",
+          "tconst": "tt0116213",
+          "character_name": "Russian Guard"
+        },
+        {
+          "mentioned_name": "James Rekart",
+          "tconst": "tt0116213",
+          "character_name": "Russian Spetsnaz Sailor"
+        },
+        {
+          "mentioned_name": "Mike Cameron",
+          "tconst": "tt0116213",
+          "character_name": "Gate Guard"
+        },
+        {
+          "mentioned_name": "Rocco Sisto",
+          "tconst": "tt0116213",
+          "character_name": "Pauley"
+        },
+        {
+          "mentioned_name": "Gary Pike",
+          "tconst": "tt0116629",
+          "character_name": "Helicopter Passenger"
+        },
+        {
+          "mentioned_name": "Jalil Jay Lynch",
+          "tconst": "tt0116629",
+          "character_name": "Man Staring at Alien Mothership"
+        },
+        {
+          "mentioned_name": "Jay Hopkins",
+          "tconst": "tt0116629",
+          "character_name": "Man in Crowd"
+        },
+        {
+          "mentioned_name": "Kadrolsha Ona Carole",
+          "tconst": "tt0116629",
+          "character_name": "Homeless Woman"
+        },
+        {
+          "mentioned_name": "Kevin Ash",
+          "tconst": "tt0116629",
+          "character_name": "Cab Driver"
+        },
+        {
+          "mentioned_name": "Roy Milton Davis",
+          "tconst": "tt0116629",
+          "character_name": "Homeless Man"
+        },
+        {
+          "mentioned_name": "Scott McKinley",
+          "tconst": "tt0116629",
+          "character_name": "Joint Chiefs of Staff"
+        },
+        {
+          "mentioned_name": "Donald Burda",
+          "tconst": "tt0117011",
+          "character_name": "Nicholas"
+        },
+        {
+          "mentioned_name": "Kamel Krifa",
+          "tconst": "tt0117011",
+          "character_name": "Boris"
+        },
+        {
+          "mentioned_name": "John Prosky",
+          "tconst": "tt0117218",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Lynn McRee",
+          "tconst": "tt0117571",
+          "character_name": "Maureen Roberts-Prescott"
+        },
+        {
+          "mentioned_name": "Heather Hanson",
+          "tconst": "tt0117826",
+          "character_name": "Babe"
+        },
+        {
+          "mentioned_name": "Kim Kondrashoff",
+          "tconst": "tt0117826",
+          "character_name": "Jenkins"
+        },
+        {
+          "mentioned_name": "Angelo Ragusa",
+          "tconst": "tt0119013",
+          "character_name": "Stavros' Goon"
+        },
+        {
+          "mentioned_name": "Cyrille Dufaut",
+          "tconst": "tt0119013",
+          "character_name": "CIA Agent, Bravo One"
+        },
+        {
+          "mentioned_name": "Dominique Fouassier",
+          "tconst": "tt0119013",
+          "character_name": "Stavros' Goon"
+        },
+        {
+          "mentioned_name": "Frederick Renard",
+          "tconst": "tt0119013",
+          "character_name": "CIA Agent, Delta Six"
+        },
+        {
+          "mentioned_name": "Nick Brett",
+          "tconst": "tt0119013",
+          "character_name": "Hospital Guard"
+        },
+        {
+          "mentioned_name": "Pascal Lopez",
+          "tconst": "tt0119013",
+          "character_name": "Stavros' Goon"
+        },
+        {
+          "mentioned_name": "Patrick Cauderlier",
+          "tconst": "tt0119013",
+          "character_name": "CIA Agent, Bravo Three"
+        },
+        {
+          "mentioned_name": "Sigal Diamant",
+          "tconst": "tt0119013",
+          "character_name": "Giada, Stavros' Nanny"
+        }
+      ],
+      "missing_imdb_crosslink": [
+        {
+          "mentioned_name": "Tim-Choi Ngai",
+          "tconst": "tt0082174",
+          "character_name": "Emperor Zhao Kuang Yin"
+        },
+        {
+          "mentioned_name": "Unknown Actor 005-A",
+          "tconst": "tt0082250",
+          "character_name": "Gang Member In Abandoned Theater"
+        },
+        {
+          "mentioned_name": "Unknown Actor 128-A",
+          "tconst": "tt0082250",
+          "character_name": "Gun Dealer In Park"
+        },
+        {
+          "mentioned_name": "Unknown Actor 128-B",
+          "tconst": "tt0082250",
+          "character_name": "Thug In Park"
+        },
+        {
+          "mentioned_name": "Hal Delrich",
+          "tconst": "tt0083907",
+          "character_name": "Scotty"
+        },
+        {
+          "mentioned_name": "Yiu King Lee",
+          "tconst": "tt0084921",
+          "character_name": "Lin Mu"
+        },
+        {
+          "mentioned_name": "Unknown Actor 129-A",
+          "tconst": "tt0086960",
+          "character_name": "Guard"
+        },
+        {
+          "mentioned_name": "Unknown Actor 129-B",
+          "tconst": "tt0086960",
+          "character_name": "Guard"
+        },
+        {
+          "mentioned_name": "Unknown Actor 129-C",
+          "tconst": "tt0086960",
+          "character_name": "Guard"
+        },
+        {
+          "mentioned_name": "Unknown Actor 122-B",
+          "tconst": "tt0088944",
+          "character_name": "Mercenary"
+        },
+        {
+          "mentioned_name": "Unknown Actor 122-C",
+          "tconst": "tt0088944",
+          "character_name": "Mercenary"
+        },
+        {
+          "mentioned_name": "Unknown Actor 122-D",
+          "tconst": "tt0088944",
+          "character_name": "Mercenary"
+        },
+        {
+          "mentioned_name": "Michael Trcic",
+          "tconst": "tt0088993",
+          "character_name": "Drill Zombie"
+        },
+        {
+          "mentioned_name": "Bob Dysinger",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 122-M",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 123-O",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 145-L",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 145-M",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 145-P",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 157-A",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 160-T",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 162-F",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 162-G",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 163-F",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 163-K",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 165-J",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 165-K",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 167-A",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 167-B",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 167-R",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 167-S",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 167-T",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 169-A",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 173-G",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 174-D",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 177-A",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 177-B",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 18-N",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 18-R",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 190-A",
+          "tconst": "tt0089003",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 119-A",
+          "tconst": "tt0091630",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Kent Luttrell",
+          "tconst": "tt0092005",
+          "character_name": "Ray Brower"
+        },
+        {
+          "mentioned_name": "Sean Ward (II)",
+          "tconst": "tt0092675",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor 150-A",
+          "tconst": "tt0092857",
+          "character_name": "Jack Stein"
+        },
+        {
+          "mentioned_name": "William H. Burton, Jr.",
+          "tconst": "tt0093773",
+          "character_name": "Guerrilla Shot Down From Tree"
+        },
+        {
+          "mentioned_name": "Fred Hice",
+          "tconst": "tt0093870",
+          "character_name": "Bobby Martin"
+        },
+        {
+          "mentioned_name": "Joey Plewa",
+          "tconst": "tt0095016",
+          "character_name": "Alexander"
+        },
+        {
+          "mentioned_name": "Jeffrey J. Dashnaw",
+          "tconst": "tt0096945",
+          "character_name": "Ski Lodge Killer #1"
+        },
+        {
+          "mentioned_name": "Randall \"Tex\" Cobb",
+          "tconst": "tt0096945",
+          "character_name": "Slag"
+        },
+        {
+          "mentioned_name": "Marya Small",
+          "tconst": "tt0098143",
+          "character_name": "Theresa"
+        },
+        {
+          "mentioned_name": "Unknown Actor 90-MA",
+          "tconst": "tt0100502",
+          "character_name": "Mayor's Aide"
+        },
+        {
+          "mentioned_name": "Unknown Actress 90-B",
+          "tconst": "tt0100802",
+          "character_name": "Unidentified Character"
+        },
+        {
+          "mentioned_name": "Niall Tobin",
+          "tconst": "tt0104231",
+          "character_name": "Joseph Donnelly's Father"
+        },
+        {
+          "mentioned_name": "Gonzo Sandoval",
+          "tconst": "tt0104409",
+          "character_name": "Armored Saint"
+        },
+        {
+          "mentioned_name": "Shanna Teare",
+          "tconst": "tt0104409",
+          "character_name": "Female Cop"
+        },
+        {
+          "mentioned_name": "Paul Mitri",
+          "tconst": "tt0105108",
+          "character_name": "Policeman"
+        },
+        {
+          "mentioned_name": "Unknown Actor 146-A",
+          "tconst": "tt0107076",
+          "character_name": "Mercenary"
+        },
+        {
+          "mentioned_name": "Unknown Actor 146-B",
+          "tconst": "tt0107076",
+          "character_name": "Mercenary"
+        },
+        {
+          "mentioned_name": "Unknown Actor 146-C",
+          "tconst": "tt0107076",
+          "character_name": "Mercenary"
+        },
+        {
+          "mentioned_name": "Unknown Actor 146-D",
+          "tconst": "tt0107076",
+          "character_name": "Mercenary"
+        },
+        {
+          "mentioned_name": "Unknown Actor 146-E",
+          "tconst": "tt0107076",
+          "character_name": "Mercenary"
+        },
+        {
+          "mentioned_name": "Unknown Actor 146-F",
+          "tconst": "tt0107076",
+          "character_name": "Mercenary"
+        },
+        {
+          "mentioned_name": "Willie One Blood",
+          "tconst": "tt0110413",
+          "character_name": "1st Stansfield Man"
+        },
+        {
+          "mentioned_name": "Unknown Actor 94-B",
+          "tconst": "tt0110475",
+          "character_name": "Scuba Diver"
+        },
+        {
+          "mentioned_name": "Unknown Actor 94-C",
+          "tconst": "tt0110475",
+          "character_name": "Dorian Tyrell's Henchmen"
+        },
+        {
+          "mentioned_name": "Unknown Actor 94-D",
+          "tconst": "tt0110475",
+          "character_name": "Niko's Bodyguard"
+        },
+        {
+          "mentioned_name": "Unknown Actor 94-E",
+          "tconst": "tt0110475",
+          "character_name": "Niko's Bodyguard"
+        },
+        {
+          "mentioned_name": "Deirdre Imershein",
+          "tconst": "tt0111082",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Mike Mitchell (I)",
+          "tconst": "tt0111438",
+          "character_name": "McComb Man #2"
+        },
+        {
+          "mentioned_name": "Stephen Fiacchi",
+          "tconst": "tt0113376",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Unknown Actor  95-I",
+          "tconst": "tt0113855",
+          "character_name": "Goro's Opponent"
+        },
+        {
+          "mentioned_name": "Unknown Actor 95-D",
+          "tconst": "tt0113855",
+          "character_name": "Goro's Opponent"
+        },
+        {
+          "mentioned_name": "Unknown Actor 95-E",
+          "tconst": "tt0113855",
+          "character_name": "Goro's Opponent"
+        },
+        {
+          "mentioned_name": "Unknown Actor 95-F",
+          "tconst": "tt0113855",
+          "character_name": "Goro's Opponent"
+        },
+        {
+          "mentioned_name": "Unknown Actor 95-G",
+          "tconst": "tt0113855",
+          "character_name": "Goro's Opponent"
+        },
+        {
+          "mentioned_name": "Unknown Actor 95-H",
+          "tconst": "tt0113855",
+          "character_name": "Goro's Opponent"
+        },
+        {
+          "mentioned_name": "Unknown Actor 95-J",
+          "tconst": "tt0113855",
+          "character_name": "Goro's Opponent"
+        },
+        {
+          "mentioned_name": "Unknown Actor 95-K",
+          "tconst": "tt0113855",
+          "character_name": "Goro's Opponent"
+        },
+        {
+          "mentioned_name": "Bernard Caneperi",
+          "tconst": "tt0114576",
+          "character_name": "Jefferson"
+        },
+        {
+          "mentioned_name": "Sonia Monkai",
+          "tconst": "tt0116209",
+          "character_name": "Arab Nurse"
+        },
+        {
+          "mentioned_name": "Unknown Actress 12-A",
+          "tconst": "tt0116213",
+          "character_name": "Alison"
+        },
+        {
+          "mentioned_name": "Harvey Presnell",
+          "tconst": "tt0116282",
+          "character_name": "Wade Gustafson"
+        },
+        {
+          "mentioned_name": "Tom Dugan (II)",
+          "tconst": "tt0116514",
+          "character_name": "Chamberlain"
+        },
+        {
+          "mentioned_name": "Harry Connick, Jr.",
+          "tconst": "tt0116629",
+          "character_name": "Capt. Jimmy Wilder"
+        },
+        {
+          "mentioned_name": "Xin Xin Xiong",
+          "tconst": "tt0119013",
+          "character_name": "Stavros' Man In Hotel"
+        }
+      ],
+      "conflicting_identity": [
+        {
+          "mentioned_name": "Michelle Turner",
+          "tconst": "tt0103873",
+          "character_name": "Blond Woman"
+        }
+      ],
+      "actor_page_alias_unconfirmed": [],
+      "ambiguous_character_or_person_attribution": [
+        {
+          "mentioned_name": "Tom Faust",
+          "tconst": "tt0063350",
+          "character_name": "Truck Zombie 1 / Shirtless Zombie"
+        },
+        {
+          "mentioned_name": "Ken Ackles",
+          "tconst": "tt0071402",
+          "character_name": "Mugger In Park #1 / Thomas Leroy Marston"
+        },
+        {
+          "mentioned_name": "Bob Bergen",
+          "tconst": "tt0087363",
+          "character_name": "Mogwai\u00a0/\u00a0Gremlins"
+        },
+        {
+          "mentioned_name": "Frank Welker",
+          "tconst": "tt0087363",
+          "character_name": "Stripe / Mogwai\u00a0/\u00a0Gremlins"
+        },
+        {
+          "mentioned_name": "Peter Cullen",
+          "tconst": "tt0087363",
+          "character_name": "Mogwai\u00a0/\u00a0Gremlins"
+        },
+        {
+          "mentioned_name": "Jim Fyre",
+          "tconst": "tt0097428",
+          "character_name": "Tony Scoleri / Ghost Jogger"
+        },
+        {
+          "mentioned_name": "Frank Welker",
+          "tconst": "tt0097523",
+          "character_name": "Quark/Antie"
+        }
+      ],
+      "insufficient_evidence": [
+        {
+          "mentioned_name": "Eric van Viele",
+          "tconst": "tt0013442",
+          "character_name": "Sailor"
+        },
+        {
+          "mentioned_name": "Harry Walker",
+          "tconst": "tt0024894",
+          "character_name": "Cultist"
+        },
+        {
+          "mentioned_name": "John George",
+          "tconst": "tt0024894",
+          "character_name": "Cultist"
+        },
+        {
+          "mentioned_name": "Peggy Terry",
+          "tconst": "tt0024894",
+          "character_name": "Cultist"
+        },
+        {
+          "mentioned_name": "Robert Adair",
+          "tconst": "tt0026138",
+          "character_name": "Hunter in Woods"
+        },
+        {
+          "mentioned_name": "Milton Kibbee",
+          "tconst": "tt0035279",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Gerald Onn",
+          "tconst": "tt0043265",
+          "character_name": "Officer"
+        },
+        {
+          "mentioned_name": "Edward Clark",
+          "tconst": "tt0045546",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Joe Gray",
+          "tconst": "tt0045546",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Kenner G. Kemp",
+          "tconst": "tt0045546",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Alan Aric",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Alix Nagy",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Allan Douglas",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Anthony Marsh",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Barbara Aler",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Carol LeVeque",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Don Lynch (II)",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Elizabeth Prudhomme",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Hal Gerard",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Herb Alpert",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Jacquelyn Park",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "James Davies",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Joan Warner",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Judith Barrett",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Llorna Jordon",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Marcoreta Starr",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Mary Ann Griggs",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Mary Ellen Popel",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Mike Sill",
+          "tconst": "tt0049833",
+          "character_name": "Golden Calf Bearer"
+        },
+        {
+          "mentioned_name": "Phil Posner",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Prudence Beers",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Ray Aghayan",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Tony Louis",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Victor Romito",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Zev Buffman",
+          "tconst": "tt0049833",
+          "character_name": "Hebrew at Golden Calf"
+        },
+        {
+          "mentioned_name": "Jean Corbett",
+          "tconst": "tt0052357",
+          "character_name": "The Real Madeleine Elster"
+        },
+        {
+          "mentioned_name": "Paul Jasmin",
+          "tconst": "tt0054215",
+          "character_name": "Norma Bates"
+        },
+        {
+          "mentioned_name": "John Kelly (II)",
+          "tconst": "tt0054443",
+          "character_name": "Child"
+        },
+        {
+          "mentioned_name": "Unknown Actor 40-A",
+          "tconst": "tt0054443",
+          "character_name": "Villager"
+        },
+        {
+          "mentioned_name": "Unknown Actor 33-A",
+          "tconst": "tt0056923",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Pamela Buckley",
+          "tconst": "tt0057129",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Feng Ku",
+          "tconst": "tt0059079",
+          "character_name": "Jade Faced Tiger's Henchman"
+        },
+        {
+          "mentioned_name": "Siu-Tung Ching",
+          "tconst": "tt0059079",
+          "character_name": "Boy Killed at Monastery"
+        },
+        {
+          "mentioned_name": "Sung-Hao Hsu",
+          "tconst": "tt0059079",
+          "character_name": "Jade Faced Tiger's Man"
+        },
+        {
+          "mentioned_name": "Bao Tan",
+          "tconst": "tt0061597",
+          "character_name": "Chi Student"
+        },
+        {
+          "mentioned_name": "Cheung-Yan Yuen",
+          "tconst": "tt0061597",
+          "character_name": "Chi Student"
+        },
+        {
+          "mentioned_name": "Chi Lo",
+          "tconst": "tt0061597",
+          "character_name": "Chi Student"
+        },
+        {
+          "mentioned_name": "Chia Tang",
+          "tconst": "tt0061597",
+          "character_name": "Ting Ping"
+        },
+        {
+          "mentioned_name": "Ching Wong",
+          "tconst": "tt0061597",
+          "character_name": "Chi Student"
+        },
+        {
+          "mentioned_name": "Chuan Chen",
+          "tconst": "tt0061597",
+          "character_name": "Chi Student"
+        },
+        {
+          "mentioned_name": "Cliff Lok",
+          "tconst": "tt0061597",
+          "character_name": "Chi Student"
+        },
+        {
+          "mentioned_name": "Feng Ku",
+          "tconst": "tt0061597",
+          "character_name": "Fang Cheng"
+        },
+        {
+          "mentioned_name": "Hao Li",
+          "tconst": "tt0061597",
+          "character_name": "Chi Student"
+        },
+        {
+          "mentioned_name": "Hsiu Wen",
+          "tconst": "tt0061597",
+          "character_name": "Hsiao Man's Mother"
+        },
+        {
+          "mentioned_name": "Liu Hung",
+          "tconst": "tt0061597",
+          "character_name": "Chi Student"
+        },
+        {
+          "mentioned_name": "Lung Chiang",
+          "tconst": "tt0061597",
+          "character_name": "Chi Student"
+        },
+        {
+          "mentioned_name": "Lung Yu",
+          "tconst": "tt0061597",
+          "character_name": "Chi Student"
+        },
+        {
+          "mentioned_name": "Siu Wah Lee",
+          "tconst": "tt0061597",
+          "character_name": "One of 4 Law Brothers"
+        },
+        {
+          "mentioned_name": "Siu-Loi Chow",
+          "tconst": "tt0061597",
+          "character_name": "Brigand Chief Xu"
+        },
+        {
+          "mentioned_name": "Sung-Hao Hsu",
+          "tconst": "tt0061597",
+          "character_name": "One of 4 Law Brothers"
+        },
+        {
+          "mentioned_name": "Ti Tang",
+          "tconst": "tt0061597",
+          "character_name": "Smiling Tiger Cheng Tien-shou"
+        },
+        {
+          "mentioned_name": "Tsai-Pao Tung",
+          "tconst": "tt0061597",
+          "character_name": "Bandit Messenger"
+        },
+        {
+          "mentioned_name": "Wah Man",
+          "tconst": "tt0061597",
+          "character_name": "Shih Yi-fei"
+        },
+        {
+          "mentioned_name": "Woo-Ping Yuen",
+          "tconst": "tt0061597",
+          "character_name": "Chi Student"
+        },
+        {
+          "mentioned_name": "Michel Lonsdale",
+          "tconst": "tt0061955",
+          "character_name": "Rene Morane"
+        },
+        {
+          "mentioned_name": "Bob Wolcott",
+          "tconst": "tt0063350",
+          "character_name": "Zombie"
+        },
+        {
+          "mentioned_name": "Carol Wayne",
+          "tconst": "tt0063350",
+          "character_name": "Naked Zombie"
+        },
+        {
+          "mentioned_name": "Colin Fitch",
+          "tconst": "tt0063350",
+          "character_name": "Zombie"
+        },
+        {
+          "mentioned_name": "Dan Abraham",
+          "tconst": "tt0063350",
+          "character_name": "Garage Mechanic"
+        },
+        {
+          "mentioned_name": "David Barber",
+          "tconst": "tt0063350",
+          "character_name": "Fire Zombie"
+        },
+        {
+          "mentioned_name": "David Craig",
+          "tconst": "tt0063350",
+          "character_name": "Frontyard Zombie"
+        },
+        {
+          "mentioned_name": "Dawn Michelucci",
+          "tconst": "tt0063350",
+          "character_name": "Daughter #1 (Car Crash Family)"
+        },
+        {
+          "mentioned_name": "Diana Michelucci",
+          "tconst": "tt0063350",
+          "character_name": "Mom (Car Crash Family)"
+        },
+        {
+          "mentioned_name": "Heidi Hinzman",
+          "tconst": "tt0063350",
+          "character_name": "Rosie"
+        },
+        {
+          "mentioned_name": "Jack Rozzo",
+          "tconst": "tt0063350",
+          "character_name": "Bathrobe Zombie"
+        },
+        {
+          "mentioned_name": "Jeannie Anderson",
+          "tconst": "tt0063350",
+          "character_name": "Zombie"
+        },
+        {
+          "mentioned_name": "Jessica Streiner",
+          "tconst": "tt0063350",
+          "character_name": "Daughter #2 (Car Crash Family)"
+        },
+        {
+          "mentioned_name": "John Kirch",
+          "tconst": "tt0063350",
+          "character_name": "Teenager Zombie"
+        },
+        {
+          "mentioned_name": "Josephine Streiner",
+          "tconst": "tt0063350",
+          "character_name": "Grandma Zombie"
+        },
+        {
+          "mentioned_name": "Ken Peters",
+          "tconst": "tt0063350",
+          "character_name": "Zombie"
+        },
+        {
+          "mentioned_name": "Kimberly Schafer",
+          "tconst": "tt0063350",
+          "character_name": "Female Zombie At Truck"
+        },
+        {
+          "mentioned_name": "Mary Lou Russo",
+          "tconst": "tt0063350",
+          "character_name": "Armless Waitress Zombie"
+        },
+        {
+          "mentioned_name": "Norma Beardsley",
+          "tconst": "tt0063350",
+          "character_name": "Grandma Zombie"
+        },
+        {
+          "mentioned_name": "Rich Sanderson",
+          "tconst": "tt0063350",
+          "character_name": "Snake Zombie"
+        },
+        {
+          "mentioned_name": "Roger McGovern",
+          "tconst": "tt0063350",
+          "character_name": "Hospital Gown Zombie"
+        },
+        {
+          "mentioned_name": "Terry Gindele",
+          "tconst": "tt0063350",
+          "character_name": "Truck Zombie 2"
+        },
+        {
+          "mentioned_name": "Dianne Stanley",
+          "tconst": "tt0063442",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Gene O'Donnell",
+          "tconst": "tt0063442",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Jane Ross",
+          "tconst": "tt0063442",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Martin Abrahams",
+          "tconst": "tt0063442",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Priscilla Boyd",
+          "tconst": "tt0063442",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Ronald L. Schwary",
+          "tconst": "tt0063442",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Claudio Mancini",
+          "tconst": "tt0064116",
+          "character_name": "Harmonica's Brother"
+        },
+        {
+          "mentioned_name": "Michael Harvey",
+          "tconst": "tt0064116",
+          "character_name": "Frank's Lieutenant"
+        },
+        {
+          "mentioned_name": "Paolo Figlia",
+          "tconst": "tt0064116",
+          "character_name": "Member of Frank's Gang"
+        },
+        {
+          "mentioned_name": "Simonetta Santaniello",
+          "tconst": "tt0064116",
+          "character_name": "Maureen McBain"
+        },
+        {
+          "mentioned_name": "Stefano Imparato",
+          "tconst": "tt0064116",
+          "character_name": "Patrick McBain"
+        },
+        {
+          "mentioned_name": "Anthony Bailey",
+          "tconst": "tt0064747",
+          "character_name": "Talbot"
+        },
+        {
+          "mentioned_name": "Hilary Dwyer",
+          "tconst": "tt0064747",
+          "character_name": "Elizabeth"
+        },
+        {
+          "mentioned_name": "Michael Balfour",
+          "tconst": "tt0064747",
+          "character_name": "Ruddock"
+        },
+        {
+          "mentioned_name": "Andrew McCulloch",
+          "tconst": "tt0065597",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Hilary Dwyer",
+          "tconst": "tt0065597",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Jan Rossini",
+          "tconst": "tt0065597",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Richard Everett",
+          "tconst": "tt0065597",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Keith Buckley",
+          "tconst": "tt0068503",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Roberta Gibbs",
+          "tconst": "tt0068611",
+          "character_name": "Body in Thames"
+        },
+        {
+          "mentioned_name": "Alan Chung San Chui",
+          "tconst": "tt0068744",
+          "character_name": "Wu's Thug"
+        },
+        {
+          "mentioned_name": "Bun Yuen",
+          "tconst": "tt0068744",
+          "character_name": "Wu's Thug"
+        },
+        {
+          "mentioned_name": "Chi-Ming Wong",
+          "tconst": "tt0068744",
+          "character_name": "Wu's Thug"
+        },
+        {
+          "mentioned_name": "Hao Li",
+          "tconst": "tt0068744",
+          "character_name": "Chou Hai"
+        },
+        {
+          "mentioned_name": "Mei Sheng Fan",
+          "tconst": "tt0068744",
+          "character_name": "Wu Hua-tien"
+        },
+        {
+          "mentioned_name": "Siu-Loi Chow",
+          "tconst": "tt0068744",
+          "character_name": "Wu's Thug"
+        },
+        {
+          "mentioned_name": "Reuben Moreno",
+          "tconst": "tt0069897",
+          "character_name": "Captain Reuben Ramos"
+        },
+        {
+          "mentioned_name": "Kien Shih",
+          "tconst": "tt0070034",
+          "character_name": "Han"
+        },
+        {
+          "mentioned_name": "Declan Mulholland",
+          "tconst": "tt0070791",
+          "character_name": "Meths Drinker"
+        },
+        {
+          "mentioned_name": "Tutte Lemkow",
+          "tconst": "tt0070791",
+          "character_name": "Meths Drinker"
+        },
+        {
+          "mentioned_name": "B.T. Taylor",
+          "tconst": "tt0071402",
+          "character_name": "Alley Mugger #3"
+        },
+        {
+          "mentioned_name": "John G. Becher",
+          "tconst": "tt0071402",
+          "character_name": "Subway Station Mugger #1"
+        },
+        {
+          "mentioned_name": "Lawrence Hilton-Jacobs",
+          "tconst": "tt0071402",
+          "character_name": "Mugger In Park #2"
+        },
+        {
+          "mentioned_name": "Unknown Actor 159-A",
+          "tconst": "tt0071402",
+          "character_name": "Train Mugger"
+        },
+        {
+          "mentioned_name": "Unknown Actor 164-A",
+          "tconst": "tt0071402",
+          "character_name": "Mugger In Park"
+        },
+        {
+          "mentioned_name": "Tony Giorgio",
+          "tconst": "tt0071517",
+          "character_name": "Eddie"
+        },
+        {
+          "mentioned_name": "Chiang-Mei Teng",
+          "tconst": "tt0072991",
+          "character_name": "Tonfa Twin 1"
+        },
+        {
+          "mentioned_name": "Gordon Liu",
+          "tconst": "tt0072991",
+          "character_name": "Chang Yun"
+        },
+        {
+          "mentioned_name": "Hark-On Fung",
+          "tconst": "tt0072991",
+          "character_name": "Chiang Chin-chiu"
+        },
+        {
+          "mentioned_name": "Frank Welker",
+          "tconst": "tt0073195",
+          "character_name": "Bruce The Great White Shark"
+        },
+        {
+          "mentioned_name": "Chia-Yung Liu",
+          "tconst": "tt0074300",
+          "character_name": "Yuen Ching"
+        },
+        {
+          "mentioned_name": "Ching Wong",
+          "tconst": "tt0075202",
+          "character_name": "General"
+        },
+        {
+          "mentioned_name": "Jamie Luk",
+          "tconst": "tt0075202",
+          "character_name": "Qing fighter"
+        },
+        {
+          "mentioned_name": "Murray Moston",
+          "tconst": "tt0075314",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Andy Kaufman",
+          "tconst": "tt0075930",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "William Roerick",
+          "tconst": "tt0075930",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Ching-Ying Lam",
+          "tconst": "tt0076168",
+          "character_name": "Swordsman Priest"
+        },
+        {
+          "mentioned_name": "Kuan Tai Chen",
+          "tconst": "tt0076168",
+          "character_name": "Hung Hsi-Kuan"
+        },
+        {
+          "mentioned_name": "Lieh Lo",
+          "tconst": "tt0076168",
+          "character_name": "The White-Browed Hermit"
+        },
+        {
+          "mentioned_name": "Tsai-Pao Tung",
+          "tconst": "tt0076168",
+          "character_name": "Swordman Priest"
+        },
+        {
+          "mentioned_name": "Al Lampert",
+          "tconst": "tt0076759",
+          "character_name": "Commander Daine Jir"
+        },
+        {
+          "mentioned_name": "Alfie Curtis",
+          "tconst": "tt0076759",
+          "character_name": "Dr. Cornelius Evazan"
+        },
+        {
+          "mentioned_name": "Christopher Matthews",
+          "tconst": "tt0076759",
+          "character_name": "Puck Naeco, Red Twelve"
+        },
+        {
+          "mentioned_name": "Christopher Muncke",
+          "tconst": "tt0076759",
+          "character_name": "Captain Khurgee"
+        },
+        {
+          "mentioned_name": "Colin Skeaping",
+          "tconst": "tt0076759",
+          "character_name": "Devin Cant"
+        },
+        {
+          "mentioned_name": "George Roubicek",
+          "tconst": "tt0076759",
+          "character_name": "Commander Nahdonnis Praji"
+        },
+        {
+          "mentioned_name": "Harry Fielder",
+          "tconst": "tt0076759",
+          "character_name": "Death Star Trooper"
+        },
+        {
+          "mentioned_name": "John Ketteringham",
+          "tconst": "tt0076759",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Larry Ward",
+          "tconst": "tt0076759",
+          "character_name": "voice of Greedo"
+        },
+        {
+          "mentioned_name": "Malcolm Tierney",
+          "tconst": "tt0076759",
+          "character_name": "Lieutenant Shann Childsen"
+        },
+        {
+          "mentioned_name": "Malcolm Weaver",
+          "tconst": "tt0076759",
+          "character_name": "Pol Treidum's Aide"
+        },
+        {
+          "mentioned_name": "Maria de Aragon",
+          "tconst": "tt0076759",
+          "character_name": "Greedo"
+        },
+        {
+          "mentioned_name": "Peter Geddis",
+          "tconst": "tt0076759",
+          "character_name": "Captain Raymus Antilles"
+        },
+        {
+          "mentioned_name": "Peter Sumner",
+          "tconst": "tt0076759",
+          "character_name": "Lieutenant Pol Treidum"
+        },
+        {
+          "mentioned_name": "Robert O'Mahoney",
+          "tconst": "tt0076759",
+          "character_name": "Theron Nett, Red Ten"
+        },
+        {
+          "mentioned_name": "Russell Balogh",
+          "tconst": "tt0076759",
+          "character_name": null
+        },
+        {
+          "mentioned_name": "Rusty Goffe",
+          "tconst": "tt0076759",
+          "character_name": "Jawa"
+        },
+        {
+          "mentioned_name": "Simone Kessell",
+          "tconst": "tt0076759",
+          "character_name": "Queen Breha Organa"
+        },
+        {
+          "mentioned_name": "Stephen Bayley",
+          "tconst": "tt0076759",
+          "character_name": "TK-421"
+        },
+        {
+          "mentioned_name": "Lela Svasta",
+          "tconst": "tt0076786",
+          "character_name": "Helena Markos"
+        },
+        {
+          "mentioned_name": "Jamie Luk",
+          "tconst": "tt0076797",
+          "character_name": "Gangster"
+        },
+        {
+          "mentioned_name": "Jamie Luk",
+          "tconst": "tt0077292",
+          "character_name": "Tien Nan Tiger #3"
+        },
+        {
+          "mentioned_name": "Feng Ku",
+          "tconst": "tt0077559",
+          "character_name": "Old Master Yuan"
+        },
+        {
+          "mentioned_name": "Hung Lu",
+          "tconst": "tt0077559",
+          "character_name": "Yuan Manor Hostage"
+        },
+        {
+          "mentioned_name": "Ju Fang",
+          "tconst": "tt0077559",
+          "character_name": "Yuan Manor Hostage"
+        },
+        {
+          "mentioned_name": "Ping Ko",
+          "tconst": "tt0077559",
+          "character_name": "Yuan Manor Hostage"
+        },
+        {
+          "mentioned_name": "Szu-Ying Chien",
+          "tconst": "tt0077559",
+          "character_name": "Yuan Manor Hostage"
+        },
+        {
+          "mentioned_name": "Chia-Yung Liu",
+          "tconst": "tt0078243",
+          "character_name": "General Yin"
+        },
+        {
+          "mentioned_name": "Lieh Lo",
+          "tconst": "tt0078243",
+          "character_name": "General Tien Ta"
+        },
+        {
+          "mentioned_name": "Ching-Liang Wang",
+          "tconst": "tt0078249",
+          "character_name": "Chen Hsuan-feng"
+        },
+        {
+          "mentioned_name": "Hui-Ling Liu",
+          "tconst": "tt0078249",
+          "character_name": "Pao Hsi-yuo"
+        },
+        {
+          "mentioned_name": "Guillermo",
+          "tconst": "tt0078935",
+          "character_name": "Felipe Ocanya"
+        },
+        {
+          "mentioned_name": "Chi Tai Lam",
+          "tconst": "tt0080002",
+          "character_name": "Tan Chung"
+        },
+        {
+          "mentioned_name": "Amy Panter",
+          "tconst": "tt0080354",
+          "character_name": "Party Guest"
+        },
+        {
+          "mentioned_name": "Richard Partlow",
+          "tconst": "tt0080354",
+          "character_name": "Policeman #2"
+        },
+        {
+          "mentioned_name": "Robert Hammond",
+          "tconst": "tt0080354",
+          "character_name": "Wedding Guest"
+        },
+        {
+          "mentioned_name": "Chi Tai Lam",
+          "tconst": "tt0080743",
+          "character_name": "Warrior"
+        },
+        {
+          "mentioned_name": "Hsiang Lin Yin",
+          "tconst": "tt0080743",
+          "character_name": "Iron Abacus Jin Bu Wan"
+        },
+        {
+          "mentioned_name": "Kam Cheung",
+          "tconst": "tt0080743",
+          "character_name": "The Killer Butcher"
+        },
+        {
+          "mentioned_name": "Kin-Ping Chow",
+          "tconst": "tt0080743",
+          "character_name": "Innkeeper"
+        },
+        {
+          "mentioned_name": "Brian V. Towns",
+          "tconst": "tt0081505",
+          "character_name": "Horace Derwent"
+        },
+        {
+          "mentioned_name": "Eddie O'Dea",
+          "tconst": "tt0081505",
+          "character_name": "Roger The Dog Man"
+        }
+      ]
+    }
+  }
+}
