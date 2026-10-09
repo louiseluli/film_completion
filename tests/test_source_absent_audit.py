@@ -120,6 +120,164 @@ class TestAuditTitle:
             cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id='pytest-audit-snap3'")
             pg_conn.commit()
 
+    def test_a_yearless_title_match_is_unresolved_not_confirmed(self, pg_conn):
+        # Controller correction: a title-string match whose own page
+        # carries NO year at all must not be silently promoted to
+        # recoverable_matching_gap -- there's no way to rule out a
+        # different, same-titled film without year corroboration.
+        cur = pg_conn.cursor()
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES ('pytest-audit-snap5', 'x.xml', 'deadbeef', 'https://example.com', now()) "
+            "ON CONFLICT (snapshot_id) DO NOTHING",
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES ('pytest-audit-snap5', 'audit5', "
+            "'Fixture Feature One', 'title', 0, 'no year in this page title', 'x') RETURNING id",
+        )
+        page_id = cur.fetchone()[0]
+        pg_conn.commit()
+        try:
+            result = audit_title(cur, "tt9000001")
+            assert result["classification"] == "unresolved_possible_match"
+            match = next(m for m in result["title_page_candidates"] if m["page_id"] == page_id)
+            assert match["year_confirmed"] is False
+        finally:
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE id=%s", (page_id,))
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id='pytest-audit-snap5'")
+            pg_conn.commit()
+
+    def test_a_redirect_to_a_yearless_target_is_unresolved_not_confirmed(self, pg_conn):
+        cur = pg_conn.cursor()
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES ('pytest-audit-snap6', 'x.xml', 'deadbeef', 'https://example.com', now()) "
+            "ON CONFLICT (snapshot_id) DO NOTHING",
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES ('pytest-audit-snap6', 'audit6a', "
+            "'Fixture Feature One', 'unknown', 0, '#REDIRECT [[Fixture Feature One Target]]', 'x') RETURNING id",
+        )
+        redirect_page_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES ('pytest-audit-snap6', 'audit6b', "
+            "'Fixture Feature One Target', 'title', 0, 'no year here either', 'x')",
+        )
+        pg_conn.commit()
+        try:
+            result = audit_title(cur, "tt9000001")
+            assert result["classification"] == "unresolved_possible_match"
+            match = next(m for m in result["title_page_candidates"] if m["page_id"] == redirect_page_id)
+            assert match["redirect_target_exists_in_snapshot"] is True
+            assert match["redirect_target_year_confirmed"] is False
+            assert match["year_confirmed"] is False
+        finally:
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id='pytest-audit-snap6'")
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id='pytest-audit-snap6'")
+            pg_conn.commit()
+
+    def test_a_redirect_to_a_year_confirmed_target_is_recoverable(self, pg_conn):
+        cur = pg_conn.cursor()
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES ('pytest-audit-snap7', 'x.xml', 'deadbeef', 'https://example.com', now()) "
+            "ON CONFLICT (snapshot_id) DO NOTHING",
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES ('pytest-audit-snap7', 'audit7a', "
+            "'Fixture Feature One', 'unknown', 0, '#REDIRECT [[Fixture Feature One Target]]', 'x') RETURNING id",
+        )
+        redirect_page_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES ('pytest-audit-snap7', 'audit7b', "
+            "'Fixture Feature One Target (1985)', 'title', 0, 'matches the real year', 'x')",   # tt9000001 start_year=1985
+        )
+        pg_conn.commit()
+        try:
+            result = audit_title(cur, "tt9000001")
+            assert result["classification"] == "recoverable_matching_gap"
+            match = next(m for m in result["title_page_candidates"] if m["page_id"] == redirect_page_id)
+            assert match["year_confirmed"] is True
+        finally:
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id='pytest-audit-snap7'")
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id='pytest-audit-snap7'")
+            pg_conn.commit()
+
+    def test_a_resolving_actor_page_claim_with_accepted_identity_is_recoverable(self, pg_conn):
+        # Real shape: Pamela Carme's person page, a parseable Film
+        # Deaths claim whose title+year resolves to this exact tconst,
+        # with an accepted person_matches identity link.
+        cur = pg_conn.cursor()
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES ('pytest-audit-snap8', 'x.xml', 'deadbeef', 'https://example.com', now()) "
+            "ON CONFLICT (snapshot_id) DO NOTHING",
+        )
+        wikitext = (
+            "[Fixture Actor One] (1940)\n\n== Film Deaths ==\n"
+            "*'''''Fixture Feature One''''' '''(1985)''' [''Some Character'']: Shot to death.\n"
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES ('pytest-audit-snap8', 'audit8', "
+            "'Fixture Actor One', 'person', 0, %s, 'x') RETURNING id", (wikitext,),
+        )
+        page_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO cinemorgue.person_matches (source_page_id, nconst, match_status, match_method, "
+            "confidence, evidence) VALUES (%s, 'nm9000001', 'matched', 'embedded_imdb_link', 1.0, 'fixture')",
+            (page_id,),
+        )
+        pg_conn.commit()
+        try:
+            result = audit_title(cur, "tt9000001")
+            assert result["classification"] == "recoverable_matching_gap"
+            hit = next(h for h in result["actor_page_hits"] if h["person_page_id"] == page_id)
+            assert hit["confirmed"] is True
+            assert hit["character_name"] == "Some Character"
+        finally:
+            cur.execute("DELETE FROM cinemorgue.person_matches WHERE source_page_id=%s", (page_id,))
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id='pytest-audit-snap8'")
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id='pytest-audit-snap8'")
+            pg_conn.commit()
+
+    def test_an_actor_page_claim_without_an_accepted_identity_link_is_not_confirmed(self, pg_conn):
+        # The same resolvable claim, but with NO cinemorgue.person_matches
+        # row at all -- must not be accepted as confirmed evidence just
+        # because the title+year happens to resolve.
+        cur = pg_conn.cursor()
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES ('pytest-audit-snap9', 'x.xml', 'deadbeef', 'https://example.com', now()) "
+            "ON CONFLICT (snapshot_id) DO NOTHING",
+        )
+        wikitext = (
+            "[Fixture Actor One] (1940)\n\n== Film Deaths ==\n"
+            "*'''''Fixture Feature One''''' '''(1985)''' [''Some Character'']: Shot to death.\n"
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, "
+            "namespace, raw_wikitext, content_sha256) VALUES ('pytest-audit-snap9', 'audit9', "
+            "'Fixture Actor One', 'person', 0, %s, 'x') RETURNING id", (wikitext,),
+        )
+        page_id = cur.fetchone()[0]
+        pg_conn.commit()
+        try:
+            result = audit_title(cur, "tt9000001")
+            hit = next(h for h in result["actor_page_hits"] if h["person_page_id"] == page_id)
+            assert hit["confirmed"] is False
+            assert hit["has_accepted_identity_link"] is False
+            assert result["classification"] != "recoverable_matching_gap"
+        finally:
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id='pytest-audit-snap9'")
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id='pytest-audit-snap9'")
+            pg_conn.commit()
+
     def test_a_redirect_to_a_nonexistent_target_is_unresolved_possible_match(self, pg_conn):
         cur = pg_conn.cursor()
         cur.execute(
