@@ -203,7 +203,10 @@
     "no_longer_present_count": 0,
     "changed_classification_count": 0,
     "changed_classifications": [],
-    "rewritten_unchanged_count": 101
+    "rewritten_unchanged_count": 101,
+    "precise_unit_correction": {
+      "note": "Controller correction: the figures below (net_evidence_delta / newly_acquired_evidence_count / changed_classification_count / rewritten_unchanged_count) were computed by the OLD snapshot key (nconst, tconst, character_name) -- WITHOUT event_sequence -- which cannot distinguish two separate incidents for the same character. The precise unit these figures count is: newly acquired, reclassified, and unchanged CANONICAL EVENTS in cinemorgue.death_events specifically (never source assertions/claims, and never identity resolutions, which are reported separately via unique_identities_confirmed / net_unresolved_mentions_removed above). Verified this is not a silent undercount for this batch: at the time this batch ran, every cinemorgue.death_events row in the whole database had event_sequence=1 (confirmed directly), so the old key and the corrected (nconst, tconst, character_name, event_sequence) key are provably equivalent for this batch's actual data -- no multi-event character existed yet for this key collision to affect. Later batches (watched_identity_13 onward) use the corrected key and report newly_attributable_existing_source_assertions / new_source_assertions_acquired / canonical_events_added / canonical_events_removed / reclassified_events separately -- see pipeline/postgres/run_watched_first_batch.py's _diff_accounting."
+    }
   },
   "before": {
     "unresolved_mentions": 114,

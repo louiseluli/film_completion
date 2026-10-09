@@ -69,55 +69,143 @@ def select_manifest(cur, size: int) -> list[dict]:
     ]
 
 
-def _evidence_snapshot(cur, tconsts: list[str]) -> dict[tuple, dict]:
-    """A stable-identity snapshot of cinemorgue.death_events for exactly
-    these tconsts, keyed by (nconst, tconst, character_name) -- NOT by
-    event_id, which is regenerated (a new, different id) every time
-    populate_title_page_claims_for_titles does its full delete-and-
-    reinsert rebuild. Comparing two of these snapshots (taken right
-    before and right after a reconciliation call) is what lets
-    _diff_evidence tell a genuinely NEW fact apart from the SAME fact
-    simply being rewritten under a new row id -- the distinction the
-    gross claims_inserted/death_events_inserted counts can't make."""
+def _unresolved_mention_keys(cur, tconsts: list[str]) -> set[tuple]:
+    """(source_page_id, mentioned_name, character_name) -- identifies ONE
+    specific mention on ONE specific page, content-stable across a
+    destructive rebuild (the mention's own row id is not, so it is
+    never used here)."""
+    if not tconsts:
+        return set()
+    cur.execute(
+        "SELECT um.source_page_id, um.mentioned_name, um.character_name "
+        "FROM cinemorgue.unresolved_mentions um "
+        "JOIN cinemorgue.source_pages sp ON sp.id = um.source_page_id "
+        "JOIN cinemorgue.title_matches tm ON tm.source_page_id = sp.id "
+        "WHERE tm.tconst = ANY(%s)",
+        (tconsts,),
+    )
+    return {(row[0], row[1], row[2]) for row in cur.fetchall()}
+
+
+def _claim_snapshot(cur, tconsts: list[str]) -> dict[tuple, dict]:
+    """cinemorgue.outcome_claims (ONE source assertion -- one page's
+    text about one character) keyed by (source_page_id, nconst,
+    character_name, original_text_excerpt), NOT claim_id, which is
+    regenerated on every destructive rebuild just like event_id. The
+    excerpt is part of the key because the same page can carry more
+    than one distinct assertion about the same character (e.g. a
+    title-page bullet AND that same actor's own person-page
+    paragraph) -- both must stay visible as separate source
+    assertions, never merged into one key."""
     if not tconsts:
         return {}
     cur.execute(
-        "SELECT nconst, tconst, character_name, death_depiction, finality, certainty, canonical_outcome "
-        "FROM cinemorgue.death_events WHERE tconst = ANY(%s) AND nconst IS NOT NULL",
+        "SELECT source_page_id, nconst, tconst, character_name, original_text_excerpt, "
+        "outcome_claimed FROM cinemorgue.outcome_claims WHERE tconst = ANY(%s)",
         (tconsts,),
     )
-    return {
-        (nconst, tconst, character_name): {
-            "death_depiction": depiction, "finality": finality, "certainty": certainty,
-            "canonical_outcome": canonical_outcome,
+    out = {}
+    for source_page_id, nconst, tconst, character_name, excerpt, outcome in cur.fetchall():
+        out[(source_page_id, nconst, character_name, excerpt)] = {"tconst": tconst, "outcome_claimed": outcome}
+    return out
+
+
+def _event_snapshot(cur, tconsts: list[str]) -> dict[tuple, dict]:
+    """cinemorgue.death_events keyed by (nconst, tconst, character_name,
+    event_sequence) -- NOT by event_id (regenerated every rebuild) and
+    NOT by (nconst, tconst, character_name) alone, which silently
+    collapses a character with more than one recorded incident onto a
+    single dict entry. event_sequence is the schema's own field for
+    distinguishing multiple incidents of the same character
+    (cinemorgue.death_events.event_sequence) -- always 1 in current
+    production data (reconciliation currently clusters every claim
+    about a character into one event), but the key includes it anyway
+    so a future second incident is never silently merged into or
+    overwritten by the first (see
+    tests/test_run_watched_first_batch.py::TestEventSnapshot for a
+    constructed two-event fixture proving this)."""
+    if not tconsts:
+        return {}
+    cur.execute(
+        "SELECT nconst, tconst, character_name, event_sequence, death_depiction, finality, "
+        "certainty, canonical_outcome FROM cinemorgue.death_events WHERE tconst = ANY(%s) AND nconst IS NOT NULL",
+        (tconsts,),
+    )
+    out = {}
+    for nconst, tconst, character_name, event_sequence, depiction, finality, certainty, outcome in cur.fetchall():
+        out[(nconst, tconst, character_name, event_sequence)] = {
+            "death_depiction": depiction, "finality": finality, "certainty": certainty, "canonical_outcome": outcome,
         }
-        for nconst, tconst, character_name, depiction, finality, certainty, canonical_outcome in cur.fetchall()
-    }
+    return out
 
 
-def _diff_evidence(before: dict[tuple, dict], after: dict[tuple, dict]) -> dict:
-    """Gross writes (claims_inserted/death_events_inserted elsewhere in
-    this report) count every regenerated row; this counts actual
-    change in the stable-identity evidence set instead -- newly
-    acquired facts, facts whose classification changed, and facts that
-    were simply rewritten unchanged (gross write, zero net effect)."""
-    before_keys, after_keys = set(before), set(after)
-    newly_acquired = sorted(after_keys - before_keys)
-    no_longer_present = sorted(before_keys - after_keys)
-    changed = sorted(k for k in (before_keys & after_keys) if before[k] != after[k])
+def _diff_accounting(
+    before_unresolved: set[tuple], before_claims: dict, after_claims: dict,
+    before_events: dict, after_events: dict,
+) -> dict:
+    """Six separately-reported figures, at the correct granularity for
+    each (point 3 of this round's correction): identity resolution is a
+    (mention) fact, a source assertion is a (page, character, text)
+    fact, and a canonical event is a (character, incident) fact -- none
+    of these three layers is a stand-in for another, and collapsing
+    them (the prior round's 26/14/24 "newly acquired evidence" figures)
+    obscured which layer actually changed.
+
+    - newly_attributable_existing_source_assertions: a claim that is
+      new in outcome_claims this pass, but whose (page, character) was
+      ALREADY a known, unresolved mention before this pass -- the text
+      was always there, it just didn't have a confirmed identity
+      attached yet.
+    - new_source_assertions_acquired: a claim that is new in
+      outcome_claims this pass AND whose (page, character) was NOT a
+      previously-known unresolved mention either -- content genuinely
+      entering scope for the first time (e.g. a person page reprocessed
+      for the first time because its person only just became relevant
+      to one of these titles).
+    - added/removed/reclassified canonical events: the death_events
+      layer, diffed at (nconst, tconst, character_name, event_sequence)
+      granularity so a character's second incident is never hidden by
+      (or silently overwrites) their first."""
+    before_unresolved_page_char = {(sp, char) for (sp, _name, char) in before_unresolved}
+
+    before_claim_keys, after_claim_keys = set(before_claims), set(after_claims)
+    new_claim_keys = sorted(after_claim_keys - before_claim_keys, key=str)
+    newly_attributable, new_assertions = [], []
+    for key in new_claim_keys:
+        source_page_id, nconst, character_name, excerpt = key
+        entry = {"source_page_id": source_page_id, "nconst": nconst, "character_name": character_name,
+                  "tconst": after_claims[key]["tconst"], "excerpt": excerpt}
+        if (source_page_id, character_name) in before_unresolved_page_char:
+            newly_attributable.append(entry)
+        else:
+            new_assertions.append(entry)
+
+    before_event_keys, after_event_keys = set(before_events), set(after_events)
+    added_events = sorted(after_event_keys - before_event_keys, key=str)
+    removed_events = sorted(before_event_keys - after_event_keys, key=str)
+    common_events = before_event_keys & after_event_keys
+    reclassified = sorted((k for k in common_events if before_events[k] != after_events[k]), key=str)
+
     return {
-        "net_evidence_delta": len(after_keys) - len(before_keys),
-        "newly_acquired_evidence_count": len(newly_acquired),
-        "newly_acquired_evidence": [
-            {"nconst": n, "tconst": t, "character_name": c} for n, t, c in newly_acquired
+        "newly_attributable_existing_source_assertions_count": len(newly_attributable),
+        "newly_attributable_existing_source_assertions": newly_attributable,
+        "new_source_assertions_acquired_count": len(new_assertions),
+        "new_source_assertions_acquired": new_assertions,
+        "canonical_events_added_count": len(added_events),
+        "canonical_events_added": [
+            {"nconst": n, "tconst": t, "character_name": c, "event_sequence": s} for n, t, c, s in added_events
         ],
-        "no_longer_present_count": len(no_longer_present),
-        "changed_classification_count": len(changed),
-        "changed_classifications": [
-            {"nconst": n, "tconst": t, "character_name": c, "before": before[(n, t, c)], "after": after[(n, t, c)]}
-            for n, t, c in changed
+        "canonical_events_removed_count": len(removed_events),
+        "canonical_events_removed": [
+            {"nconst": n, "tconst": t, "character_name": c, "event_sequence": s} for n, t, c, s in removed_events
         ],
-        "rewritten_unchanged_count": len(before_keys & after_keys) - len(changed),
+        "reclassified_events_count": len(reclassified),
+        "reclassified_events": [
+            {"nconst": n, "tconst": t, "character_name": c, "event_sequence": s,
+             "before": before_events[(n, t, c, s)], "after": after_events[(n, t, c, s)]}
+            for n, t, c, s in reclassified
+        ],
+        "events_rewritten_unchanged_count": len(common_events) - len(reclassified),
     }
 
 
@@ -194,10 +282,13 @@ def run_batch(conn, batch_label: str, size: int = 50) -> dict:
         })
 
     recon_tconsts = sorted({c["tconst"] for c in confirmed})
-    evidence_before = _evidence_snapshot(cur, recon_tconsts)
+    before_unresolved = _unresolved_mention_keys(cur, recon_tconsts)
+    before_claims = _claim_snapshot(cur, recon_tconsts)
+    before_events = _event_snapshot(cur, recon_tconsts)
     diff = apply_reconciliation(conn, recon_tconsts) if recon_tconsts else None
-    evidence_after = _evidence_snapshot(cur, recon_tconsts)
-    evidence_diff = _diff_evidence(evidence_before, evidence_after)
+    after_claims = _claim_snapshot(cur, recon_tconsts)
+    after_events = _event_snapshot(cur, recon_tconsts)
+    accounting = _diff_accounting(before_unresolved, before_claims, after_claims, before_events, after_events)
 
     after = before_state(cur, tconsts)
 
@@ -206,10 +297,10 @@ def run_batch(conn, batch_label: str, size: int = 50) -> dict:
         "wikidata_qids_available": len(qid_rows), "wikidata_cast_statements_persisted": persisted,
         "candidate_matches_found": len(candidates), "conflicts_detected": len(conflicts),
         "no_imdb_id_on_statement": len(no_imdb_id),
-        "unique_identities_confirmed": len(confirmed), "confirmed": confirmed,
+        "newly_resolved_identities_count": len(confirmed), "newly_resolved_identities": confirmed,
         "conflicts": conflicts,
         "reconciliation_gross_writes": diff["reconcile_report"] if diff else None,
-        "evidence_net_diff": evidence_diff,
+        "evidence_accounting": accounting,
         "before": before, "after": after,
         "net_unresolved_mentions_removed": before["unresolved_mentions"] - after["unresolved_mentions"],
     }
@@ -237,4 +328,5 @@ if __name__ == "__main__":
         print(json.dumps({"would_select": len(manifest), "tconsts": [m["tconst"] for m in manifest]}, indent=2))
     else:
         report = run_batch(conn, args.batch_label, args.size)
-        print(json.dumps({k: v for k, v in report.items() if k not in ("confirmed", "conflicts")}, indent=2, default=str))
+        summary_keys = ("newly_resolved_identities", "conflicts", "evidence_accounting")
+        print(json.dumps({k: v for k, v in report.items() if k not in summary_keys}, indent=2, default=str))

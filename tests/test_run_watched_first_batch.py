@@ -3,9 +3,11 @@ import json
 import pytest
 
 from pipeline.postgres.run_watched_first_batch import (
-    _diff_evidence,
-    _evidence_snapshot,
+    _claim_snapshot,
+    _diff_accounting,
+    _event_snapshot,
     _previously_processed_tconsts,
+    _unresolved_mention_keys,
     before_state,
     select_manifest,
 )
@@ -85,48 +87,85 @@ class TestBeforeState:
         assert result["status_distribution"] == {}
 
 
-class TestDiffEvidence:
-    """Unit tests against hand-built snapshots -- no DB needed. These
-    exercise the actual bug point 2 was raised against: claims_inserted/
-    death_events_inserted are gross rewrite counts (every row in scope
-    gets deleted and reinserted on every reconciliation pass), so a
-    real net delta has to be computed from a stable identity key
-    (nconst, tconst, character_name), never from row counts or ids."""
+def _fact(depiction="permanent_death", finality="permanent", certainty="confirmed", outcome="dies"):
+    return {"death_depiction": depiction, "finality": finality, "certainty": certainty, "canonical_outcome": outcome}
 
-    def test_a_brand_new_fact_counts_as_newly_acquired(self):
-        before = {}
-        after = {("nm1", "tt1", "Guard"): {"death_depiction": "permanent_death", "finality": "permanent",
-                                            "certainty": "confirmed", "canonical_outcome": "dies"}}
-        diff = _diff_evidence(before, after)
-        assert diff["net_evidence_delta"] == 1
-        assert diff["newly_acquired_evidence_count"] == 1
-        assert diff["changed_classification_count"] == 0
 
-    def test_an_unchanged_fact_rewritten_by_the_rebuild_is_not_newly_acquired(self):
-        fact = {"death_depiction": "permanent_death", "finality": "permanent",
-                 "certainty": "confirmed", "canonical_outcome": "dies"}
-        before = {("nm1", "tt1", "Guard"): dict(fact)}
-        after = {("nm1", "tt1", "Guard"): dict(fact)}
-        diff = _diff_evidence(before, after)
-        assert diff["net_evidence_delta"] == 0
-        assert diff["newly_acquired_evidence_count"] == 0
-        assert diff["changed_classification_count"] == 0
-        assert diff["rewritten_unchanged_count"] == 1
+class TestDiffAccounting:
+    """Unit tests against hand-built snapshots -- no DB needed. Point 3
+    of this round's second correction: (nconst, tconst, character_name)
+    alone cannot distinguish two separate incidents for the same
+    character (event_sequence can), and a claims_inserted/
+    death_events_inserted GROSS count conflates three different kinds
+    of change (a brand-new source assertion, an existing one just now
+    attributable to a resolved identity, and a reclassification of an
+    already-known event) that must be reported separately."""
 
-    def test_a_reclassified_fact_is_counted_separately_from_newly_acquired(self):
-        before = {("nm1", "tt1", "Guard"): {"death_depiction": "apparent_death", "finality": "permanent",
-                                             "certainty": "possible", "canonical_outcome": "dies"}}
-        after = {("nm1", "tt1", "Guard"): {"death_depiction": "permanent_death", "finality": "permanent",
-                                            "certainty": "confirmed", "canonical_outcome": "dies"}}
-        diff = _diff_evidence(before, after)
-        assert diff["net_evidence_delta"] == 0
-        assert diff["newly_acquired_evidence_count"] == 0
-        assert diff["changed_classification_count"] == 1
-        assert diff["changed_classifications"][0]["nconst"] == "nm1"
+    def test_two_distinct_events_for_the_same_character_are_both_tracked_independently(self):
+        # The exact fixture the controller asked for: one character,
+        # two SEPARATE incidents (event_sequence 1 and 2). Reclassifying
+        # #1 must not overwrite or hide #2, and #2 being added anew
+        # must not be mistaken for #1 changing.
+        before_events = {("nm1", "tt1", "Ghost", 1): _fact(depiction="temporary_or_reversed_death",
+                                                             finality="reversed", outcome="survives")}
+        after_events = {
+            ("nm1", "tt1", "Ghost", 1): _fact(depiction="temporary_or_reversed_death",
+                                               finality="reversed", outcome="survives"),  # unchanged
+            ("nm1", "tt1", "Ghost", 2): _fact(),  # a second, later, distinct incident -- newly added
+        }
+        diff = _diff_accounting(set(), {}, {}, before_events, after_events)
+        assert diff["canonical_events_added_count"] == 1
+        assert diff["canonical_events_added"][0]["event_sequence"] == 2
+        assert diff["reclassified_events_count"] == 0
+        assert diff["events_rewritten_unchanged_count"] == 1   # event_sequence=1, untouched
+
+    def test_reclassifying_one_event_does_not_touch_the_others_count(self):
+        before_events = {
+            ("nm1", "tt1", "Ghost", 1): _fact(depiction="apparent_death", certainty="possible"),
+            ("nm1", "tt1", "Ghost", 2): _fact(),
+        }
+        after_events = {
+            ("nm1", "tt1", "Ghost", 1): _fact(depiction="permanent_death", certainty="confirmed"),  # reclassified
+            ("nm1", "tt1", "Ghost", 2): _fact(),  # unchanged
+        }
+        diff = _diff_accounting(set(), {}, {}, before_events, after_events)
+        assert diff["reclassified_events_count"] == 1
+        assert diff["reclassified_events"][0]["event_sequence"] == 1
+        assert diff["events_rewritten_unchanged_count"] == 1
+        assert diff["canonical_events_added_count"] == 0
+
+    def test_a_claim_whose_page_character_was_already_an_unresolved_mention_is_newly_attributable(self):
+        before_unresolved = {(101, "Jane Mentioned", "Ghost")}   # (source_page_id, mentioned_name, character_name)
+        after_claims = {(101, "nm1", "Ghost", "some excerpt"): {"tconst": "tt1", "outcome_claimed": "dies"}}
+        diff = _diff_accounting(before_unresolved, {}, after_claims, {}, {})
+        assert diff["newly_attributable_existing_source_assertions_count"] == 1
+        assert diff["new_source_assertions_acquired_count"] == 0
+
+    def test_a_claim_whose_page_was_never_seen_before_is_a_new_source_assertion(self):
+        before_unresolved = set()   # nothing about this page/character was ever queued before
+        after_claims = {(202, "nm2", "Bystander", "some other excerpt"): {"tconst": "tt1", "outcome_claimed": "dies"}}
+        diff = _diff_accounting(before_unresolved, {}, after_claims, {}, {})
+        assert diff["new_source_assertions_acquired_count"] == 1
+        assert diff["newly_attributable_existing_source_assertions_count"] == 0
+
+    def test_corroboration_from_a_film_page_and_an_actor_page_are_two_separate_claim_keys(self):
+        # Same character, same resolved nconst, same tconst -- but two
+        # DIFFERENT source pages (a title page and a person page) each
+        # asserting it. Both must remain visible as distinct source
+        # assertions, neither collapsing into or overwriting the other.
+        after_claims = {
+            (1, "nm1", "Ghost", "terse title-page bullet"): {"tconst": "tt1", "outcome_claimed": "dies"},
+            (2, "nm1", "Ghost", "detailed person-page paragraph"): {"tconst": "tt1", "outcome_claimed": "dies"},
+        }
+        diff = _diff_accounting(set(), {}, after_claims, {}, {})
+        assert diff["new_source_assertions_acquired_count"] == 2
+        source_pages = {e["source_page_id"] for e in diff["new_source_assertions_acquired"]}
+        assert source_pages == {1, 2}
 
     @requires_pg
-    def test_evidence_snapshot_reads_real_death_events_for_the_given_tconsts(self, pg_conn):
+    def test_snapshots_read_real_tables_for_the_given_tconsts(self, pg_conn):
         cur = pg_conn.cursor()
-        assert _evidence_snapshot(cur, []) == {}
-        result = _evidence_snapshot(cur, ["tt9000099"])
-        assert isinstance(result, dict)
+        assert _unresolved_mention_keys(cur, []) == set()
+        assert _claim_snapshot(cur, []) == {}
+        assert _event_snapshot(cur, []) == {}
+        assert isinstance(_event_snapshot(cur, ["tt9000099"]), dict)

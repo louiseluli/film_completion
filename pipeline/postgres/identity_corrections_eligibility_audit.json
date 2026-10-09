@@ -1,0 +1,46 @@
+{
+  "purpose": "Point 4 of this round: bounded, read-only review of every currently-active (non-superseded, non-undo) automatic identity confirmation made by the Wikidata cast-resolution method, re-checked against the corrected eligibility rule (deprecated-rank exclusion, same-person-qid conflicting-identifier exclusion) that fixed the real Raekwon misidentification. 'Zero conflicts surfaced' alone does not prove no other misidentification exists, so a second, independent name-plausibility pass was run too.",
+  "scope": "Every personal.identity_corrections row whose note begins 'Confirmed via title-specific evidence' (the Wikidata-method's own note signature), reduced to the current decision per (mentioned_name, tconst) pair via the same non-superseded/non-undo rule pilot.identity_review.get_current_correction uses. Rows from the separate, earlier 'Reviewed: no Cinemorgue actor page...' manual/semi-automated process are explicitly OUT of scope -- not touched, not re-evaluated -- preserving manual decision history as instructed.",
+  "total_active_auto_generated_confirmations_audited": 157,
+  "pass_1_corrected_eligibility_rule": {
+    "method": "For each (mentioned_name, tconst, nconst), called wikidata_cast_resolve.eligible_cast_statements_for_person(cur, nconst) and checked whether tconst is still present -- i.e. whether the specific Wikidata statement this confirmation cited is STILL eligible (not deprecated, not part of a conflicting-identifier group) under the rule fixed this round.",
+    "flagged_count": 0,
+    "result": "None of the 157 active confirmations rest on now-ineligible evidence. The one real case this rule exists to catch (Raekwon, correction_id 166) was already undone in the prior checkpoint and is correctly excluded from 'active' here."
+  },
+  "pass_2_name_plausibility_cross_check": {
+    "method": "Independent of eligibility, compared each confirmation's mentioned_name (disambiguation suffix stripped) against the pinned IMDb catalog's primary_name for the confirmed nconst -- a second signal the eligibility rule does not check (eligibility only catches a Wikidata-side rank/conflict problem, not a single clean statement simply pointing at the wrong person).",
+    "flagged_count": 14,
+    "flagged": [
+      {"correction_id": 179, "mentioned_name": "Daniel York", "primary_name": "Daniel York Loh", "disposition": "benign -- surname expansion, tconst in known_for_titles"},
+      {"correction_id": 148, "mentioned_name": "David No", "primary_name": "David Will No", "disposition": "benign -- middle name, tconst in known_for_titles"},
+      {"correction_id": 104, "mentioned_name": "Diane Salinger", "primary_name": "Diane Louise Salinger", "disposition": "benign -- middle name, tconst in known_for_titles"},
+      {"correction_id": 126, "mentioned_name": "Dwight Ewell", "tconst": "tt0120655", "nconst": "nm0263880", "primary_name": "King Mustafa Obafemi", "disposition": "INVESTIGATED SEPARATELY -- see below"},
+      {"correction_id": 128, "mentioned_name": "Hanna R. Hall", "primary_name": "Hanna Hall", "disposition": "benign -- middle initial dropped, tconst in known_for_titles"},
+      {"correction_id": 209, "mentioned_name": "Igor Jijikine", "primary_name": "Igor Zhizhikin", "disposition": "benign -- alternate English transliteration of a Russian name (Джижихин/Жижихин), tconst not in the capped 4-title known_for_titles list but name pattern is a transliteration variant, not a different person"},
+      {"correction_id": 226, "mentioned_name": "Jason Day", "primary_name": "Jason William Day", "disposition": "benign -- middle name, tconst in known_for_titles"},
+      {"correction_id": 186, "mentioned_name": "Joshua Cox", "primary_name": "Josh Coxx", "disposition": "benign -- stage-name spelling variant (Cox/Coxx, Joshua/Josh)"},
+      {"correction_id": 110, "mentioned_name": "Kirk Thatcher", "primary_name": "Kirk R. Thatcher", "disposition": "benign -- middle initial"},
+      {"correction_id": 163, "mentioned_name": "Moira Harris", "tconst": "tt0181852", "nconst": "nm0365128", "primary_name": "Moira Sinise", "disposition": "verified correct -- tconst IS in known_for_titles (direct positive corroboration); Moira Harris/Moira Sinise is a documented real-world married/professional name pair, not two people"},
+      {"correction_id": 191, "mentioned_name": "Ntare Mwine", "primary_name": "Ntare Guma Mbaho Mwine", "disposition": "benign -- shortened form of a real, documented full name"},
+      {"correction_id": 192, "mentioned_name": "Oh Kwang-rok", "primary_name": "Oh Gwang-Rok", "disposition": "benign -- Korean-name romanization variant, tconst in known_for_titles"},
+      {"correction_id": 171, "mentioned_name": "Sean Combs", "primary_name": "Sean 'Diddy' Combs", "disposition": "benign -- public stage-name variant, tconst in known_for_titles"},
+      {"correction_id": 194, "mentioned_name": "Stanislav Ianevski", "primary_name": "Stanislav Yanevski", "disposition": "benign -- alternate English transliteration of a Bulgarian name, tconst in known_for_titles"}
+    ]
+  },
+  "dwight_ewell_investigation": {
+    "correction_id": 126, "mentioned_name": "Dwight Ewell", "tconst": "tt0120655", "film": "Dogma (1999)",
+    "nconst": "nm0263880", "pinned_catalog_primary_name": "King Mustafa Obafemi",
+    "concern": "Unlike the other 13 flagged cases, this is not a transliteration/middle-name/stage-name pattern -- the two names share no resemblance, and tt0120655 is not among nm0263880's (capped, top-4) known_for_titles, which is the same shape of weak negative signal the Raekwon case had.",
+    "verification_performed": "A bounded, single-item Wikidata lookup (not a sweep) for the actual person QID behind this statement, Q5318153 (distinct from Q40187, which the confirmation's note cites but is actually the FILM Dogma's own QID, not the person's -- the note text does not include the person QID directly, so this had to be re-derived from enrichment.wikidata_cast_statements). Q5318153 resolves to label 'Dwight Ewell', occupation 'actor', birth date 1968-01-01, and a SINGLE, non-conflicting P345 = nm0263880 -- independent corroboration that this Wikidata item consistently and exclusively identifies itself as Dwight Ewell the actor, born 1968 (matching the real, publicly known actor Dwight Ewell's birth year), not a data-entry fluke pointing at an unrelated person.",
+    "search_for_a_competing_candidate": "No person named exactly 'Dwight Ewell' exists anywhere in the pinned IMDb name.basics snapshot (confirmed by a full scan) -- there is no second, competing nconst this could have been confused with, unlike Raekwon where a second real candidate (nm0706095) existed and was independently verifiable as the correct one.",
+    "conclusion": "Most likely explanation: nm0263880 is a real nconst whose IMDb primaryName field was updated to a later legal name ('King Mustafa Obafemi') after this 1999 film credit, while Wikidata and the film's own cast records still show the name he was credited under. This is NOT demonstrably wrong the way Raekwon was (two real, independently-verifiable candidates, one clearly mismatched) -- it is one candidate, independently corroborated. NOT repaired/undone. Left flagged here for a human to make the final call with full information, per the standing rule that only DEMONSTRABLY wrong automatic mappings get auto-repaired through undo/reconciliation; a plausible-but-unprovable case gets reported, not silently kept OR silently reverted."
+  },
+  "repairs_made_this_audit": [],
+  "repairs_made_prior_round": [
+    {"correction_id": 166, "mentioned_name": "Raekwon", "tconst": "tt0306047", "wrong_nconst": "nm6665844", "status": "undone and reconciled in the prior checkpoint -- confirmed still undone (not re-applied) as of this audit"}
+  ],
+  "cinemorgue_appearance_independence_reverified": {
+    "claim": "Accepted Cinemorgue appearances (title.principals credits AND Wikidata-cast-statement-sourced appearances) contribute to catalogued filmography independently of whether a death event or a manual identity correction exists.",
+    "live_verification": "Vincent Price (nm0001637): 14 films in his catalogued filmography have provenance=['imdb_title_principals'] ONLY (no identity_corrections row, no Wikidata statement) AND zero death_events rows -- e.g. The House of the Seven Gables (1940), outcome_tags=['checked_no_death_info']. Confirms membership and death-coverage are fully independent axes, verified against real production data, not just the unit-test fixtures."
+  }
+}
