@@ -1,0 +1,140 @@
+{
+  "requested": 18,
+  "by_status": {
+    "matched": 16,
+    "ambiguous": 1,
+    "no_match": 1
+  },
+  "results": [
+    {
+      "tconst": "tt0078672",
+      "status": "matched",
+      "media_type": "tv",
+      "tmdb_id": 4409,
+      "title_or_name": "Pride and Prejudice"
+    },
+    {
+      "tconst": "tt0098800",
+      "status": "matched",
+      "media_type": "tv",
+      "tmdb_id": 1892,
+      "title_or_name": "The Fresh Prince of Bel-Air"
+    },
+    {
+      "tconst": "tt0099864",
+      "status": "ambiguous",
+      "candidates": [
+        {
+          "media_type": "movie",
+          "id": 1123170
+        },
+        {
+          "media_type": "tv",
+          "id": 19614
+        }
+      ]
+    },
+    {
+      "tconst": "tt0112130",
+      "status": "matched",
+      "media_type": "tv",
+      "tmdb_id": 1457,
+      "title_or_name": "Pride and Prejudice"
+    },
+    {
+      "tconst": "tt0118254",
+      "status": "matched",
+      "media_type": "tv",
+      "tmdb_id": 1480,
+      "title_or_name": "Ally McBeal"
+    },
+    {
+      "tconst": "tt0135659",
+      "status": "matched",
+      "media_type": "tv",
+      "tmdb_id": 5028,
+      "title_or_name": "Storm of the Century"
+    },
+    {
+      "tconst": "tt0209297",
+      "status": "no_match"
+    },
+    {
+      "tconst": "tt0211878",
+      "status": "matched",
+      "media_type": "tv",
+      "tmdb_id": 4184,
+      "title_or_name": "Deceptions"
+    },
+    {
+      "tconst": "tt0248654",
+      "status": "matched",
+      "media_type": "tv",
+      "tmdb_id": 1274,
+      "title_or_name": "Six Feet Under"
+    },
+    {
+      "tconst": "tt0259153",
+      "status": "matched",
+      "media_type": "tv",
+      "tmdb_id": 19654,
+      "title_or_name": "Rose Red"
+    },
+    {
+      "tconst": "tt0355987",
+      "status": "matched",
+      "media_type": "tv",
+      "tmdb_id": 19531,
+      "title_or_name": "Salem's Lot"
+    },
+    {
+      "tconst": "tt0361217",
+      "status": "matched",
+      "media_type": "tv",
+      "tmdb_id": 3750,
+      "title_or_name": "Nip/Tuck"
+    },
+    {
+      "tconst": "tt0734604",
+      "status": "matched",
+      "media_type": "tv_episode",
+      "tmdb_id": 375048,
+      "title_or_name": "Number 12 Looks Just Like You"
+    },
+    {
+      "tconst": "tt0877057",
+      "status": "matched",
+      "media_type": "tv",
+      "tmdb_id": 13916,
+      "title_or_name": "Death Note"
+    },
+    {
+      "tconst": "tt1366312",
+      "status": "matched",
+      "media_type": "tv",
+      "tmdb_id": 18156,
+      "title_or_name": "Emma"
+    },
+    {
+      "tconst": "tt26628595",
+      "status": "matched",
+      "media_type": "tv",
+      "tmdb_id": 221851,
+      "title_or_name": "Marry My Husband"
+    },
+    {
+      "tconst": "tt29311377",
+      "status": "matched",
+      "media_type": "tv",
+      "tmdb_id": 234061,
+      "title_or_name": "Dreaming of a Freaking Fairy Tale"
+    },
+    {
+      "tconst": "tt38353551",
+      "status": "matched",
+      "media_type": "tv",
+      "tmdb_id": 281013,
+      "title_or_name": "Dynamite Kiss"
+    }
+  ]
+}
