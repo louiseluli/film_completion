@@ -1743,11 +1743,30 @@ async function renderCohortProgress() {
     + `<span class="tag">titles with any unresolved mention: ${d.identity_resolution.titles_with_unresolved_mentions}</span>`
     + `</div></div>`;
 
-  html += `<div class="obs-item"><div class="obs-head"><span><strong>Enrichment fields populated</strong></span></div>`
+  const live = d.enrichment_field_matrix.current_live_coverage;
+  const FIELD_LABELS = {
+    plot_text: 'Plot text', keywords: 'Keywords', extended_themes: 'Extended themes (Wikidata)',
+    ddd_data: 'DDD data', cinemorgue_evidence: 'Cinemorgue evidence',
+    character_ending_assessments: 'Character/ending assessments',
+  };
+  html += `<div class="obs-item"><div class="obs-head"><span><strong>Enrichment fields populated (current, live)</strong></span></div>`
     + `<div class="meta">${escHtml(d.concepts.enrichment_fields_populated)}</div>`
-    + `<div style="margin-top:4px"><span class="tag src-tmdb">TMDB</span> ${fmtDist(d.sources.tmdb)}</div>`
-    + `<div style="margin-top:4px"><span class="tag src-wikidata">Wikidata</span> ${fmtDist(d.sources.wikidata)}</div>`
-    + `<div style="margin-top:4px"><span class="tag">DDD</span> ${fmtDist(d.sources.ddd)}</div></div>`;
+    + `<div class="meta" style="margin-top:4px"><strong>IMDb canonical</strong> (identity/credits/crew/core genres) -- `
+    + Object.entries(live.imdb_canonical).map(([f, c]) => `${f}: ${fmtDist(c)}`).join(' | ') + `</div>`
+    + Object.entries(FIELD_LABELS).map(([key, label]) =>
+        `<div style="margin-top:4px"><span class="tag">${escHtml(label)}</span> ${fmtDist(live[key])}</div>`
+      ).join('')
+    + `<div class="meta" style="margin-top:4px">Supplemental genres (never canonical, always source-labeled) -- `
+    + `TMDB: ${fmtDist(live.supplemental_genres.tmdb_genres)} | Wikidata: ${fmtDist(live.supplemental_genres.wikidata_genres)}</div>`
+    + `</div>`;
+
+  const frozen = d.enrichment_field_matrix.frozen_feature_build_coverage;
+  html += `<div class="obs-item"><div class="obs-head"><span><strong>Frozen feature build coverage (NOT the same as current/live above)</strong></span></div>`
+    + `<div class="meta">${escHtml(d.enrichment_field_matrix.note)}</div>`
+    + `<div class="meta" style="margin-top:4px">Build: <strong>${escHtml(frozen.build_id || 'none')}</strong></div>`
+    + `<div style="margin-top:4px">` + Object.entries(frozen.components).map(([comp, c]) =>
+        `<span class="tag">${escHtml(comp.replace(/_/g, ' '))}: available ${c.available_true}, unavailable ${c.available_false}</span>`
+      ).join(' ') + `</div></div>`;
 
   html += `<div class="obs-item"><div class="obs-head"><span><strong>Character deaths/endings documented</strong></span></div>`
     + `<div class="meta">${escHtml(d.concepts.deaths_and_endings_documented)}</div>`

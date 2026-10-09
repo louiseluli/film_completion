@@ -27,6 +27,7 @@ drifting apart.
 """
 from __future__ import annotations
 
+from pilot.enrichment_field_matrix import build_enrichment_field_matrix, frozen_feature_build_coverage
 from pipeline.postgres.a2_coverage_report import _cinemorgue_counts, _tmdb_wikidata_ddd_counts
 
 
@@ -176,9 +177,14 @@ def build_watched_cohort_progress(cur, *, unresolved_queue_limit: int = 200) -> 
                 "page (or a cast member's person page) was matched and run through the parser at all.",
             "identities_resolved": "identity_resolution -- of the actor-name mentions Cinemorgue's own "
                 "page text contains, how many have a confirmed real-person identity versus still none.",
-            "enrichment_fields_populated": "sources -- whether TMDB/Wikidata/DDD enrichment actually "
-                "returned usable fields for this title (a successfully-processed EMPTY response, e.g. "
-                "TMDB 'detail_complete' with no overview, is a valid result, not missing data by itself).",
+            "enrichment_fields_populated": "enrichment_field_matrix -- actual per-FIELD presence (plot "
+                "text, keywords, themes, DDD data, Cinemorgue evidence, character/ending assessments), "
+                "never a source-level processing-status proxy. 'sources' below is kept only as the "
+                "coarser source-processing-state view ('source_processing_finished' above); it does NOT "
+                "say whether the fields something actually reads came back populated -- that's what "
+                "enrichment_field_matrix measures. A successfully-processed EMPTY response (e.g. TMDB "
+                "matched with no overview) is reported as 'source_returned_empty', a valid result, never "
+                "conflated with a gap.",
             "deaths_and_endings_documented": "available_data / unresolved_evidence_queue -- whether an "
                 "actual death/survival claim or event has been recorded for this title's cast, and the "
                 "specific mentions still queued for manual review.",
@@ -187,6 +193,17 @@ def build_watched_cohort_progress(cur, *, unresolved_queue_limit: int = 200) -> 
         "processing_completion": _cinemorgue_counts(cur, watched),
         "identity_resolution": _identity_resolution_counts(cur, watched),
         "available_data": _available_data_counts(cur, watched),
+        "enrichment_field_matrix": {
+            "current_live_coverage": build_enrichment_field_matrix(cur, watched),
+            "frozen_feature_build_coverage": frozen_feature_build_coverage(cur, watched),
+            "note": (
+                "current_live_coverage reflects what enrichment HAS TODAY, computed fresh on every call. "
+                "frozen_feature_build_coverage reflects what the ACTIVE recommendation feature build "
+                "actually has -- the build these two batches ran after (watched_identity_13 onward) has "
+                "NOT been rebuilt, so any newly-enriched field above has NOT entered recommendation "
+                "scoring yet. These two are never the same number and must never be presented as if they were."
+            ),
+        },
         "unresolved_evidence_queue": _unresolved_evidence_queue(cur, watched, unresolved_queue_limit),
         "note": (
             "processing_completion='complete' means this title's own Cinemorgue page "

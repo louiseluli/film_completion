@@ -98,7 +98,8 @@ class TestBuildWatchedCohortProgress:
         cur = pg_conn.cursor()
         report = build_watched_cohort_progress(cur, unresolved_queue_limit=5)
         for key in ("watched_total", "source_snapshots", "concepts", "sources", "processing_completion",
-                    "identity_resolution", "available_data", "unresolved_evidence_queue", "note"):
+                    "identity_resolution", "available_data", "enrichment_field_matrix",
+                    "unresolved_evidence_queue", "note"):
             assert key in report
         assert isinstance(report["watched_total"], int)
         status_counts = {
@@ -107,4 +108,7 @@ class TestBuildWatchedCohortProgress:
         }
         assert sum(status_counts.values()) == report["watched_total"]
         assert len(report["unresolved_evidence_queue"]) <= 5
+        current = report["enrichment_field_matrix"]["current_live_coverage"]
+        assert sum(current["plot_text"].values()) == report["watched_total"]
+        assert "frozen_feature_build_coverage" in report["enrichment_field_matrix"]
         assert "does NOT mean every character" in report["note"]
