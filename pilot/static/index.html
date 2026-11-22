@@ -102,7 +102,10 @@
 <body>
 <h1>Film Completion -- Recommendation Pilot</h1>
 <div class="banner" id="blind-banner">
-  <a href="#blind-review" style="color:var(--accent)" id="blind-banner-link">A short blind ranking review is ready: three anchors, mark the matches you'd actually consider -- open it</a>
+  <a href="#blind-review" style="color:var(--accent)" id="blind-banner-link">Blind ranking review 1 is ready: three anchors, mark the matches you'd actually consider -- open it</a>
+</div>
+<div class="banner" id="blind-banner-2">
+  <a href="#blind-review-2" style="color:var(--accent)" id="blind-banner-link-2">New: blind ranking review 2 (In a Lonely Place, Maskerade, The Stuff) -- open it</a>
 </div>
 <div class="banner" id="identity-banner" style="display:none">
   <a href="#identity-queue" id="identity-banner-link" style="color:var(--accent)"></a>
@@ -124,9 +127,12 @@
 </div>
 
 <div class="section" id="blind-review">
+  <span id="blind-review-2"></span>
   <h2>Blind ranking review</h2>
-  <div class="pool-note">A short review for three anchors (<em>Camille</em>, <em>Night Creatures</em>, <em>Another Round</em>). Each anchor shows a shuffled mix of films that two different rankings put forward -- the live ranking and a content-focused one -- <strong>without saying which is which</strong>. Mark each film <strong>Good match / Maybe / Poor match / Not sure</strong> for that anchor. When every film of an anchor is marked, you can reveal the reasons and which ranking surfaced each; after that its marks are locked. Your marks are saved as you go and are only used to decide whether a scoring change is worth proposing -- nothing is changed automatically.</div>
-  <button class="secondary" id="blind-start-btn">Start / continue the blind review</button>
+  <div class="pool-note">Two short reviews, each for three anchors: <strong>Review 1</strong> (<em>Camille</em>, <em>Night Creatures</em>, <em>Another Round</em>) and <strong>Review 2</strong> (<em>In a Lonely Place</em>, <em>Maskerade</em> -- the 1934 film listed on IMDb as <em>Masquerade in Vienna</em> -- and <em>The Stuff</em>). They are separate: marks in one never touch the other. Each anchor shows a shuffled mix of films that two different rankings put forward -- the live ranking and a content-focused one -- <strong>without saying which is which</strong>. Mark each film <strong>Good match / Maybe / Poor match / Not sure</strong> for that anchor. When every film of an anchor is marked, you can reveal the reasons and which ranking surfaced each; after that its marks are locked. Your marks are saved as you go and are only used to decide whether a scoring change is worth proposing -- nothing is changed automatically.</div>
+  <button class="secondary" id="blind-start-btn">Start / continue Review 1</button>
+  <button class="secondary" id="blind-start-btn-2">Start / continue Review 2</button>
+  <div class="meta" id="blind-which" style="margin-top:6px"></div>
   <div id="blind-review-body" style="margin-top:10px"></div>
 </div>
 
@@ -2410,11 +2416,15 @@ document.getElementById('identity-queue-results').addEventListener('click', (ev)
 // What is shown here carries NO ranking information; the server only releases ranks, scores and
 // reasons through the reveal endpoint, after every title of an anchor is marked.
 const BR = { opts: {}, data: null, reveals: {}, outcomes: null };
+const BLIND_SET_2 = 'blind-2026-11-b';
 
 function brQs() { return BR.opts.review_set ? `?review_set=${encodeURIComponent(BR.opts.review_set)}` : ''; }
 
 async function startBlindReview(opts) {
   BR.opts = opts || {};
+  BR.reveals = {};                                   // never carry one review's reveals into another
+  const which = document.getElementById('blind-which');
+  if (which) which.textContent = BR.opts.review_set === BLIND_SET_2 ? 'Showing Review 2.' : (BR.opts.review_set ? 'Showing a custom review set.' : 'Showing Review 1.');
   const body = document.getElementById('blind-review-body');
   body.innerHTML = '<div class="loading">Preparing the review...</div>';
   try {
@@ -2519,8 +2529,14 @@ async function brShowRevealFor(anchor) {
   await renderBlindReview();
 }
 
-document.getElementById('blind-start-btn').addEventListener('click', () => startBlindReview(BR.opts));
-if (location.hash === '#blind-review') startBlindReview();
+document.getElementById('blind-start-btn').addEventListener('click', () => startBlindReview({}));
+document.getElementById('blind-start-btn-2').addEventListener('click', () => startBlindReview({ review_set: BLIND_SET_2 }));
+function blindFromHash() {
+  if (location.hash === '#blind-review') startBlindReview({});
+  else if (location.hash === '#blind-review-2') startBlindReview({ review_set: BLIND_SET_2 });
+}
+blindFromHash();
+window.addEventListener('hashchange', blindFromHash);
 
 // ── Media view (Films / TV) ───────────────────────────────────────────
 function renderMediaCounts() {

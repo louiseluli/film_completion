@@ -20,6 +20,11 @@ from pilot.media import type_label
 
 REVIEW_SET_ID = "blind-2026-11"
 DEFAULT_ANCHORS = ("tt0028683", "tt0056277", "tt10288566")   # Camille, Night Creatures, Another Round
+# A second, separate set (its own review_set id, items and labels; the first is never touched):
+# In a Lonely Place (1950), Masquerade in Vienna (original title "Maskerade", 1934), The Stuff (1985)
+REVIEW_SET_2 = "blind-2026-11-b"
+ANCHORS_2 = ("tt0042593", "tt0025478", "tt0090094")
+SET_ANCHORS = {REVIEW_SET_ID: DEFAULT_ANCHORS, REVIEW_SET_2: ANCHORS_2}
 LABELS = ("good_match", "maybe", "poor_match", "not_sure")
 LABEL_TEXT = {"good_match": "Good match", "maybe": "Maybe", "poor_match": "Poor match", "not_sure": "Not sure"}
 PER_LIST = 3
@@ -36,11 +41,48 @@ def _drivers(cur, anchor: str, candidate: str, component_scores: dict) -> list[d
     return [{"label": d["label"], "share": round(d["contribution"] / total, 3)} for d in drivers]
 
 
-def ensure_set(cur, review_set: str = REVIEW_SET_ID, anchors: tuple[str, ...] = DEFAULT_ANCHORS) -> bool:
-    """Builds and freezes the set once (idempotent). Returns True if it created it."""
+def verify_anchors(cur, anchors: tuple[str, ...]) -> list[dict]:
+    """The exact IMDb entry, watched status and feature coverage of each anchor, read from the data. Raises
+    if an anchor is not a known film, so a set is never built on the wrong title."""
+    from pilot.media import FILM_TYPES
+    from pilot.recommendation_service import latest_build_id
+    from pilot.similarity import SIMILARITY_COMPONENTS
+    from pilot.watched_membership import get_watched_tconsts
+
+    build_id = latest_build_id(cur)
+    watched = get_watched_tconsts(cur)
+    out = []
+    for tconst in anchors:
+        cur.execute("SELECT primary_title, original_title, start_year, title_type, runtime_minutes FROM core.titles WHERE tconst=%s", (tconst,))
+        row = cur.fetchone()
+        if row is None:
+            raise LookupError(f"{tconst} is not in the catalog")
+        title, original, year, ttype, runtime = row
+        if ttype not in FILM_TYPES:
+            raise BlindReviewError(f"{tconst} ({title}) is a {ttype}, not a film -- the review ranks the Films view")
+        card = _title_card(cur, tconst)
+        cur.execute("SELECT component, available FROM features.coverage_masks WHERE build_id=%s AND tconst=%s", (build_id, tconst))
+        masks = dict(cur.fetchall())
+        scored = {c: masks.get(c, False) for c in SIMILARITY_COMPONENTS}
+        out.append({
+            "tconst": tconst, "primary_title": title, "original_title": original, "start_year": year, "title_type": ttype,
+            "runtime_minutes": runtime, "directors": card["directors"], "imdb_genres": card["imdb_genres"],
+            "watched": tconst in watched, "feature_build": build_id,
+            "stored_components_available": sum(1 for v in masks.values() if v), "stored_components_total": len(masks),
+            "scored_components_available": sum(1 for v in scored.values() if v), "scored_components_total": len(scored),
+            "missing_scored_components": sorted(c for c, v in scored.items() if not v),
+        })
+    return out
+
+
+def ensure_set(cur, review_set: str = REVIEW_SET_ID, anchors: tuple[str, ...] | None = None) -> bool:
+    """Builds and freezes the set once (idempotent). Returns True if it created it. A set that already
+    exists is never changed, so the earlier review and any saved marks are untouched."""
     cur.execute("SELECT count(*) FROM personal.ranking_review_items WHERE review_set=%s", (review_set,))
     if cur.fetchone()[0]:
         return False
+    anchors = tuple(anchors or SET_ANCHORS.get(review_set, DEFAULT_ANCHORS))
+    verify_anchors(cur, anchors)
     for anchor in anchors:
         cmp = compare_rankings(cur, anchor, top_n=5)
         live_list = cmp["current_top"]                                            # live top five, all eligible films
@@ -126,8 +168,10 @@ def blind_payload(cur, review_set: str = REVIEW_SET_ID) -> dict:
                        "label": labels.get(item_id, {}).get("label"), "note": labels.get(item_id, {}).get("note"),
                        "locked": revealed} for item_id, cand, order, _ in items],
         })
-    order_of = {a: i for i, a in enumerate(DEFAULT_ANCHORS)}
-    anchors.sort(key=lambda a: order_of.get(a["anchor"]["tconst"], 99))
+    first_item = {}
+    for item_id, anchor, *_ in rows:
+        first_item.setdefault(anchor, item_id)
+    anchors.sort(key=lambda a: first_item[a["anchor"]["tconst"]])                  # creation order of the set
     return {"review_set": review_set, "started": True, "anchors": anchors,
             "labels": [{"value": k, "text": LABEL_TEXT[k]} for k in LABELS]}
 

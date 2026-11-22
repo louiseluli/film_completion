@@ -275,7 +275,7 @@ def api_blind_start(body: BlindStartIn | None = None):
     with get_conn() as conn:
         cur = conn.cursor()
         try:
-            br.ensure_set(cur, review_set, tuple(body.anchors or br.DEFAULT_ANCHORS))
+            br.ensure_set(cur, review_set, tuple(body.anchors) if body.anchors else None)
         except (LookupError, ValueError) as e:
             raise HTTPException(400, str(e))
         conn.commit()

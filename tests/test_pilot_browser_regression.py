@@ -351,7 +351,8 @@ class TestInertRenderingOfSourcedText:
         page.click('input[name="pool-status"][value="all"]')
         page.check("#include-unreleased-box")
         page.click("#show-recs")
-        page.wait_for_timeout(800)
+        page.wait_for_function("document.querySelector('#anchors') && document.querySelector('#anchors').innerText.includes('XSS Fixture')",
+                               timeout=15000)
 
         rendered_text = page.text_content("#anchors")
         assert "XSS Fixture" in rendered_text
@@ -1167,6 +1168,18 @@ class TestBlindReviewUI:
         page.wait_for_selector("#blind-review-body .br-reveal .obs-item")
         assert "Surfaced by:" in page.inner_text("#blind-review-body")
         assert page.page_errors == []
+
+    def test_the_second_review_has_its_own_link_and_is_independent_of_the_first(self, page, blind_build):
+        conn, cur = blind_build
+        assert page.locator("#blind-banner-link-2").get_attribute("href") == "#blind-review-2"
+        page.evaluate("startBlindReview(%s)" % ('{review_set: "%s", anchors: ["%s"]}' % (self.SET, self.ANCHOR_T)))
+        page.wait_for_selector("#blind-review-body .br-item")
+        assert page.locator("#blind-which").inner_text() == "Showing a custom review set."
+        page.locator(".br-item").first.get_by_role("button", name="Maybe").click()
+        page.wait_for_function("document.querySelector('.br-progress').innerText.startsWith('1 of')")
+        # the built-in Review 2 id is a different set: nothing carried over from the one just marked
+        assert page.evaluate("BLIND_SET_2") == "blind-2026-11-b"
+        assert page.evaluate("BR.opts.review_set") == self.SET
 
 
 def _in_view(pg, selector):

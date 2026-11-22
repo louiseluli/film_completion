@@ -235,3 +235,63 @@ class TestBlindReview:
             br.save_label(blind_set, br.blind_payload(blind_set, SET)["anchors"][0]["items"][0]["item_id"], "love_it")
         with pytest.raises(LookupError):
             br.save_label(blind_set, -1, "maybe")
+
+
+@requires_pg
+class TestSecondSetAndAnchorVerification:
+    SET_B = "pytest-blind-b"
+
+    def test_anchor_verification_reports_the_exact_entry_watch_status_and_coverage(self, seeded_build):
+        info = br.verify_anchors(seeded_build, (ANCHOR, FULL))
+        a = next(x for x in info if x["tconst"] == ANCHOR)
+        assert a["primary_title"] == "Fixture Feature One" and a["start_year"] == 1985 and a["title_type"] == "movie"
+        assert a["watched"] is False and a["directors"] == ["Fixture Director One"]
+        assert a["scored_components_total"] == 11 and a["scored_components_available"] == 4
+        assert "enrichment_keyword_vector" not in a["missing_scored_components"] and "mood_content_vector" in a["missing_scored_components"]
+
+    def test_a_tv_or_unknown_anchor_is_refused_before_any_set_is_built(self, seeded_build, pg_conn):
+        cur = seeded_build
+        cur.execute("INSERT INTO core.titles (tconst, title_type, primary_title, original_title, is_adult, start_year, snapshot_id) "
+                    "VALUES ('tt9000951', 'tvSeries', 'Mediatest Anchor Series', 'x', false, 2000, 'fixture-snapshot')")
+        pg_conn.commit()
+        try:
+            with pytest.raises(br.BlindReviewError):
+                br.ensure_set(cur, self.SET_B, ("tt9000951",))
+            with pytest.raises(LookupError):
+                br.ensure_set(cur, self.SET_B, ("tt0000000",))
+            cur.execute("SELECT count(*) FROM personal.ranking_review_items WHERE review_set=%s", (self.SET_B,))
+            assert cur.fetchone()[0] == 0
+        finally:
+            pg_conn.rollback()
+            cur.execute("DELETE FROM core.titles WHERE tconst='tt9000951'")
+            pg_conn.commit()
+
+    def test_a_second_set_is_separate_and_leaves_the_first_sets_marks_alone(self, blind_set, pg_conn):
+        cur = blind_set
+        first = br.blind_payload(cur, SET)["anchors"][0]["items"]
+        br.save_label(cur, first[0]["item_id"], "good_match", note="keep me")
+        pg_conn.commit()
+        try:
+            assert br.ensure_set(cur, self.SET_B, (ANCHOR,)) is True
+            pg_conn.commit()
+            assert br.ensure_set(cur, SET, (ANCHOR,)) is False                    # the original is never rebuilt
+            again = br.blind_payload(cur, SET)["anchors"][0]["items"]
+            assert [i["item_id"] for i in again] == [i["item_id"] for i in first]
+            assert next(i for i in again if i["item_id"] == first[0]["item_id"])["label"] == "good_match"
+            b = br.blind_payload(cur, self.SET_B)
+            assert b["review_set"] == self.SET_B and all(i["label"] is None for i in b["anchors"][0]["items"])
+            assert {i["item_id"] for i in b["anchors"][0]["items"]}.isdisjoint({i["item_id"] for i in first})
+            # marking in B does not change A's progress
+            br.save_label(cur, b["anchors"][0]["items"][0]["item_id"], "poor_match")
+            pg_conn.commit()
+            assert br.blind_payload(cur, SET)["anchors"][0]["rated"] == 1
+        finally:
+            pg_conn.rollback()
+            cur.execute("DELETE FROM personal.ranking_review_labels WHERE item_id IN "
+                        "(SELECT item_id FROM personal.ranking_review_items WHERE review_set=%s)", (self.SET_B,))
+            cur.execute("DELETE FROM personal.ranking_review_items WHERE review_set=%s", (self.SET_B,))
+            pg_conn.commit()
+
+    def test_the_real_second_set_names_the_intended_titles(self):
+        assert br.ANCHORS_2 == ("tt0042593", "tt0025478", "tt0090094") and br.SET_ANCHORS[br.REVIEW_SET_2] == br.ANCHORS_2
+        assert br.SET_ANCHORS[br.REVIEW_SET_ID] == br.DEFAULT_ANCHORS

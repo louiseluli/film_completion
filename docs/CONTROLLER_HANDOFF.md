@@ -4,7 +4,7 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-11-23. **§23 is the CURRENT checkpoint** (navigable discovery, minimum-evidence
+Last updated: 2026-11-23. **§24 is the CURRENT checkpoint** (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
 comparison, blind ranking review); §22 (pool/copy clarity, first comparison) and §21 (Films/TV view, expand-all, closed) and §20 (audit completion, identity review, review set) and §19 remain accurate where §21
 doesn't say otherwise. Sections
 §3, §4 and §9 below are frozen August snapshots and are stale wherever they
@@ -4808,3 +4808,60 @@ Louise's review is the next input. **No scoring change is recommended until labe
 the outcomes are empty. Remaining items from §22.3: if the labels favour the content ranking, a minimum
 number of families (the stricter rule) is the first thing to test; if they favour the live ranking, the
 metadata weights are fine. Open the pilot (§20.1) → **Blind ranking review** (banner at the top).
+
+---
+
+## 24. Identity-queue navigation fix and the second blind review — 2026-11-23 (CURRENT)
+
+Live scoring, the feature build, Cinemorgue, Batch 13, unwatched imports and activation are untouched. No push.
+
+### 24.1 "Open film" / "Open actor page" (`RUNTIME CONFIRMED`)
+
+- **Cause.** Not a failed click: `/api/title/{tconst}` and `/api/person/{nconst}` answered 200 and the panel was created,
+  but film and actor panels are inserted into `#standalone-films` near the bottom of a very long page (≈ y 8,500 vs the
+  identity queue at ≈ y 870 in the reproduction) and nothing moved the viewport, so it looked like nothing happened.
+  Reproduced with the real button on a real card (panel exists, "in view: False"). The same defect affected clicking a
+  title in Find, in recommendations, in discovery results and in actor filmographies — they share these two functions.
+- **Fix.** Every user-initiated open scrolls the panel to the top of the window and briefly outlines it; reopening a view
+  that is already open reuses it (no duplicate); the silent refresh after a reconcile does not scroll. Both functions
+  return `{ok, error}`; the card and decision rows say "Opened … scrolled to it" or show an inline
+  "Could not open …: reason" next to the button (the panel also shows its own error with Retry). Panels get room below so
+  they can reach the top of the window.
+- **Decided cases stay reachable.** Reconciling a confirmed mention removes it from the unresolved queue, so after a reload
+  a case you had confirmed (e.g. *Jumpin' Jack Flash*) was no longer on screen. The identity queue now begins with **Your
+  decisions** (`GET /api/identity-review/decisions`): each standing decision with Open film, Open actor page and Undo.
+- **Verification.** Real data: from the *Jumpin' Jack Flash* decision row, **Open film** → panel "Jumpin' Jack Flash (1986)",
+  `data-view film:tt0091306`, scrolled into view; **Open actor page** → "Jeroen Krabbé (1944)", `actor:nm0469103`, in view;
+  Find → "Time Bandits (1981)" opens at the top of the window; spoilers stayed hidden (Reveal button present, no death
+  text); `personal.identity_corrections` stayed at **264 rows** (your 10 confirmations — Krabbe, Kosugi, Estevez,
+  Auberjonois, Zellweger, Raekwon, Blades, Kelly, Gerard, Jasmin — are intact). Tests (`TestPanelNavigation`) drive the real
+  buttons, the failure path, the decisions list and Find, and **time out on the pre-fix page**.
+
+### 24.2 Blind Review 2 (`blind-2026-11-b`)
+
+Anchors, verified from the data before the set was built (`pilot.blind_review.verify_anchors` refuses a non-film or unknown anchor):
+
+| Anchor | IMDb entry | Watched | Stored / scored components |
+|---|---|---|---|
+| *In a Lonely Place* `tt0042593` | 1950 movie, 94 min, Nicholas Ray, Drama/Film-Noir/Mystery | yes | 12/17 · 10/11 (no themes) |
+| *Maskerade* → `tt0025478` | 1934 movie, 90 min, Willi Forst, Comedy/Romance; primary title **Masquerade in Vienna**, original title **Maskerade** | yes | 9/17 · 8/11 (no keywords, themes, DoesTheDogDie) |
+| *The Stuff* `tt0090094` | 1985 movie, 87 min, Larry Cohen, Comedy/Horror/Sci-Fi | yes | 13/17 · 11/11 |
+
+"Maskerade" is the only catalog title with that original title; the similarly named *A Christmas Masquerade* (2022) and
+*Midnight Masquerade* (2014) are different films and were not used. Same pool and rule as Review 1: the 231 eligible
+unwatched Films (233 − Gods Unknown/Canceled − Sugar Bandits/Planned), plot + at least one other family; 2 candidates fail
+the rule for each anchor. The frozen set has 16 items (6 / 5 / 5; where the two lists share a title it is shown once),
+shuffled, no ranks/reasons/provenance in the payload. Link: **`http://127.0.0.1:8100/#blind-review-2`** (also a banner
+and "Start / continue Review 2"). **Review 1 (`blind-2026-11`) is unchanged: 18 items, 0 labels, nothing revealed.**
+The sets are independent (own items, labels, reveal and outcomes).
+
+For these anchors the live and content top fives overlap a little more than in Review 1 (scoring effect: 0 / 1 / 2 of 5
+shared), so this set should show whether agreement tracks coverage.
+
+**Do not read `docs/RANKING_CONTENT_COMPARISON.md` before finishing Review 1** — it lists both top fives for those
+anchors and would unblind them. No document has been written for Review 2's anchors.
+
+### 24.3 Remaining
+
+Marks for Review 1 and 2; then `GET /api/review/blind/outcomes?review_set=…` for each. No scoring change is recommended
+before labels exist.
