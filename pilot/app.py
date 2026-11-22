@@ -204,7 +204,9 @@ def title_display(cur, tconst: str) -> dict:
 
 @app.get("/")
 def index():
-    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+    # no-cache = the browser must revalidate (cheap, ETag-based) on every load, so a tab can never keep
+    # running an older copy of the page after the app is updated (a stale tab made fixed buttons look dead)
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"), headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/media/counts")
