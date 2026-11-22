@@ -549,3 +549,94 @@ class TestFilmDeathDetailReadsCurrentEvidence:
             cur.execute("UPDATE cinemorgue.title_snapshot_attempts SET coverage_state='not_attempted' WHERE tconst='tt9000003'")
             conn.commit()
             conn.close()
+
+
+@requires_browser
+class TestIdentityQueue:
+    """The cohort-wide identity queue, driven the way a person drives it:
+    load it, read the excerpts and candidate evidence, then confirm, undo,
+    defer and correct -- with every edit checked in the TEST database."""
+
+    def _rows(self, cur):
+        from tests.test_pilot_identity_queue import NAME
+        cur.execute("SELECT action, resolution, nconst, supersedes_correction_id FROM personal.identity_corrections "
+                    "WHERE mentioned_name=%s ORDER BY correction_id", (NAME,))
+        return cur.fetchall()
+
+    def test_confirm_undo_defer_and_correct_with_visible_state_and_durable_rows(self, browser_pilot):
+        from tests.test_pilot_identity_queue import NAME, PERSON, cleanup_queue_case, seed_queue_case
+        base_url, browser = browser_pilot
+        conn = psycopg2.connect(os.environ[TEST_DATABASE_ENV_VAR])
+        ids = seed_queue_case(conn)
+        cur = conn.cursor()
+        # A real, already-catalogued person to "correct" to (looked up in the pinned snapshot).
+        cur.execute("INSERT INTO core.persons (nconst, primary_name, birth_year, snapshot_id) "
+                    "VALUES ('nm0000001', 'Fred Astaire', 1899, 'fixture-snapshot') ON CONFLICT DO NOTHING")
+        conn.commit()
+        pg = browser.new_page(viewport={"width": 1280, "height": 1400})
+        errors = []
+        pg.on("pageerror", lambda exc: errors.append(str(exc)))
+        try:
+            pg.goto(base_url + "/", wait_until="networkidle")
+            pg.click("#identity-queue-btn")
+            pg.wait_for_selector(".iq-case")
+            card = pg.locator(".iq-case", has_text=NAME)
+            text = card.inner_text()
+            # excerpts and candidate evidence are on the card
+            assert "Fixture Feature Two" in text and "Test Role" in text
+            assert "Film page:" in text and "Shot by a stranger" in text
+            assert PERSON in text and "born 1950" in text and "credited as actor/actress on IMDb" in text
+            summary = pg.inner_text("#identity-queue-results")
+            assert "unresolved mentions" in summary and "all classified" in summary
+
+            # Confirm the candidate
+            card.get_by_role("button", name="Confirm " + NAME).click()
+            pg.wait_for_selector(f".iq-case:has-text('confirmed {PERSON}')")
+            assert self._rows(cur) == [("create", "confirmed", PERSON, None)]
+
+            # Undo it
+            pg.locator(".iq-case", has_text=NAME).get_by_role("button", name="Undo").click()
+            pg.wait_for_selector(".iq-case:has-text('Decision undone')")
+            assert "Your decision" not in pg.locator(".iq-case", has_text=NAME).inner_text()
+            conn.commit()
+            assert [r[0] for r in self._rows(cur)] == ["create", "undo"]
+
+            # Defer with a note
+            card = pg.locator(".iq-case", has_text=NAME)
+            card.locator("input[id^=iq-note-]").fill("cannot tell")
+            card.get_by_role("button", name="Defer").click()
+            pg.wait_for_selector(".iq-case:has-text('deferred')")
+            assert "cannot tell" in pg.locator(".iq-case", has_text=NAME).inner_text()
+            conn.commit()
+            assert self._rows(cur)[-1][:2] == ("create", "left_unresolved")
+
+            # Correct: look up another IMDb id (real pinned snapshot), then confirm it
+            card = pg.locator(".iq-case", has_text=NAME)
+            card.locator("input[id^=iq-nconst-]").fill("nm0000001")
+            card.get_by_role("button", name="Look up").click()
+            pg.wait_for_selector(".iq-case:has-text('Confirm this person')")
+            assert "Fred Astaire" in pg.locator(".iq-case", has_text=NAME).inner_text()
+            pg.locator(".iq-case", has_text=NAME).get_by_role("button", name="Confirm this person").click()
+            pg.wait_for_selector(".iq-case:has-text('confirmed nm0000001')")
+            conn.commit()
+            last = self._rows(cur)[-1]
+            assert last[:3] == ("edit", "confirmed", "nm0000001") and last[3] is not None   # supersedes the deferral
+
+            # A malformed id is refused client-side, nothing is written
+            before = len(self._rows(cur))
+            card = pg.locator(".iq-case", has_text=NAME)
+            card.locator("input[id^=iq-nconst-]").fill("not-an-id")
+            card.get_by_role("button", name="Look up").click()
+            pg.wait_for_selector(".iq-case:has-text('Enter an IMDb person id')")
+            conn.commit()
+            assert len(self._rows(cur)) == before
+            assert errors == []
+        finally:
+            pg.close()
+            conn.rollback()
+            cur.execute("DELETE FROM personal.identity_corrections WHERE mentioned_name=%s", (NAME,))
+            conn.commit()
+            cleanup_queue_case(conn, ids)
+            cur.execute("DELETE FROM core.persons WHERE nconst='nm0000001'")
+            conn.commit()
+            conn.close()

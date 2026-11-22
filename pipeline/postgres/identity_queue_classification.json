@@ -1,0 +1,144 @@
+{
+  "run_date": "2026-11-22",
+  "pinned_imdb_snapshot": "2026-09-17",
+  "summary": {
+    "total": 1194,
+    "counts_by_tier": {
+      "actionable_corroborated": 8,
+      "actionable_unique_plausible": 256,
+      "candidate_age_unverifiable": 382,
+      "multiple_plausible_candidates": 230,
+      "no_plausible_candidate": 41,
+      "no_name_candidate": 239,
+      "ambiguous_character_attribution": 20,
+      "reviewed_confirmed": 0,
+      "reviewed_left_unresolved": 18
+    }
+  },
+  "shown_cases": [
+    {
+      "mention_id": 46850,
+      "tconst": "tt0091306",
+      "primary_title": "Jumpin' Jack Flash",
+      "start_year": 1986,
+      "mentioned_name": "Jeroen Krabbe",
+      "character_name": "Mark Van Meter",
+      "tier": "actionable_corroborated",
+      "candidate_nconsts": [
+        "nm0469103"
+      ]
+    },
+    {
+      "mention_id": 46181,
+      "tconst": "tt0096945",
+      "primary_title": "Blind Fury",
+      "start_year": 1989,
+      "mentioned_name": "Sh\u00f4 Kosugi",
+      "character_name": "The Assassin",
+      "tier": "actionable_corroborated",
+      "candidate_nconsts": [
+        "nm0467563"
+      ]
+    },
+    {
+      "mention_id": 47155,
+      "tconst": "tt0101309",
+      "primary_title": "Alligator II: The Mutation",
+      "start_year": 1991,
+      "mentioned_name": "Ramon Estevez",
+      "character_name": "Pedro",
+      "tier": "actionable_corroborated",
+      "candidate_nconsts": [
+        "nm0002066"
+      ]
+    },
+    {
+      "mention_id": 46860,
+      "tconst": "tt0247638",
+      "primary_title": "The Princess Diaries",
+      "start_year": 2001,
+      "mentioned_name": "Rene Auberjonois",
+      "character_name": null,
+      "tier": "actionable_corroborated",
+      "candidate_nconsts": [
+        "nm0041281"
+      ]
+    },
+    {
+      "mention_id": 46785,
+      "tconst": "tt0283139",
+      "primary_title": "White Oleander",
+      "start_year": 2002,
+      "mentioned_name": "Renee Zellweger",
+      "character_name": null,
+      "tier": "actionable_corroborated",
+      "candidate_nconsts": [
+        "nm0000250"
+      ]
+    },
+    {
+      "mention_id": 48360,
+      "tconst": "tt0306047",
+      "primary_title": "Scary Movie 3",
+      "start_year": 2003,
+      "mentioned_name": "Raekwon",
+      "character_name": null,
+      "tier": "actionable_corroborated",
+      "candidate_nconsts": [
+        "nm0706095"
+      ]
+    },
+    {
+      "mention_id": 48469,
+      "tconst": "tt1599348",
+      "primary_title": "Safe House",
+      "start_year": 2012,
+      "mentioned_name": "Ruben Blades",
+      "character_name": "Carlos Villar",
+      "tier": "actionable_corroborated",
+      "candidate_nconsts": [
+        "nm0001952",
+        "nm13435321"
+      ]
+    },
+    {
+      "mention_id": 47302,
+      "tconst": "tt8008948",
+      "primary_title": "Den of Thieves: Pantera",
+      "start_year": 2025,
+      "mentioned_name": "Dino Kelly",
+      "character_name": "Marco",
+      "tier": "actionable_corroborated",
+      "candidate_nconsts": [
+        "nm7610492"
+      ]
+    },
+    {
+      "mention_id": 48168,
+      "tconst": "tt0049833",
+      "primary_title": "The Ten Commandments",
+      "start_year": 1956,
+      "mentioned_name": "Hal Gerard",
+      "character_name": "Hebrew at Golden Calf",
+      "tier": "actionable_unique_plausible",
+      "candidate_nconsts": [
+        "nm0313955"
+      ]
+    },
+    {
+      "mention_id": 47904,
+      "tconst": "tt0054215",
+      "primary_title": "Psycho",
+      "start_year": 1960,
+      "mentioned_name": "Paul Jasmin",
+      "character_name": "Norma Bates",
+      "tier": "actionable_unique_plausible",
+      "candidate_nconsts": [
+        "nm0419220",
+        "nm6520335",
+        "nm8984778"
+      ]
+    }
+  ],
+  "note": "Recomputable read-only classification of every unresolved watched-cohort mention (pilot/identity_queue.py). Not a source of truth -- rerun for current state."
+}

@@ -125,6 +125,18 @@
 </div>
 
 <div class="section">
+  <h2>Identity queue</h2>
+  <div class="pool-note">Cinemorgue names a person on a film page but not which IMDb person it is. Every unresolved mention in the
+    watched cohort is classified below into exactly one tier, and the most actionable cases are shown with the Cinemorgue
+    excerpts and the IMDb evidence for each candidate. Nothing is decided automatically: <strong>Confirm</strong> records your
+    decision (a person already in the catalog, or imported from the pinned IMDb snapshot first), <strong>Correct</strong> lets you
+    enter a different IMDb id, <strong>Defer</strong> records "reviewed, no identifiable match", and <strong>Undo</strong> reverses
+    a decision. A confirmed identity does not change a film's death evidence until that film is reconciled.</div>
+  <button class="secondary" id="identity-queue-btn">Load identity queue</button>
+  <div id="identity-queue-results" style="margin-top:10px"></div>
+</div>
+
+<div class="section">
   <h2>Add a watch entry</h2>
   <div class="pool-note">Accepts an IMDb URL or a bare tconst (e.g. tt1234567). Resolves and shows the film first -- nothing is saved until you confirm. A new, not-yet-catalogued title is imported from the pinned IMDb snapshot if possible; if it genuinely isn't in that snapshot, it's queued for the next refresh instead of being saved as a guess. This never touches CSV-imported history and supports rewatches (adding an already-watched title again records a new session).</div>
   <div class="find-film">
@@ -1828,6 +1840,146 @@ async function renderCohortProgress() {
 }
 
 document.getElementById('cohort-progress-btn').addEventListener('click', renderCohortProgress);
+
+// ---------------------------------------------------------------------
+// Identity queue: cohort-wide view of unresolved Cinemorgue actor mentions
+// ---------------------------------------------------------------------
+const IQ_TIER_LABELS = {
+  actionable_corroborated: 'Actionable -- corroborated by Wikidata cast',
+  actionable_unique_plausible: 'Actionable -- one plausible actor',
+  candidate_age_unverifiable: 'One candidate, birth year unknown',
+  multiple_plausible_candidates: 'Several plausible namesakes',
+  no_plausible_candidate: 'Namesakes, none plausible',
+  no_name_candidate: 'No person of that name in IMDb',
+  ambiguous_character_attribution: 'Several characters in one claim',
+  reviewed_confirmed: 'Confirmed by you',
+  reviewed_left_unresolved: 'Deferred by you',
+};
+const iqCases = new Map();
+
+function iqPostJson(url, body) {
+  return fetchJson(url, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {}) });
+}
+
+function renderIqCandidate(c) {
+  const a = c.assessment || {reasons: []};
+  const href = safeHref('https://www.imdb.com/name/' + encodeURIComponent(c.nconst) + '/');
+  const idHtml = href ? `<a href="${escHtml(href)}" target="_blank" rel="noopener" style="color:var(--accent)">${escHtml(c.nconst)}</a>` : escHtml(c.nconst);
+  const life = c.birth_year ? `born ${c.birth_year}` + (c.death_year ? `, died ${c.death_year}` : '') : 'no birth year on IMDb';
+  const known = (c.known_for || []).map(k => escHtml(k.title || k.tconst)).join('; ') || 'none listed';
+  return `<div class="iq-candidate" data-nconst="${escHtml(c.nconst)}"><strong>${escHtml(c.primary_name)}</strong> ${idHtml} `
+    + `<span class="tag">${escHtml(life)}</span> <span class="tag">${escHtml((c.professions || []).join(', ') || 'no professions')}</span>`
+    + (c.corroborated_by_wikidata ? ' <span class="tag src-wikidata">also in this film\'s Wikidata cast</span>' : '')
+    + (c.actor_page_links_this_imdb_id ? ' <span class="tag">Cinemorgue actor page links this IMDb id</span>' : '')
+    + (a.plausible ? '' : ' <span class="badge conflict">not plausible</span>')
+    + `<div class="meta">Known for: ${known}</div>`
+    + `<div class="meta">${a.reasons.map(escHtml).join(' &middot; ')}</div>`
+    + (a.plausible ? `<button class="iq-act" data-action="confirm" data-mention="${c.__mention}" data-nconst="${escHtml(c.nconst)}" `
+        + `data-import="${c.already_in_core_persons ? '0' : '1'}">Confirm ${escHtml(c.primary_name)}</button>` : '')
+    + `</div>`;
+}
+
+function renderIqCase(c) {
+  const m = c.mention_id;
+  c.candidates.forEach(x => { x.__mention = m; });
+  const cur = c.current_correction;
+  let decision = '';
+  if (cur) {
+    decision = `<div class="iq-decision obs-item"><strong>Your decision:</strong> `
+      + (cur.resolution === 'confirmed' ? `confirmed ${escHtml(cur.nconst)}` : 'deferred (reviewed, left unresolved)')
+      + (cur.note ? ` -- ${escHtml(cur.note)}` : '')
+      + ` <button class="secondary iq-act" data-action="undo" data-mention="${m}" data-correction="${cur.correction_id}">Undo</button></div>`;
+  }
+  const supersedes = cur ? cur.correction_id : '';
+  return `<div class="obs-item iq-case" id="iq-case-${m}" data-mention="${m}" data-supersedes="${supersedes}">`
+    + `<div class="obs-head"><span><strong>${escHtml(c.primary_title)}</strong>${c.start_year ? ' (' + c.start_year + ')' : ''} &mdash; `
+    + `Cinemorgue names <strong>${escHtml(c.mentioned_name)}</strong>${c.character_name ? ' as ' + escHtml(c.character_name) : ''}</span>`
+    + `<span class="tag">${escHtml(IQ_TIER_LABELS[c.tier] || c.tier)}</span></div>`
+    + `<div class="meta">${escHtml(c.reason)}</div>`
+    + (c.film_page_excerpt ? `<div class="meta iq-excerpt" style="white-space:pre-wrap">Film page: ${escHtml(c.film_page_excerpt)}</div>` : '')
+    + (c.actor_page_excerpt ? `<div class="meta iq-excerpt" style="white-space:pre-wrap">Actor page: ${escHtml(c.actor_page_excerpt)}</div>` : '')
+    + c.candidates.map(renderIqCandidate).join('')
+    + decision
+    + `<div class="row" style="margin-top:6px">`
+    + `<input type="text" id="iq-nconst-${m}" placeholder="Correct: another IMDb id, e.g. nm0000001" style="width:230px">`
+    + `<button class="secondary iq-act" data-action="lookup" data-mention="${m}">Look up</button>`
+    + `<input type="text" id="iq-note-${m}" placeholder="Note (optional)">`
+    + `<button class="secondary iq-act" data-action="defer" data-mention="${m}">Defer</button></div>`
+    + `<div id="iq-lookup-${m}"></div><div class="meta" id="iq-msg-${m}"></div></div>`;
+}
+
+async function loadIdentityQueue() {
+  const el = document.getElementById('identity-queue-results');
+  el.innerHTML = '<div class="loading">Classifying every unresolved mention...</div>';
+  let d;
+  try {
+    d = await fetchJson('/api/identity-review/queue?limit=10');
+  } catch (e) {
+    el.innerHTML = `<div class="death-box">Could not load the identity queue: ${escHtml(e.message)} `
+      + `<button class="secondary" onclick="loadIdentityQueue()">Retry</button></div>`;
+    return;
+  }
+  iqCases.clear();
+  d.cases.forEach(c => iqCases.set(c.mention_id, c));
+  const chips = Object.entries(d.summary.counts_by_tier)
+    .map(([t, n]) => `<span class="tag">${escHtml(IQ_TIER_LABELS[t] || t)}: ${n}</span>`).join(' ');
+  el.innerHTML = `<div class="pool-note"><strong>${d.summary.total} unresolved mentions</strong> in the watched cohort, all classified.</div>`
+    + `<div style="margin-bottom:8px">${chips}</div>`
+    + `<div class="pool-note">Showing ${d.cases.length} actionable cases (corroborated first, at most one per film).</div>`
+    + `<div class="obs-list" id="iq-cases">${d.cases.map(renderIqCase).join('') || '<div class="meta">No actionable cases.</div>'}</div>`;
+}
+
+async function iqRefreshCase(mentionId) {
+  const c = iqCases.get(mentionId);
+  const ctx = await fetchJson(`/api/identity-review/mention/${mentionId}`);
+  c.current_correction = ctx.current_correction;
+  const node = document.getElementById(`iq-case-${mentionId}`);
+  if (node) node.outerHTML = renderIqCase(c);
+}
+
+async function iqHandleAction(btn) {
+  const action = btn.dataset.action, m = Number(btn.dataset.mention);
+  const caseEl = document.getElementById(`iq-case-${m}`);
+  const msgEl = document.getElementById(`iq-msg-${m}`);
+  const supersedes = caseEl && caseEl.dataset.supersedes ? Number(caseEl.dataset.supersedes) : null;
+  const note = (document.getElementById(`iq-note-${m}`) || {}).value || null;
+  const say = (t) => { if (msgEl) msgEl.textContent = t; };
+  try {
+    if (action === 'confirm' || action === 'confirm-lookup') {
+      const path = btn.dataset.import === '1' ? 'import-and-confirm' : 'confirm';
+      await iqPostJson(`/api/identity-review/mention/${m}/${path}`, {nconst: btn.dataset.nconst, note, supersedes_correction_id: supersedes});
+    } else if (action === 'defer') {
+      await iqPostJson(`/api/identity-review/mention/${m}/leave-unresolved`, {note, supersedes_correction_id: supersedes});
+    } else if (action === 'undo') {
+      await iqPostJson(`/api/identity-review/correction/${btn.dataset.correction}/undo`);
+    } else if (action === 'lookup') {
+      const nconst = (document.getElementById(`iq-nconst-${m}`).value || '').trim();
+      const out = document.getElementById(`iq-lookup-${m}`);
+      if (!/^nm\d+$/.test(nconst)) { say('Enter an IMDb person id like nm0000001.'); return; }
+      const p = await fetchJson(`/api/identity-review/imdb-person/${encodeURIComponent(nconst)}`);
+      out.innerHTML = `<div class="obs-item"><strong>${escHtml(p.primary_name)}</strong> ${escHtml(p.nconst)} `
+        + `<span class="tag">${p.birth_year ? 'born ' + p.birth_year : 'no birth year'}</span> `
+        + `<span class="tag">${escHtml((p.professions || []).join(', ') || 'no professions')}</span> `
+        + `<button class="iq-act" data-action="confirm-lookup" data-mention="${m}" data-nconst="${escHtml(p.nconst)}" `
+        + `data-import="${p.already_in_core_persons ? '0' : '1'}">Confirm this person</button></div>`;
+      say('');
+      return;
+    }
+  } catch (e) {
+    say(e.message);
+    return;
+  }
+  await iqRefreshCase(m);
+  const after = document.getElementById(`iq-msg-${m}`);
+  if (after) after.textContent = action === 'undo' ? 'Decision undone.' : 'Saved.';
+}
+
+document.getElementById('identity-queue-btn').addEventListener('click', loadIdentityQueue);
+document.getElementById('identity-queue-results').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button.iq-act');
+  if (btn) iqHandleAction(btn);
+});
+
 
 loadShortlist();
 </script>

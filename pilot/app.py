@@ -32,6 +32,7 @@ from pilot.character_evidence import (
 )
 from pilot.characteristic_search import CharacteristicSearchError, SOURCED_SUBTYPES, search_titles
 from pilot.effective_outcome import effective_outcome_for_pair
+from pilot.identity_queue import build_identity_queue
 from pilot.identity_review import (
     IdentityReviewError,
     apply_reconciliation,
@@ -656,6 +657,22 @@ def api_title_field_detail(tconst: str):
         if not result["found"]:
             raise HTTPException(404, f"Unknown tconst {tconst}")
         return result
+
+
+@app.get("/api/identity-review/queue")
+def api_identity_review_queue_all(limit: int = 10):
+    """Cohort-wide identity review queue: every unresolved watched-cohort
+    mention classified into exactly one tier (summary), plus the `limit`
+    most actionable cases with excerpts and candidate evidence. Read-only
+    -- decisions go through the per-mention confirm / leave-unresolved /
+    undo endpoints below."""
+    limit = max(1, min(limit, 25))
+    with get_conn() as conn:
+        cur = conn.cursor()
+        return build_identity_queue(
+            cur, lambda name: search_pinned_name_basics(PINNED_NAME_BASICS_PATH, PINNED_NAME_BASICS_INDEX_PATH, name),
+            limit=limit,
+        )
 
 
 @app.get("/api/title/{tconst}/identity-review")
