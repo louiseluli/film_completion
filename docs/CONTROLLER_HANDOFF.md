@@ -4,8 +4,8 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-11-22. **§21 is the CURRENT checkpoint** (Films/TV media view, expand-all
-details); §20 (audit completion, identity review, review set) and §19 remain accurate where §21
+Last updated: 2026-11-22. **§22 is the CURRENT checkpoint** (pool/copy clarity + read-only content
+comparison); §21 (Films/TV view, expand-all, closed) and §20 (audit completion, identity review, review set) and §19 remain accurate where §21
 doesn't say otherwise. Sections
 §3, §4 and §9 below are frozen August snapshots and are stale wherever they
 disagree with §19; the live DB and `git log` are always the final word.
@@ -4694,3 +4694,58 @@ remain as in §20.5. Discovery examples now follow the view (all / unwatched / w
 
 The earlier "435 unassessed" was 430 films + 5 TV titles. Restart any running pilot to pick up this
 code (§20.1).
+
+---
+
+## 22. Pool arithmetic, copy fixes and the content-comparison report — 2026-11-22 (CURRENT)
+
+§21 (Films/TV view, Expand all) is closed as complete. This pass: two clarity fixes and a read-only
+ranking comparison. Nothing pushed; scoring, the feature build, the Cinemorgue audit untouched;
+Batch 13 and unwatched imports remain paused.
+
+### 22.1 Why 233 unwatched films become 231 candidates (`RUNTIME/LIVE DATA CONFIRMED`)
+
+Checked in the data, not inferred from the default setting: of the 233 unwatched films, exactly two
+have a stored TMDB `release_status` other than Released — *Sugar Bandits* (`tt1667308`, Planned) and
+*Gods Unknown* (`tt32094399`, Canceled) — and they are the only difference. `candidate_pool()` in
+`pilot/recommendation_service.py` is now the single definition of "eligible candidates"; it reads
+each exclusion and its reason from `enrichment.tmdb_detail` at request time and returns a breakdown
+(`candidate_pool_breakdown`) that the page shows above every anchor's results, e.g. "233 unwatched
+films are in the catalog; 2 are left out because TMDB reports their release status as Planned or
+Canceled: … That leaves 231 eligible candidates." Same arithmetic for the other pools: watched
+2,341 → 2,341; all 2,574 → 2,572; with "Include Planned/Canceled" nothing is excluded.
+
+### 22.2 Copy
+
+- **Find** now says it searches the selected media view by default and both views only under
+  "Whole catalog" (the old "always searches every title" lines were removed).
+- **17 vs 11**: 17 = feature components the build *stores* per title; 11 = the maximum used for the
+  displayed similarity score (the other 6 — awards, death content, IMDb keyword, IMDb plot, OMDb text,
+  TMDB text vectors — are stored, not scored). A legend under the shortlist says so; shortlist cards
+  read "14 of 17 stored feature components; 11 of 11 used in the similarity score"; recommendation
+  headers read "9 of 11 scored components".
+
+### 22.3 Read-only content comparison
+
+`pilot/content_comparison.py` (+ `GET /api/review/content-comparison/{tconst}`; report:
+`docs/RANKING_CONTENT_COMPARISON.md`, regenerate with `python -m pilot.content_comparison tt0028683
+tt0056277 tt10288566`). Same eligible candidates, pool and engine as the live ranking (a test asserts
+identical order and scores). The content score is the equal-weight average of the signals available
+for the pair: plot (TMDB overview text), genres (IMDb + TMDB/Wikidata), keywords, themes. Output per
+anchor: signal coverage, live top five, content top five, a third list restricted to candidates that
+have every signal the anchor has, and notes on where a result depends on a missing signal.
+
+What it shows for *Camille*, *Night Creatures*, *Another Round* (unwatched Films, 231 candidates):
+
+- The live top five and the content top five **do not overlap at all** for any of the three. The live
+  top five sit at content ranks 14–63 (Camille), 73–225 (Night Creatures), 20–148 (Another Round).
+- Keywords exist for 182 of 231 candidates and themes for only **75**; *Night Creatures* has neither,
+  so its content comparison is plot + genres only, and its live top five rank 73–225 of 231 on that.
+- Content-only averaging is itself fragile: titles with one or two signals top it (*The Last
+  Egyptian* ranks first for Camille on genres alone, one signal; it is live rank 230). Only 71 of
+  231 candidates have every signal Camille has. So the comparison is a diagnostic, not a replacement
+  ranking: it shows the live scores lean on metadata, and that a content ranking needs a rule for
+  thinly-covered titles (e.g. a minimum number of signals) before it could be used.
+
+Tests: `tests/test_pilot_content_comparison.py` (same pool/order/scores as live, signals attributed
+to the right side, thin results flagged, writes nothing) and `TestClarity` in the browser suite.

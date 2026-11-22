@@ -76,6 +76,15 @@ def build_candidate_pool(cur, build_id: str, media: str = FILMS) -> list[dict]:
     )
     coverage_by_t = {t: (n_avail, n_total) for t, n_avail, n_total in cur.fetchall()}
 
+    # Of the stored components, only the similarity components feed the displayed score.
+    from pilot.similarity import SIMILARITY_COMPONENTS
+    cur.execute(
+        "SELECT tconst, count(*) FILTER (WHERE available) FROM features.coverage_masks "
+        "WHERE build_id = %s AND tconst = ANY(%s) AND component = ANY(%s) GROUP BY tconst",
+        (build_id, tconsts, list(SIMILARITY_COMPONENTS)),
+    )
+    scored_by_t = {t: n for t, n in cur.fetchall()}
+
     pool = []
     for tconst, primary_title, start_year, title_type in rows:
         n_avail, n_total = coverage_by_t.get(tconst, (0, 1))
@@ -86,6 +95,7 @@ def build_candidate_pool(cur, build_id: str, media: str = FILMS) -> list[dict]:
             "directors": sorted(directors_by_t.get(tconst, [])),
             "coverage_level": _coverage_level(n_avail, n_total),
             "n_components_available": n_avail, "n_components_total": n_total,
+            "n_scored_available": scored_by_t.get(tconst, 0), "n_scored_total": len(SIMILARITY_COMPONENTS),
         })
     return pool
 
@@ -214,6 +224,20 @@ def _tv_shortlist(pool: list[dict]) -> list[dict]:
     return sorted(pool, key=lambda p: (order.get(p["title_type"], len(order)), p["start_year"] or 0, p["tconst"]))
 
 
+def component_summary(cur, build_id: str) -> dict:
+    """What "17" and "11" mean on the page: how many feature components the build STORES per
+    title, versus how many of them the similarity score actually USES."""
+    from pilot.similarity import COMPONENT_LABELS, SIMILARITY_COMPONENTS
+
+    cur.execute("SELECT DISTINCT component FROM features.coverage_masks WHERE build_id=%s ORDER BY component", (build_id,))
+    stored = [r[0] for r in cur.fetchall()]
+    not_scored = [c for c in stored if c not in SIMILARITY_COMPONENTS]
+    return {
+        "stored": len(stored), "scored": len([c for c in stored if c in SIMILARITY_COMPONENTS]),
+        "stored_not_scored": [c.replace("_", " ") for c in not_scored],
+    }
+
+
 def build_review_shortlist(cur, build_id: str, n: int = 12, media: str = FILMS) -> dict:
     """The pilot's shortlist for the selected media view.
 
@@ -228,7 +252,7 @@ def build_review_shortlist(cur, build_id: str, n: int = 12, media: str = FILMS) 
     if media == TV:
         shortlist = _tv_shortlist(pool)
         return {
-            "media": TV, "shortlist": shortlist, "preselected_tconsts": [],
+            "media": TV, "components": component_summary(cur, build_id), "shortlist": shortlist, "preselected_tconsts": [],
             "preselection_method": "no preselection in the TV view -- pick up to six TV titles as anchors",
         }
 
@@ -256,7 +280,8 @@ def build_review_shortlist(cur, build_id: str, n: int = 12, media: str = FILMS) 
     rest = [s for s in base["shortlist"] if s["tconst"] not in set(review_tconsts)]
     shortlist = review + rest[: max(0, n - len(review))]
     return {
-        "media": FILMS, "shortlist": shortlist, "preselected_tconsts": review_tconsts,
+        "media": FILMS, "components": component_summary(cur, build_id), "shortlist": shortlist,
+        "preselected_tconsts": review_tconsts,
         "preselection_method": (
             "suggested review set: five films with the richest descriptive coverage spread across decades, genres "
             "and directors, plus one chosen lower-coverage film; picked from coverage and spread only -- no rating or "

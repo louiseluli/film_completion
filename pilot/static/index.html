@@ -119,7 +119,7 @@
 
 <div class="section">
   <h2>Candidate pool</h2>
-  <div class="pool-note">Controls what recommendations are ranked against, for every anchor below -- not the title search in "Find a film" underneath, which always searches every title in the database regardless of this selector. Changing this re-queries from scratch -- the selector is applied before ranking, not as a filter on top of it.</div>
+  <div class="pool-note">Controls what recommendations are ranked against, for every anchor below -- not the title search in "Find a film" underneath, which has its own scope (the selected media view by default, or the whole catalog) and ignores this selector. Changing this re-queries from scratch -- the selector is applied before ranking, not as a filter on top of it.</div>
   <div class="find-film" role="radiogroup" aria-label="Candidate pool">
     <label class="pick"><input type="radio" name="pool-status" value="unwatched" checked> Unwatched</label>
     <label class="pick"><input type="radio" name="pool-status" value="watched"> Watched</label>
@@ -130,7 +130,7 @@
 
 <div class="section">
   <h2>Find a film</h2>
-  <div class="pool-note">Searches every title in the database -- both watched films and imported unwatched candidates -- independent of the Candidate pool selector above. Use this to open any film's page, e.g. to add or correct death/survival information. A reaction can only be recorded for a film with a watch-ledger entry; an unwatched result opens normally but shows that state instead of reaction controls.</div>
+  <div class="pool-note">Searches within the <strong>selected media view</strong> (Films or TV) by default -- both watched and imported unwatched titles, independent of the Watched / Unwatched / All selector. Choose <strong>Whole catalog</strong> to search films and TV together; every result shows its IMDb title type. Use this to open any title's page, e.g. to add or correct death/survival information. A reaction can only be recorded for a film with a watch-ledger entry; an unwatched result opens normally but shows that state instead of reaction controls.</div>
   <div class="find-film">
     <input type="text" id="find-film-input" placeholder="Search by title...">
     <select id="find-scope" aria-label="Search scope">
@@ -407,7 +407,8 @@ function renderShortlist() {
     tpl.querySelector('.y').textContent = (film.start_year || '?') + (dirs ? ' -- ' + dirs : '');
     tpl.querySelector('.genres').innerHTML = film.genres.map(g => `<span class="tag">${escHtml(g)}</span>`).join('');
     tpl.querySelector('.cov').textContent = 'enrichment coverage: ' + film.coverage_level
-      + ` (${film.n_components_available} of ${film.n_components_total} feature components)`;
+      + ` (${film.n_components_available} of ${film.n_components_total} stored feature components; `
+      + `${film.n_scored_available} of ${film.n_scored_total} used in the similarity score)`;
     if (film.review_role) {
       const note = document.createElement('div');
       note.className = 'meta review-role';
@@ -423,6 +424,18 @@ function renderShortlist() {
       tpl.querySelector('.cov').after(note);
     }
     el.appendChild(tpl);
+  }
+  const comp = state.shortlist.components;
+  if (comp) {
+    const note = document.createElement('div');
+    note.className = 'meta components-note';
+    note.style.cssText = 'grid-column:1/-1';
+    note.innerHTML = comp.stored === comp.scored
+      ? `<strong>Reading the numbers:</strong> the build stores ${comp.stored} feature components per title and all ${comp.scored} feed the displayed similarity score; a recommendation's "n of ${comp.scored}" counts how many had data for the pair.`
+      : `<strong>Reading the numbers:</strong> ${comp.stored} is the number of feature components the build stores per title; `
+        + `${comp.scored} is the maximum used for the displayed similarity score. The other ${comp.stored - comp.scored} `
+        + `(${escHtml(comp.stored_not_scored.join(', '))}) are stored but not scored. A recommendation's "n of ${comp.scored}" counts how many of those scored components had data for the pair.`;
+    el.appendChild(note);
   }
   updateSelectionCountUI();
 }
@@ -1352,6 +1365,22 @@ function renderTopReasons(r) {
   return html + `<div class="meta">${r.n_components_used} of ${(r.component_breakdown || []).length} components had data for this pair.</div></div>`;
 }
 
+// Why the catalog count and the eligible-candidate count differ: every exclusion is named, with the
+// release status TMDB actually reports for it (read from the data at request time).
+function poolBreakdownHtml(data) {
+  const b = data.candidate_pool_breakdown;
+  if (!b) return '';
+  const view = state.media === 'films' ? 'films' : 'TV titles';
+  const status = data.status === 'all' ? '' : data.status + ' ';
+  const base = `${b.in_catalog_for_view_and_status.toLocaleString('en-US')} ${status}${view} are in the catalog`;
+  if (!b.excluded_count) {
+    return `${base}; all ${b.eligible.toLocaleString('en-US')} are eligible candidates` + (b.include_unreleased ? ' (Planned/Canceled projects included).' : '.');
+  }
+  return `${base}; ${b.excluded_count} ${b.excluded_count === 1 ? 'is' : 'are'} left out because TMDB reports ${b.excluded_count === 1 ? 'its' : 'their'} release status as Planned or Canceled: `
+    + b.excluded.map(e => `<em>${escHtml(e.primary_title)}</em> (${e.start_year ? e.start_year + ', ' : ''}TMDB status: ${escHtml(e.release_status)})`).join('; ')
+    + `. That leaves ${b.eligible.toLocaleString('en-US')} eligible candidates. Tick "Include Planned/Canceled projects" to add them back.`;
+}
+
 async function renderAnchor(tconst, myGen) {
   const container = document.getElementById('anchors');
   const block = document.createElement('div');
@@ -1393,6 +1422,7 @@ async function renderAnchor(tconst, myGen) {
   html += renderCinemorgue(tconst, anchor.cinemorgue, anchorSlot);
   html += `<div style="margin-top:8px"><strong>Your reaction to this film:</strong></div>`;
   html += renderReactionBlock(tconst, anchorReaction.reaction, anchor.is_watched);
+  html += `<div class="pool-note pool-breakdown" style="margin-top:10px">${poolBreakdownHtml(data)}</div>`;
   html += `<div class="pool-note" style="margin-top:10px"><strong>Pool: ${escHtml(data.status)} (${escHtml(state.media === 'films' ? 'Films' : 'TV')} view)</strong> -- ${data.candidate_pool_size} eligible candidate(s), build <code>${escHtml(data.build_id)}</code>. ${escHtml(data.candidate_pool_note)}</div>`;
   if (data.empty) {
     if (stale()) return;
@@ -1408,7 +1438,7 @@ async function renderAnchor(tconst, myGen) {
     const slot = nextSlotId();
     recSlots.push(slot);
     html += `<div class="rec-card">`;
-    html += `<div class="rec-head"><strong>${escHtml(d.primary_title)} (${d.start_year || '?'})${typeBadge(d.title_type, d.title_type_label)}${unreleasedBadge(d)}</strong><span class="score">score ${r.score.toFixed(3)} (${r.n_components_used} components)</span></div>`;
+    html += `<div class="rec-head"><strong>${escHtml(d.primary_title)} (${d.start_year || '?'})${typeBadge(d.title_type, d.title_type_label)}${unreleasedBadge(d)}</strong><span class="score">score ${r.score.toFixed(3)} (${r.n_components_used} of ${(r.component_breakdown || []).length} scored components)</span></div>`;
     html += `<div class="meta">IMDb genres: ${escHtml(d.imdb_genres.join(', ')) || 'none'} -- Directors: ${escHtml(d.directors.map(x=>x.name).join(', ')) || 'unknown'}</div>`;
     html += renderTopReasons(r);
     html += renderCinemorgue(r.tconst, d.cinemorgue, slot);

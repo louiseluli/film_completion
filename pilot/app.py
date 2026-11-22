@@ -236,6 +236,24 @@ def api_tv_cinemorgue_leads():
         return {"leads": leads}
 
 
+@app.get("/api/review/content-comparison/{tconst}")
+def api_content_comparison(
+    tconst: str, status: str = UNWATCHED, media: str = FILMS, include_unreleased: bool = False, top_n: int = 5,
+):
+    """READ-ONLY: the live top results next to a content-focused ranking (plot, genres, keywords,
+    themes) over the SAME eligible candidates, with per-result signal coverage. Changes nothing."""
+    from pilot.content_comparison import compare_rankings
+
+    with get_conn() as conn:
+        try:
+            return compare_rankings(conn.cursor(), tconst, status=status, media=media,
+                                    include_unreleased=include_unreleased, top_n=max(1, min(top_n, 20)))
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+
 @app.get("/api/shortlist")
 def api_shortlist(media: str = FILMS):
     try:
@@ -433,6 +451,7 @@ def api_recommendations(
             "anchor": title_display(cur, tconst),
             "status": service_result["status"],
             "candidate_pool_size": service_result["candidate_pool_size"],
+            "candidate_pool_breakdown": service_result["candidate_pool_breakdown"],
             "empty": service_result["empty"],
             "empty_reason": service_result["empty_reason"],
             "build_id": service_result["build_id"],

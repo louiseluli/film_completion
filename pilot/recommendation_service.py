@@ -37,6 +37,45 @@ def latest_build_id(cur) -> str:
 DEFAULT_EXCLUDED_RELEASE_STATUSES = ("Planned", "Canceled")
 
 
+def candidate_pool(cur, media: str, status: str, include_unreleased: bool, *, all_tconsts: list[str] | None = None) -> dict:
+    """The ONE definition of "eligible candidates", shared by the recommendations and by any
+    read-only comparison so both always rank exactly the same titles.
+
+    Media view first (canonical IMDb title type), then watched status -- both before any ranking,
+    so a film is never ranked against a TV series and "all" means all watch statuses within the
+    selected view. Then, unless include_unreleased, titles TMDB itself reports as Planned/Canceled
+    are dropped. The breakdown names every title dropped and the stored reason (read from
+    enrichment.tmdb_detail.release_status at request time -- never assumed from the default setting),
+    so "233 in the catalog, 231 eligible" is always explained by listed titles."""
+    if all_tconsts is None:
+        cur.execute("SELECT tconst FROM core.titles")
+        all_tconsts = [r[0] for r in cur.fetchall()]
+    in_view_and_status = filter_tconsts_by_status(cur, filter_tconsts_by_media(cur, all_tconsts, media), status)
+    excluded: list[dict] = []
+    eligible = list(in_view_and_status)
+    if not include_unreleased:
+        cur.execute(
+            "SELECT d.tconst, t.primary_title, t.start_year, d.release_status FROM enrichment.tmdb_detail d "
+            "JOIN core.titles t ON t.tconst = d.tconst WHERE d.tconst = ANY(%s) AND d.release_status = ANY(%s) "
+            "ORDER BY t.primary_title", (in_view_and_status, list(DEFAULT_EXCLUDED_RELEASE_STATUSES)),
+        )
+        excluded = [
+            {"tconst": t, "primary_title": title, "start_year": year, "release_status": rs,
+             "reason": f"TMDB reports its release status as {rs}"}
+            for t, title, year, rs in cur.fetchall()
+        ]
+        dropped = {e["tconst"] for e in excluded}
+        eligible = [t for t in in_view_and_status if t not in dropped]
+    return {
+        "eligible": eligible,
+        "breakdown": {
+            "in_catalog_for_view_and_status": len(in_view_and_status), "excluded": excluded,
+            "excluded_count": len(excluded), "eligible": len(eligible), "include_unreleased": include_unreleased,
+            "excluded_statuses": list(DEFAULT_EXCLUDED_RELEASE_STATUSES),
+        },
+    }
+
+
 def get_recommendations(
     cur, anchor_tconst: str, status: str = UNWATCHED, top_n: int = 10, include_unreleased: bool = False,
     media: str = FILMS,
@@ -68,17 +107,9 @@ def get_recommendations(
     # by the selector from the CANDIDATE side (e.g. ranking an unwatched
     # film's neighbors should still work once A2 exists) -- the
     # selector governs what counts as a RESULT, not what the anchor is.
-    # Media view first (canonical IMDb title type), then watched status -- both BEFORE
-    # ranking, so a film is never ranked against a TV series and "all" means all watch
-    # statuses within the selected media view.
-    eligible_candidates = filter_tconsts_by_status(cur, filter_tconsts_by_media(cur, all_tconsts, media), status)
-    if not include_unreleased:
-        cur.execute(
-            "SELECT tconst FROM enrichment.tmdb_detail WHERE tconst = ANY(%s) AND release_status = ANY(%s)",
-            (list(eligible_candidates), list(DEFAULT_EXCLUDED_RELEASE_STATUSES)),
-        )
-        unreleased = {r[0] for r in cur.fetchall()}
-        eligible_candidates = [t for t in eligible_candidates if t not in unreleased]
+    pool = candidate_pool(cur, media, status, include_unreleased, all_tconsts=all_tconsts)
+    eligible_candidates = pool["eligible"]
+    pool_breakdown = pool["breakdown"]
     candidate_pool_size = len(eligible_candidates)
     cur.execute("SELECT title_type FROM core.titles WHERE tconst=%s", (anchor_tconst,))
     anchor_row = cur.fetchone()
@@ -100,7 +131,8 @@ def get_recommendations(
 
     if not raw_results:
         return {
-            "build_id": build_id, "status": status, "candidate_pool_size": candidate_pool_size, **media_info,
+            "build_id": build_id, "status": status, "candidate_pool_size": candidate_pool_size,
+            "candidate_pool_breakdown": pool_breakdown, **media_info,
             "results": [], "empty": True,
             "empty_reason": (
                 f"No unwatched TV titles are in the catalog -- only films were imported as unwatched candidates."
@@ -129,6 +161,7 @@ def get_recommendations(
         })
 
     return {
-        "build_id": build_id, "status": status, "candidate_pool_size": candidate_pool_size, **media_info,
+        "build_id": build_id, "status": status, "candidate_pool_size": candidate_pool_size,
+        "candidate_pool_breakdown": pool_breakdown, **media_info,
         "results": results, "empty": False, "empty_reason": None,
     }

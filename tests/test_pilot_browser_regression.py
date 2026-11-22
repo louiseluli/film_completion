@@ -254,12 +254,14 @@ class TestPoolRefresh:
         page.click("#show-recs")
         page.wait_for_selector("#anchors .anchor-block")
         page.wait_for_timeout(500)
-        before_text = page.text_content("#anchors")
+        # the RECOMMENDATIONS (not the pool explanation, which names the excluded title on purpose)
+        before_text = " ".join(page.locator("#anchors .rec-card").all_text_contents())
         assert "Fixture Feature Ten" not in before_text  # Canceled, excluded by default
+        assert "Fixture Feature Ten" in page.text_content("#anchors .pool-breakdown")
 
         page.check("#include-unreleased-box")
         page.wait_for_timeout(600)
-        after_text = page.text_content("#anchors")
+        after_text = " ".join(page.locator("#anchors .rec-card").all_text_contents())
         assert "UNRELEASED (Canceled)" in after_text
         assert page.page_errors == []
 
@@ -975,3 +977,35 @@ class TestExpandAllDetails:
             cur.execute("UPDATE cinemorgue.title_snapshot_attempts SET coverage_state='not_attempted' WHERE tconst='tt9000001'")
             conn.commit()
             conn.close()
+
+
+@requires_browser
+class TestClarity:
+    def test_the_pool_breakdown_names_every_excluded_title_and_its_stored_reason(self, page):
+        _clear_selection_and_pick(page, "Fixture Feature One")
+        page.click('input[name="pool-status"][value="unwatched"]')
+        _run_recs(page)
+        note = page.inner_text("#anchors .pool-breakdown")
+        # catalog count -> exclusions (named, with TMDB's stored status) -> eligible
+        assert "are in the catalog" in note and "2 are left out" in note
+        assert "Planned" in note and "Canceled" in note and "TMDB reports" in note and "TMDB status:" in note
+        assert "That leaves" in note and "eligible candidates" in note
+        # the sourced title containing HTML renders as text, not markup
+        assert "XSS Fixture" in note
+        # the number really is catalog count minus exclusions
+        import re
+        catalog, left = (int(x.replace(",", "")) for x in re.search(r"([\d,]+) unwatched films are in the catalog; (\d+) are", note).groups())
+        assert int(re.search(r"leaves ([\d,]+) eligible", note).group(1).replace(",", "")) == catalog - left
+        assert f"{catalog - left} eligible candidate" in page.inner_text("#anchors .pool-note:not(.pool-breakdown)")
+        # including Planned/Canceled changes the explanation along with the pool
+        page.check("#include-unreleased-box")
+        page.wait_for_function("document.querySelector('#anchors .pool-breakdown') && document.querySelector('#anchors .pool-breakdown').innerText.includes('Planned/Canceled projects included')")
+        assert "left out" not in page.inner_text("#anchors .pool-breakdown")
+        assert page.page_errors == []
+
+    def test_find_copy_and_the_component_legend(self, page):
+        find = page.inner_text("#find-film-input >> xpath=../../*[contains(@class,'pool-note')]")
+        assert "selected media view" in find and "Whole catalog" in find and "title type" in find
+        assert "always searches every title" not in page.inner_text("body")
+        legend = page.inner_text("#shortlist .components-note")
+        assert "feature components" in legend and "similarity score" in legend
