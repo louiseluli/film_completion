@@ -80,38 +80,38 @@ Candidates with every signal the anchor has: **229** of 231. Overlap of the live
 
 | # | Title | Live rank / score | Content rank / score | plot | genres | keywords | themes | Missing signals |
 |---|---|---|---|---|---|---|---|---|
-| 1 | **Bitter Harvest** (1963) ⚠ | 1 / 0.68 (8 comp.) | 103 / 0.21 (2 of 4) | 0.13 | 0.29 | — | — | keywords (anchor); themes (anchor) |
-| 2 | **The Big Day** (1960) ⚠ | 2 / 0.67 (8 comp.) | 73 / 0.24 (2 of 4) | 0.19 | 0.29 | — | — | keywords (anchor); themes (anchor) |
-| 3 | **Father Came Too!** (1964) ⚠ | 3 / 0.57 (8 comp.) | 225 / 0.05 (2 of 4) | 0.10 | 0.00 | — | — | keywords (anchor); themes (anchor) |
-| 4 | **Account Rendered** (1957) ⚠ | 4 / 0.57 (8 comp.) | 80 / 0.23 (2 of 4) | 0.19 | 0.28 | — | — | keywords (anchor); themes (anchor) |
-| 5 | **A Night of Terror** (1937) ⚠ | 5 / 0.53 (8 comp.) | 149 / 0.15 (2 of 4) | 0.04 | 0.27 | — | — | keywords (anchor); themes (anchor) |
+| 1 | **Bitter Harvest** (1963) | 1 / 0.68 (8 comp.) | 103 / 0.21 (2 of 4) | 0.13 | 0.29 | — | — | keywords (anchor); themes (anchor) |
+| 2 | **The Big Day** (1960) | 2 / 0.67 (8 comp.) | 73 / 0.24 (2 of 4) | 0.19 | 0.29 | — | — | keywords (anchor); themes (anchor) |
+| 3 | **Father Came Too!** (1964) | 3 / 0.57 (8 comp.) | 225 / 0.05 (2 of 4) | 0.10 | 0.00 | — | — | keywords (anchor); themes (anchor) |
+| 4 | **Account Rendered** (1957) | 4 / 0.57 (8 comp.) | 80 / 0.23 (2 of 4) | 0.19 | 0.28 | — | — | keywords (anchor); themes (anchor) |
+| 5 | **A Night of Terror** (1937) | 5 / 0.53 (8 comp.) | 149 / 0.15 (2 of 4) | 0.04 | 0.27 | — | — | keywords (anchor); themes (anchor) |
 
 ### Content top five (all eligible candidates)
 
 | # | Title | Live rank / score | Content rank / score | plot | genres | keywords | themes | Missing signals |
 |---|---|---|---|---|---|---|---|---|
 | 1 | **The Last Egyptian** (1914) ⚠ | 59 / 0.37 (4 comp.) | 1 / 0.67 (1 of 4) | — | 0.67 | — | — | plot (candidate); keywords (anchor); themes (anchor) |
-| 2 | **The Magnificent Seven** (2016) ⚠ | 170 / 0.12 (8 comp.) | 2 / 0.46 (2 of 4) | 0.32 | 0.59 | — | — | keywords (anchor); themes (anchor) |
-| 3 | **King Arthur** (2004) ⚠ | 178 / 0.11 (8 comp.) | 3 / 0.42 (2 of 4) | 0.28 | 0.57 | — | — | keywords (anchor); themes (anchor) |
-| 4 | **Star Trek: First Contact** (1996) ⚠ | 147 / 0.19 (8 comp.) | 4 / 0.40 (2 of 4) | 0.14 | 0.66 | — | — | keywords (anchor); themes (anchor) |
-| 5 | **Captain Kidd** (1945) ⚠ | 8 / 0.51 (8 comp.) | 5 / 0.39 (2 of 4) | 0.35 | 0.42 | — | — | keywords (anchor); themes (anchor) |
+| 2 | **The Magnificent Seven** (2016) | 170 / 0.12 (8 comp.) | 2 / 0.46 (2 of 4) | 0.32 | 0.59 | — | — | keywords (anchor); themes (anchor) |
+| 3 | **King Arthur** (2004) | 178 / 0.11 (8 comp.) | 3 / 0.42 (2 of 4) | 0.28 | 0.57 | — | — | keywords (anchor); themes (anchor) |
+| 4 | **Star Trek: First Contact** (1996) | 147 / 0.19 (8 comp.) | 4 / 0.40 (2 of 4) | 0.14 | 0.66 | — | — | keywords (anchor); themes (anchor) |
+| 5 | **Captain Kidd** (1945) | 8 / 0.51 (8 comp.) | 5 / 0.39 (2 of 4) | 0.35 | 0.42 | — | — | keywords (anchor); themes (anchor) |
 
 ### Content top five among candidates with full signal coverage
 
 | # | Title | Live rank / score | Content rank / score | plot | genres | keywords | themes | Missing signals |
 |---|---|---|---|---|---|---|---|---|
-| 1 | **The Magnificent Seven** (2016) ⚠ | 170 / 0.12 (8 comp.) | 2 / 0.46 (2 of 4) | 0.32 | 0.59 | — | — | keywords (anchor); themes (anchor) |
-| 2 | **King Arthur** (2004) ⚠ | 178 / 0.11 (8 comp.) | 3 / 0.42 (2 of 4) | 0.28 | 0.57 | — | — | keywords (anchor); themes (anchor) |
-| 3 | **Star Trek: First Contact** (1996) ⚠ | 147 / 0.19 (8 comp.) | 4 / 0.40 (2 of 4) | 0.14 | 0.66 | — | — | keywords (anchor); themes (anchor) |
-| 4 | **Captain Kidd** (1945) ⚠ | 8 / 0.51 (8 comp.) | 5 / 0.39 (2 of 4) | 0.35 | 0.42 | — | — | keywords (anchor); themes (anchor) |
-| 5 | **Star Trek: Generations** (1994) ⚠ | 141 / 0.21 (8 comp.) | 6 / 0.39 (2 of 4) | 0.29 | 0.48 | — | — | keywords (anchor); themes (anchor) |
+| 1 | **The Magnificent Seven** (2016) | 170 / 0.12 (8 comp.) | 2 / 0.46 (2 of 4) | 0.32 | 0.59 | — | — | keywords (anchor); themes (anchor) |
+| 2 | **King Arthur** (2004) | 178 / 0.11 (8 comp.) | 3 / 0.42 (2 of 4) | 0.28 | 0.57 | — | — | keywords (anchor); themes (anchor) |
+| 3 | **Star Trek: First Contact** (1996) | 147 / 0.19 (8 comp.) | 4 / 0.40 (2 of 4) | 0.14 | 0.66 | — | — | keywords (anchor); themes (anchor) |
+| 4 | **Captain Kidd** (1945) | 8 / 0.51 (8 comp.) | 5 / 0.39 (2 of 4) | 0.35 | 0.42 | — | — | keywords (anchor); themes (anchor) |
+| 5 | **Star Trek: Generations** (1994) | 141 / 0.21 (8 comp.) | 6 / 0.39 (2 of 4) | 0.29 | 0.48 | — | — | keywords (anchor); themes (anchor) |
 
 ### What changes because a signal is missing
 
 - The anchor itself has no TMDB keywords, Wikidata themes, so for EVERY candidate that signal is unavailable and the content comparison rests on plot/overview text, genres (IMDb + TMDB/Wikidata) only.
 - 1 of the content top 5 (The Last Egyptian) rank on fewer signals than the anchor has, because the candidate itself lacks some.
 - Not in the top 5 among candidates with full signal coverage: The Last Egyptian -- their place depends on a missing signal.
-- With only 2 content signals available for this anchor, the current top 5 sit at content ranks 103, 73, 225, 80, 149 of 231: the live score puts them first mainly through metadata, not plot or genre overlap.
+- With only 2 content signals available for this anchor, the current top 5 sit at content ranks 103, 73, 225, 80, 149 of 231: their live rank therefore rests mostly on the non-content components (language, country, decade, runtime/format, ratings), not on plot or genre overlap.
 
 ## Another Round (2020)
 

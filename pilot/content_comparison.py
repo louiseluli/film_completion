@@ -125,7 +125,8 @@ def compare_rankings(
         r["content_rank"] = content_rank.get(tconst)
         r["full_coverage_content_rank"] = full_rank.get(tconst)
         r["rests_on_partial_signals"] = bool(r["candidate_missing"])
-        r["thin_content_score"] = r["content_signals_used"] <= 2
+        # thin = few signals RELATIVE TO WHAT THE ANCHOR HAS (two of two is complete, two of four is not)
+        r["thin_content_score"] = r["content_signals_used"] <= 2 and r["content_signals_used"] < len(anchor_signals)
         return r
 
     current_top = [row(r["tconst"]) for r in current_order[:top_n]]
