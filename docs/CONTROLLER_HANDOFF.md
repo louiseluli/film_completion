@@ -4,11 +4,11 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-08-12, after R4-2C.2B.2C.2 (explainable Lab ranking
-evidence layer — recommendation identity/clickthrough, per-component
-evidence, Shadow genre coordinate/provenance model, quality
-encoded-vs-context semantics, implementation commit `6b232a4`) and this
-handoff sync.
+Last updated: 2026-11-22. **§19 is the CURRENT checkpoint** (local Cinemorgue
+recovery, identity queue, TMDB TV resolution, frontend/audit closure; HEAD at the time of
+writing `4bdb953` plus this handoff commit). Sections
+§3, §4 and §9 below are frozen August snapshots and are stale wherever they
+disagree with §19; the live DB and `git log` are always the final word.
 
 **Document structure:** §§3, 4, 6, 8, 9, and 10 are the **mutable
 current-state capsule** — updated in place whenever the state they
@@ -4467,3 +4467,50 @@ Do NOT, at this checkpoint:
 gitignored evidence — useful forensically, never the restart source of
 truth. This document, the committed code at §18.1's HEAD, and the live
 production DB are the durable restart basis.
+
+---
+
+## 19. Local recovery checkpoint — 2026-11-22 (CURRENT)
+
+Everything here was verified in this pass; labels follow §1. Nothing was
+pushed; no feature build, Shadow activation, weights change, Batch 13, or
+unwatched import happened. `hello.cpp` and `test.cpp` are untracked scratch
+files, deliberately untouched.
+
+### 19.1 What changed (commits on `main`, oldest first)
+
+| Commit | Change |
+|---|---|
+| `667aff2` | **Title collision fix.** `normalize_title` keeps `#` (so the `#Alone` AKA of *#Alive* `tt10620868` no longer equals the unrelated *Alone (2020)*). Title+year only **generates** a Cinemorgue title-page candidate; acceptance needs independent evidence: an embedded IMDb id equal to the tconst, named-cast overlap with `core.title_principals`, or — for a castless page — no other catalog film sharing that title+year. A different embedded id, or named cast with zero overlap, goes to `conflicting_evidence_excluded` (never a candidate). The recovery script links only `confirmed` pages. |
+| `3d53104` | Browser test that reaches the film death detail via Find-a-film search and checks the spoiler gate. |
+| `5a54f57` | TMDB: `tt0099864` (*IT*, tvMiniSeries 1990) matched to TV 19614; `tt0209297` stays `no_match`. |
+| `d12d981` | Migration `049_source_absent_audit_log.sql` + persisted resumable batches (`run_batch`). |
+| `1b03de2` | `pilot/identity_queue.py`, `GET /api/identity-review/queue`, the **Identity queue** UI section, browser/unit tests, result files. |
+
+### 19.2 Verified facts
+
+- `RUNTIME CONFIRMED` — **#Alive**: the production DB never linked *Alone (2020)* to `tt10620868` (`cinemorgue.title_matches` page 75600 is `no_match`; its page lists Anthony Heald and Marc Menchaca, neither credited on *#Alive*). The one imported assertion is Jeon Bae-soo's own actor page (page 62922, accepted `person_matches` link, embedded `nm3482978` = billed #3 on `tt10620868`; title `#Alive (#Saraitda) (2020)`; co-stars Park Shin-hye and Lee Chae-kyung are both credited). It stands on its own evidence. Rerunning the audit now reports 0 title candidates and 1 confirmed actor hit.
+- `RUNTIME CONFIRMED` — **Death evidence on film pages** needed no new code (`a209a8c` already reads current evidence independent of the frozen build). Through real navigation on a throwaway pilot instance (read-only): *Young and Innocent* (1937), *Diabolique* (1955), *#Alive* each show 1 settled death from actor pages, matching their single `death_events` row; *12 Angry Men* (1957) says "No death information documented"; nothing death-related is visible before the reveal click.
+- `RUNTIME CONFIRMED` — **TMDB TV-aware resolution**: 17 of the 18 watched titles flagged `needs_reevaluation` are matched with detail rows (16 earlier in `d4d195f`, `tt0099864` now); episode `tt0734604` stays a `tv_episode` distinct from its series; every match was re-verified against the detail response's `external_ids.imdb_id`. `needs_reevaluation` remaining: 0. `tt0209297` (*Sabrina, Down Under*, tvMovie) returns empty in every TMDB bucket for its IMDb id — left `no_match`; no title-search guess is authorized.
+- `LIVE DATA CONFIRMED` — **Local recovery**: `cinemorgue.source_absent_audit_log` holds 202 rows (52 backfilled under `source_absent_audit/v1-title-year` + 150 new under `source_absent_audit/v2-independent-evidence`, snapshot `2026-05-04`). Three 50-title batches: 4 recoverable, 1 title page linked (*Big Momma's House* 2000, category-only page, no competing film), 3 actor-page assertions imported with 3 death events (*Legend of the Fox* 1980, *Avenging Warriors of Shaolin* 1979, *Breathless* 1960), **0 ambiguous leads**, 146 no evidence. Report: `pipeline/postgres/source_absent_recovery_batches_result.json`.
+- `LIVE DATA CONFIRMED` — **Full identity queue** (all 1,194 watched-cohort mentions; the earlier report covered 500): 8 actionable-corroborated (Wikidata cast lists the same nconst), 256 actionable-unique-plausible, 382 one-candidate-birth-year-unknown, 230 several plausible namesakes, 41 namesakes-none-plausible, 239 no-person-of-that-name, 20 multi-character claims, 18 already deferred, 0 confirmed-pending. Report: `pipeline/postgres/identity_queue_classification.json` (recomputable, not a source of truth).
+- `RUNTIME CONFIRMED` — Identity queue UI on real data shows 10 cases (8 corroborated + 2) with film/actor-page excerpts and candidate evidence; no decision was clicked on production. Confirm / undo / defer / correct were driven in a browser against `film_completion_v2_test` with durable rows checked (`TestIdentityQueue`).
+- `CODE CONFIRMED` — the October frontend audit was resolved in `b605312`; a resolution note was added to `docs/RECOMMENDATION_PILOT_FRONTEND_AUDIT.md` (text preserved).
+
+### 19.3 Known limits and observations
+
+- The cast-conflict rule compares a page's named cast with `core.title_principals` (IMDb top-credited people only), so a page naming *only* minor supporting players can read as a conflict. Such pages are reported under `conflicting_evidence_excluded`, never silently dropped and never accepted.
+- `death_events.death_description` for actor-page-sourced events holds the raw wikitext excerpt (e.g. the *#Alive* row). The UI does not show it; flagged only.
+- Identity decisions are the human's: **no mention was confirmed on production in this pass.** A confirmed identity changes nothing in a film's death evidence until that title is reconciled (`POST /api/identity-review/title/{tconst}/reconcile`).
+- IMDb stays canonical for identities/names/cast/crew; all new writes in this pass went to Cinemorgue/TMDB enrichment tables and the new audit log.
+
+### 19.4 Remaining work and entry points
+
+1. **968 watched `source_absent` titles are still unaudited** for snapshot `2026-05-04`. Next batch: `set -a; . ./.env; set +a; python -m pipeline.postgres.expand_source_absent_recovery batch <label>` (50 per run; selection excludes anything already in the audit log; re-selecting after a resolver change is `audited_tconsts(..., current_version_only=True)`).
+2. **Identity queue**: open the pilot (`uvicorn pilot.app:app --port 8100`), *Identity queue → Load identity queue*. Review the 8 corroborated cases first, then reconcile each confirmed film. The 256 unique-plausible, 230 multiple-namesake and 382 birth-year-unknown tiers are the next review pools; the 239 no-name-candidate mentions need outside evidence.
+3. Controller decisions still open: whether to keep recovering from the local dump at this yield (4 of 150), and whether `tt0209297` warrants any manual TMDB title-search.
+4. Still **paused**: Batch 13, further unwatched imports, feature-build rebuilds, Shadow activation, scoring changes, any push.
+
+### 19.5 Tests (run with `set -a; . ./.env; set +a` so the `*_test` database is used)
+
+`tests/test_source_absent_audit.py`, `tests/test_source_absent_recovery_batches.py`, `tests/test_pilot_identity_queue.py`, `tests/test_pilot_identity_review.py`, `tests/test_pilot_browser_regression.py`, `tests/test_tmdb_tv_resolve.py`, `tests/test_cinemorgue_*.py`.
