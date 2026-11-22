@@ -591,12 +591,13 @@ class TestIdentityQueue:
 
             # Confirm the candidate
             card.get_by_role("button", name="Confirm " + NAME).click()
-            pg.wait_for_selector(f".iq-case:has-text('confirmed {PERSON}')")
+            pg.wait_for_selector(".iq-case:has-text('Reconciled')")
+            assert f"confirmed {PERSON}" in pg.locator(".iq-case", has_text=NAME).inner_text()
             assert self._rows(cur) == [("create", "confirmed", PERSON, None)]
 
             # Undo it
             pg.locator(".iq-case", has_text=NAME).get_by_role("button", name="Undo").click()
-            pg.wait_for_selector(".iq-case:has-text('Decision undone')")
+            pg.wait_for_selector(".iq-case:has-text('Decision undone'):has-text('Reconciled')")
             assert "Your decision" not in pg.locator(".iq-case", has_text=NAME).inner_text()
             conn.commit()
             assert [r[0] for r in self._rows(cur)] == ["create", "undo"]
@@ -617,7 +618,7 @@ class TestIdentityQueue:
             pg.wait_for_selector(".iq-case:has-text('Confirm this person')")
             assert "Fred Astaire" in pg.locator(".iq-case", has_text=NAME).inner_text()
             pg.locator(".iq-case", has_text=NAME).get_by_role("button", name="Confirm this person").click()
-            pg.wait_for_selector(".iq-case:has-text('confirmed nm0000001')")
+            pg.wait_for_selector(".iq-case:has-text('confirmed nm0000001'):has-text('Reconciled')")
             conn.commit()
             last = self._rows(cur)[-1]
             assert last[:3] == ("edit", "confirmed", "nm0000001") and last[3] is not None   # supersedes the deferral
@@ -639,4 +640,83 @@ class TestIdentityQueue:
             cleanup_queue_case(conn, ids)
             cur.execute("DELETE FROM core.persons WHERE nconst='nm0000001'")
             conn.commit()
+            conn.close()
+
+    def _claims(self, cur):
+        from tests.test_pilot_identity_queue import FILM
+        cur.execute("SELECT count(*) FROM cinemorgue.outcome_claims WHERE tconst=%s AND nconst IS NOT NULL", (FILM,))
+        return cur.fetchone()[0]
+
+    def test_confirming_reconciles_the_film_and_refreshes_open_film_and_actor_views(self, browser_pilot):
+        from tests.test_pilot_identity_queue import FILM, NAME, PERSON, cleanup_queue_case, seed_queue_case
+        base_url, browser = browser_pilot
+        conn = psycopg2.connect(os.environ[TEST_DATABASE_ENV_VAR])
+        ids = seed_queue_case(conn)
+        cur = conn.cursor()
+        pg = browser.new_page(viewport={"width": 1280, "height": 1600})
+        errors = []
+        pg.on("pageerror", lambda exc: errors.append(str(exc)))
+        try:
+            pg.goto(base_url + "/#identity-queue", wait_until="networkidle")    # the direct route opens the queue
+            pg.wait_for_selector(".iq-case")
+            card = pg.locator(".iq-case", has_text=NAME)
+            card.get_by_role("button", name="Open film").click()
+            pg.wait_for_selector("#standalone-films [data-view='film:%s']" % FILM)
+            pg.evaluate("renderActorPage('%s')" % PERSON)
+            pg.wait_for_selector("#standalone-films [data-view='actor:%s']" % PERSON)
+            film_block = pg.locator("#standalone-films [data-view='film:%s']" % FILM)
+            pg.evaluate("document.querySelector(\"[data-view='film:%s']\").dataset.stale = '1'" % FILM)
+            assert self._claims(cur) == 0
+
+            card.get_by_role("button", name="Confirm " + NAME).click()
+            pg.wait_for_selector(".iq-case:has-text('Reconciled')")
+            conn.commit()
+            assert self._claims(cur) == 1                       # reconciliation really derived the claim
+            # both open views were re-rendered (the stale marker is gone) and are still open exactly once
+            assert pg.locator("#standalone-films [data-view='film:%s']" % FILM).count() == 1
+            assert pg.locator("#standalone-films [data-view='actor:%s']" % PERSON).count() == 1
+            assert pg.locator("#standalone-films [data-view='film:%s'][data-stale]" % FILM).count() == 0
+
+            # Undo withdraws the identity AND reconciles: the derived claim is gone again
+            pg.locator(".iq-case", has_text=NAME).get_by_role("button", name="Undo").click()
+            pg.wait_for_selector(".iq-case:has-text('Decision undone'):has-text('Reconciled')")
+            conn.commit()
+            assert self._claims(cur) == 0
+            assert errors == []
+        finally:
+            pg.close()
+            conn.rollback()
+            cleanup_queue_case(conn, ids)
+            conn.close()
+
+    def test_a_failed_reconciliation_keeps_the_decision_and_offers_a_retry(self, browser_pilot):
+        from tests.test_pilot_identity_queue import NAME, PERSON, cleanup_queue_case, seed_queue_case
+        base_url, browser = browser_pilot
+        conn = psycopg2.connect(os.environ[TEST_DATABASE_ENV_VAR])
+        ids = seed_queue_case(conn)
+        cur = conn.cursor()
+        pg = browser.new_page(viewport={"width": 1280, "height": 1600})
+        try:
+            pg.goto(base_url + "/", wait_until="networkidle")
+            pg.click("#identity-queue-btn")
+            pg.wait_for_selector(".iq-case")
+            pg.route("**/api/identity-review/title/*/reconcile",
+                     lambda route: route.fulfill(status=500, content_type="application/json", body='{"detail": "boom"}'))
+            pg.locator(".iq-case", has_text=NAME).get_by_role("button", name="Confirm " + NAME).click()
+            pg.wait_for_selector(".iq-reconcile-failed")
+            text = pg.locator(".iq-case", has_text=NAME).inner_text()
+            assert "Your decision was saved, but reconciling this film failed: boom" in text
+            assert f"confirmed {PERSON}" in text                      # the decision is shown as saved
+            conn.commit()
+            cur.execute("SELECT resolution, nconst FROM personal.identity_corrections WHERE mentioned_name=%s", (NAME,))
+            assert cur.fetchall() == [("confirmed", PERSON)]
+
+            pg.unroute("**/api/identity-review/title/*/reconcile")
+            pg.get_by_role("button", name="Retry reconciliation").click()
+            pg.wait_for_selector(".iq-case:has-text('Reconciled')")
+            assert pg.locator(".iq-reconcile-failed").count() == 0
+        finally:
+            pg.close()
+            conn.rollback()
+            cleanup_queue_case(conn, ids)
             conn.close()

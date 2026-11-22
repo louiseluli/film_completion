@@ -35,6 +35,7 @@ from pilot.effective_outcome import effective_outcome_for_pair
 from pilot.identity_queue import build_identity_queue
 from pilot.identity_review import (
     IdentityReviewError,
+    get_current_correction,
     apply_reconciliation,
     confirm_identity,
     get_mention_review_context,
@@ -687,6 +688,74 @@ def api_identity_review_queue(tconst: str):
     with get_conn() as conn:
         cur = conn.cursor()
         return {"mentions": list_mentions_for_review(cur, [tconst])}
+
+
+class IdentityPairIn(BaseModel):
+    mentioned_name: str
+    tconst: str
+    nconst: str | None = None
+    note: str | None = None
+    supersedes_correction_id: int | None = None
+
+
+# Pair-keyed variants of confirm / import-and-confirm / leave-unresolved. A
+# decision attaches to (mentioned name, film), not to an unresolved_mentions
+# row id: reconciling a film deletes and re-creates its mention rows, so an id
+# captured before the first decision is stale for the second (undo then defer).
+@app.post("/api/identity-review/pair/confirm")
+def api_identity_review_pair_confirm(body: IdentityPairIn):
+    if not body.nconst:
+        raise HTTPException(400, "nconst is required")
+    with get_conn() as conn:
+        cur = conn.cursor()
+        try:
+            correction_id = confirm_identity(
+                cur, body.mentioned_name, body.tconst, body.nconst,
+                note=body.note, supersedes_correction_id=body.supersedes_correction_id,
+            )
+        except IdentityReviewError as e:
+            raise HTTPException(400, str(e))
+        conn.commit()
+        return {"correction_id": correction_id}
+
+
+@app.post("/api/identity-review/pair/import-and-confirm")
+def api_identity_review_pair_import_and_confirm(body: IdentityPairIn):
+    if not body.nconst:
+        raise HTTPException(400, "nconst is required")
+    with get_conn() as conn:
+        try:
+            result = import_and_confirm_identity(
+                conn, PINNED_NAME_BASICS_PATH, PINNED_NAME_BASICS_INDEX_PATH, body.mentioned_name, body.tconst,
+                body.nconst, PINNED_IMDB_SNAPSHOT_ID, note=body.note,
+                supersedes_correction_id=body.supersedes_correction_id,
+            )
+        except IdentityReviewError as e:
+            raise HTTPException(400, str(e))
+        conn.commit()
+        return result
+
+
+@app.post("/api/identity-review/pair/leave-unresolved")
+def api_identity_review_pair_leave_unresolved(body: IdentityPairIn):
+    with get_conn() as conn:
+        cur = conn.cursor()
+        correction_id = leave_unresolved(
+            cur, body.mentioned_name, body.tconst, note=body.note,
+            supersedes_correction_id=body.supersedes_correction_id,
+        )
+        conn.commit()
+        return {"correction_id": correction_id}
+
+
+@app.get("/api/identity-review/current-correction")
+def api_identity_review_current_correction(mentioned_name: str, tconst: str):
+    """The current human decision for a (mentioned name, film) pair, read
+    from the correction ledger -- unlike the per-mention context this still
+    answers after reconciliation has resolved the mention and removed its
+    unresolved_mentions row."""
+    with get_conn() as conn:
+        return {"current_correction": get_current_correction(conn.cursor(), mentioned_name, tconst)}
 
 
 @app.get("/api/identity-review/mention/{mention_id}")

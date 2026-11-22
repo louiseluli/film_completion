@@ -88,9 +88,16 @@ class TestSelectActionable:
         assert [r["mentioned_name"] for r in picked] == ["C", "A", "E"]
         assert [r["mentioned_name"] for r in select_actionable(rows, limit=2)] == ["C", "A"]
 
+    def test_every_corroborated_case_is_shown_even_beyond_the_limit(self):
+        rows = [self.row("actionable_corroborated", f"tt{i}", f"N{i}") for i in range(5)]
+        rows.append(self.row("actionable_unique_plausible", "tt9", "Z"))
+        assert len(select_actionable(rows, limit=2)) == 5
+        assert [r["mentioned_name"] for r in select_actionable(rows, limit=7)][-1] == "Z"
+
 
 NAME = "Pytest Queue Actor"
 PERSON = "nm9000901"
+NAMESAKE = "nm9000902"
 FILM = "tt9000002"          # fixture film, 1994, in the cohort via the browser fixture / seeded below
 SNAP = "pytest-identity-queue"
 
@@ -103,6 +110,12 @@ def seed_queue_case(pg_conn, *, with_watch=True, birth=1950):
                 "VALUES (%s, %s, %s, 'fixture-snapshot') ON CONFLICT DO NOTHING", (PERSON, NAME, birth))
     cur.execute("INSERT INTO core.person_professions (nconst, profession, rank) VALUES (%s, 'actor', 1) "
                 "ON CONFLICT DO NOTHING", (PERSON,))
+    # A same-named editor makes the name ambiguous in core.persons, as real unresolved mentions are: reconciliation
+    # cannot resolve it by name alone, only through a confirmed identity. (Implausible, so the queue tier is unchanged.)
+    cur.execute("INSERT INTO core.persons (nconst, primary_name, birth_year, snapshot_id) "
+                "VALUES (%s, %s, 1980, 'fixture-snapshot') ON CONFLICT DO NOTHING", (NAMESAKE, NAME))
+    cur.execute("INSERT INTO core.person_professions (nconst, profession, rank) VALUES (%s, 'editor', 1) "
+                "ON CONFLICT DO NOTHING", (NAMESAKE,))
     cur.execute(
         "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
         "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now()) ON CONFLICT DO NOTHING", (SNAP,),
@@ -133,6 +146,14 @@ def cleanup_queue_case(pg_conn, ids):
     pg_conn.rollback()
     cur.execute("DELETE FROM personal.identity_corrections WHERE mentioned_name=%s", (NAME,))
     cur.execute("DELETE FROM cinemorgue.person_identity_candidates WHERE mentioned_name=%s", (NAME,))
+    # a reconciliation run for the fixture film derives claims/events/coverage -- remove them
+    cur.execute("DELETE FROM cinemorgue.death_event_sources WHERE claim_id IN "
+                "(SELECT claim_id FROM cinemorgue.outcome_claims WHERE tconst=%s)", (FILM,))
+    cur.execute("DELETE FROM cinemorgue.death_events WHERE tconst=%s", (FILM,))
+    cur.execute("DELETE FROM cinemorgue.outcome_claims WHERE tconst=%s", (FILM,))
+    cur.execute("DELETE FROM cinemorgue.page_categories WHERE source_page_id=%s", (ids["page_id"],))
+    cur.execute("DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id=%s", (ids["page_id"],))
+    cur.execute("UPDATE cinemorgue.title_snapshot_attempts SET coverage_state='not_attempted' WHERE tconst=%s", (FILM,))
     cur.execute("DELETE FROM cinemorgue.unresolved_mentions WHERE source_page_id=%s", (ids["page_id"],))
     cur.execute("DELETE FROM cinemorgue.title_matches WHERE source_page_id=%s", (ids["page_id"],))
     cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id=%s", (SNAP,))
@@ -140,8 +161,8 @@ def cleanup_queue_case(pg_conn, ids):
     if ids["user_id"]:
         cur.execute("DELETE FROM personal.watch_sessions WHERE user_id=%s", (ids["user_id"],))
         cur.execute("DELETE FROM personal.users WHERE user_id=%s", (ids["user_id"],))
-    cur.execute("DELETE FROM core.person_professions WHERE nconst=%s", (PERSON,))
-    cur.execute("DELETE FROM core.persons WHERE nconst=%s", (PERSON,))
+    cur.execute("DELETE FROM core.person_professions WHERE nconst = ANY(%s)", ([PERSON, NAMESAKE],))
+    cur.execute("DELETE FROM core.persons WHERE nconst = ANY(%s)", ([PERSON, NAMESAKE],))
     pg_conn.commit()
 
 

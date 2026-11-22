@@ -209,9 +209,11 @@ def summarize(rows: list[dict]) -> dict:
 
 
 def select_actionable(rows: list[dict], limit: int = 10) -> list[dict]:
-    """The cases worth a person's attention first: corroborated before
-    merely unique-and-plausible, at most one per film (so the page isn't
-    ten mentions from one cast list), deterministic order."""
+    """The cases worth a person's attention first: EVERY corroborated case
+    (never cut off by `limit` -- they are the ones to review first), then
+    merely unique-and-plausible ones until `limit` cases are shown. At most
+    one per film (so the page isn't ten mentions from one cast list),
+    deterministic order."""
     ranked = sorted(
         (r for r in rows if r["tier"] in ACTIONABLE_TIERS),
         key=lambda r: (ACTIONABLE_TIERS.index(r["tier"]), r["tconst"], r["mentioned_name"]),
@@ -220,11 +222,22 @@ def select_actionable(rows: list[dict], limit: int = 10) -> list[dict]:
     for r in ranked:
         if r["tconst"] in films:
             continue
+        if len(picked) >= limit and r["tier"] != ACTIONABLE_TIERS[0]:
+            break
         films.add(r["tconst"])
         picked.append(r)
-        if len(picked) >= limit:
-            break
     return picked
+
+
+def _wikidata_statements(cur, tconst: str, nconst: str) -> list[dict]:
+    """The Wikidata cast statements that put this nconst in this film's
+    cast -- attributed to Wikidata, never merged into IMDb identity."""
+    cur.execute(
+        "SELECT person_qid, person_label, character_label, statement_rank, query_label, retrieved_at "
+        "FROM enrichment.wikidata_cast_statements WHERE tconst=%s AND nconst=%s ORDER BY id", (tconst, nconst),
+    )
+    return [{"source": "wikidata", "person_qid": q, "person_label": lbl, "character_label": ch,
+             "rank": rank, "query_label": ql, "retrieved_at": str(at)} for q, lbl, ch, rank, ql, at in cur.fetchall()]
 
 
 def _title_names(cur, tconsts: list[str]) -> dict[str, str]:
@@ -255,6 +268,8 @@ def build_identity_queue(cur, search, *, limit: int = 10) -> dict:
                 "known_for": [{"tconst": t, "title": names.get(t)} for t in (c.get("known_for_titles") or [])],
                 "assessment": a,
                 "corroborated_by_wikidata": c["nconst"] in r["corroborating_nconsts"],
+                "wikidata_statements": (_wikidata_statements(cur, r["tconst"], c["nconst"])
+                                        if c["nconst"] in r["corroborating_nconsts"] else []),
                 # Cinemorgue's own actor page links an IMDb id: independent of
                 # name matching, shown as evidence (it does not change the tier).
                 "actor_page_links_this_imdb_id": c["nconst"] in actor_page_ids,
@@ -267,4 +282,5 @@ def build_identity_queue(cur, search, *, limit: int = 10) -> dict:
             "actor_page_found": ctx["actor_page_found"], "candidates": candidates,
             "current_correction": ctx["current_correction"],
         })
-    return {"summary": summarize(rows), "cases": cases}
+    return {"summary": summarize(rows), "cases": cases,
+            "corroborated_total": sum(1 for r in rows if r["tier"] == "actionable_corroborated")}

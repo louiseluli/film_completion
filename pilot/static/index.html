@@ -98,6 +98,9 @@
 </head>
 <body>
 <h1>Film Completion -- Recommendation Pilot</h1>
+<div class="banner" id="identity-banner" style="display:none">
+  <a href="#identity-queue" id="identity-banner-link" style="color:var(--accent)"></a>
+</div>
 <div class="banner" id="pool-banner">
   Read-only recommendations. The Candidate pool selector below controls what each anchor is compared against --
   it defaults to Unwatched. Manual death/survival observations are editable and are never used in recommendation scoring.
@@ -124,7 +127,7 @@
   <div id="find-film-results" class="find-results"></div>
 </div>
 
-<div class="section">
+<div class="section" id="identity-queue">
   <h2>Identity queue</h2>
   <div class="pool-note">Cinemorgue names a person on a film page but not which IMDb person it is. Every unresolved mention in the
     watched cohort is classified below into exactly one tier, and the most actionable cases are shown with the Cinemorgue
@@ -1293,6 +1296,7 @@ async function renderStandaloneFilm(tconst) {
   const container = document.getElementById('standalone-films');
   const block = document.createElement('div');
   block.className = 'anchor-block';
+  block.dataset.view = 'film:' + tconst;
   block.innerHTML = `<div class="loading">Loading ${escHtml(tconst)}...</div>`;
   container.prepend(block);
 
@@ -1327,6 +1331,7 @@ async function renderActorPage(nconst) {
   const container = document.getElementById('standalone-films');
   const block = document.createElement('div');
   block.className = 'anchor-block';
+  block.dataset.view = 'actor:' + nconst;
   block.innerHTML = `<div class="loading">Loading actor...</div>`;
   container.prepend(block);
 
@@ -1870,6 +1875,9 @@ function renderIqCandidate(c) {
   return `<div class="iq-candidate" data-nconst="${escHtml(c.nconst)}"><strong>${escHtml(c.primary_name)}</strong> ${idHtml} `
     + `<span class="tag">${escHtml(life)}</span> <span class="tag">${escHtml((c.professions || []).join(', ') || 'no professions')}</span>`
     + (c.corroborated_by_wikidata ? ' <span class="tag src-wikidata">also in this film\'s Wikidata cast</span>' : '')
+    + (c.wikidata_statements || []).map(w => `<div class="meta"><span class="tag src-wikidata">Wikidata</span> `
+        + `${escHtml(w.person_label || w.person_qid)} (${escHtml(w.person_qid)}) is listed in the cast`
+        + `${w.character_label ? ' as ' + escHtml(w.character_label) : ''} -- fetched ${escHtml((w.retrieved_at || '').slice(0, 10))}</div>`).join('')
     + (c.actor_page_links_this_imdb_id ? ' <span class="tag">Cinemorgue actor page links this IMDb id</span>' : '')
     + (a.plausible ? '' : ' <span class="badge conflict">not plausible</span>')
     + `<div class="meta">Known for: ${known}</div>`
@@ -1900,7 +1908,10 @@ function renderIqCase(c) {
     + (c.actor_page_excerpt ? `<div class="meta iq-excerpt" style="white-space:pre-wrap">Actor page: ${escHtml(c.actor_page_excerpt)}</div>` : '')
     + c.candidates.map(renderIqCandidate).join('')
     + decision
-    + `<div class="row" style="margin-top:6px">`
+    + iqReconcileHtml(c)
+    + `<div class="row" style="margin-top:6px"><button class="secondary iq-act" data-action="open-film" data-mention="${m}">Open film</button>`
+    + (cur && cur.nconst ? `<button class="secondary iq-act" data-action="open-actor" data-mention="${m}" data-nconst="${escHtml(cur.nconst)}">Open actor page</button>` : '')
+    + `</div><div class="row" style="margin-top:6px">`
     + `<input type="text" id="iq-nconst-${m}" placeholder="Correct: another IMDb id, e.g. nm0000001" style="width:230px">`
     + `<button class="secondary iq-act" data-action="lookup" data-mention="${m}">Look up</button>`
     + `<input type="text" id="iq-note-${m}" placeholder="Note (optional)">`
@@ -1925,33 +1936,95 @@ async function loadIdentityQueue() {
     .map(([t, n]) => `<span class="tag">${escHtml(IQ_TIER_LABELS[t] || t)}: ${n}</span>`).join(' ');
   el.innerHTML = `<div class="pool-note"><strong>${d.summary.total} unresolved mentions</strong> in the watched cohort, all classified.</div>`
     + `<div style="margin-bottom:8px">${chips}</div>`
-    + `<div class="pool-note">Showing ${d.cases.length} actionable cases (corroborated first, at most one per film).</div>`
+    + `<div class="pool-note"><strong>${d.corroborated_total} corroborated cases come first</strong> -- Wikidata's cast list for the film names the same IMDb person. `
+    + `Showing ${d.cases.length} actionable cases (at most one per film).</div>`
     + `<div class="obs-list" id="iq-cases">${d.cases.map(renderIqCase).join('') || '<div class="meta">No actionable cases.</div>'}</div>`;
 }
 
 async function iqRefreshCase(mentionId) {
   const c = iqCases.get(mentionId);
-  const ctx = await fetchJson(`/api/identity-review/mention/${mentionId}`);
+  const ctx = await fetchJson(`/api/identity-review/current-correction?mentioned_name=${encodeURIComponent(c.mentioned_name)}&tconst=${encodeURIComponent(c.tconst)}`);
   c.current_correction = ctx.current_correction;
+  if (c.current_correction && c.current_correction.nconst) {
+    c.candidates.forEach(x => { if (x.nconst === c.current_correction.nconst) x.already_in_core_persons = true; });
+  }
   const node = document.getElementById(`iq-case-${mentionId}`);
   if (node) node.outerHTML = renderIqCase(c);
 }
 
+// Re-render any film/actor view that is already open so it shows the
+// reconciled evidence, never a stale copy.
+async function iqRefreshOpenViews(tconst, nconst) {
+  const wanted = ['film:' + tconst].concat(nconst ? ['actor:' + nconst] : []);
+  const open = Array.from(document.querySelectorAll('#standalone-films > .anchor-block'))
+    .filter(b => wanted.includes(b.dataset.view));
+  for (const b of open) {
+    const [kind, id] = b.dataset.view.split(':');
+    b.remove();
+    if (kind === 'film') await renderStandaloneFilm(id); else await renderActorPage(id);
+  }
+}
+
+// A decision is always saved FIRST; reconciling that film is a second,
+// separately-reported step so a failure there never looks like a lost decision.
+async function iqReconcile(m, nconst, savedText) {
+  const c = iqCases.get(m);
+  const msgEl = () => document.getElementById(`iq-msg-${m}`);
+  try {
+    const r = await iqPostJson(`/api/identity-review/title/${encodeURIComponent(c.tconst)}/reconcile`);
+    const b = r.before, a = r.after, t = c.tconst;
+    const delta = (k) => (a[k][t] || 0) - (b[k][t] || 0);
+    c.reconcile = {ok: true, text: `Reconciled ${c.primary_title}: status ${b.status[t] || 'none'} -> ${a.status[t] || 'none'}; `
+      + `${delta('claims')} claim(s), ${delta('events')} death event(s) changed.`};
+  } catch (e) {
+    c.reconcile = {ok: false, text: e.message};
+  }
+  await iqRefreshCase(m);
+  if (savedText) { const el = msgEl(); if (el) el.textContent = savedText; }
+  if (c.reconcile.ok) await iqRefreshOpenViews(c.tconst, nconst);
+}
+
+function iqReconcileHtml(c) {
+  if (!c.reconcile) return '';
+  return c.reconcile.ok
+    ? `<div class="meta iq-reconcile-ok">${escHtml(c.reconcile.text)}</div>`
+    : `<div class="death-box iq-reconcile-failed">Your decision was saved, but reconciling this film failed: ${escHtml(c.reconcile.text)} `
+      + `<button class="secondary iq-act" data-action="reconcile" data-mention="${c.mention_id}">Retry reconciliation</button></div>`;
+}
+
 async function iqHandleAction(btn) {
   const action = btn.dataset.action, m = Number(btn.dataset.mention);
+  const c = iqCases.get(m);
   const caseEl = document.getElementById(`iq-case-${m}`);
   const msgEl = document.getElementById(`iq-msg-${m}`);
   const supersedes = caseEl && caseEl.dataset.supersedes ? Number(caseEl.dataset.supersedes) : null;
   const note = (document.getElementById(`iq-note-${m}`) || {}).value || null;
   const say = (t) => { if (msgEl) msgEl.textContent = t; };
+  const priorConfirmed = c.current_correction && c.current_correction.resolution === 'confirmed';
+  let reconcileAfter = false, reconcileNconst = null, saved = 'Saved.';
   try {
     if (action === 'confirm' || action === 'confirm-lookup') {
       const path = btn.dataset.import === '1' ? 'import-and-confirm' : 'confirm';
-      await iqPostJson(`/api/identity-review/mention/${m}/${path}`, {nconst: btn.dataset.nconst, note, supersedes_correction_id: supersedes});
+      await iqPostJson(`/api/identity-review/pair/${path}`, {mentioned_name: c.mentioned_name, tconst: c.tconst, nconst: btn.dataset.nconst, note, supersedes_correction_id: supersedes});
+      reconcileAfter = true; reconcileNconst = btn.dataset.nconst;
     } else if (action === 'defer') {
-      await iqPostJson(`/api/identity-review/mention/${m}/leave-unresolved`, {note, supersedes_correction_id: supersedes});
+      await iqPostJson('/api/identity-review/pair/leave-unresolved', {mentioned_name: c.mentioned_name, tconst: c.tconst, note, supersedes_correction_id: supersedes});
+      reconcileAfter = priorConfirmed;       // deferring over a confirmed identity withdraws it
+      reconcileNconst = priorConfirmed ? c.current_correction.nconst : null;
     } else if (action === 'undo') {
       await iqPostJson(`/api/identity-review/correction/${btn.dataset.correction}/undo`);
+      reconcileAfter = priorConfirmed; reconcileNconst = priorConfirmed ? c.current_correction.nconst : null;
+      saved = 'Decision undone.';
+    } else if (action === 'open-film') {
+      await renderStandaloneFilm(c.tconst);
+      return;
+    } else if (action === 'open-actor') {
+      await renderActorPage(btn.dataset.nconst);
+      return;
+    } else if (action === 'reconcile') {
+      const cc = c.current_correction;
+      await iqReconcile(m, cc && cc.nconst);
+      return;
     } else if (action === 'lookup') {
       const nconst = (document.getElementById(`iq-nconst-${m}`).value || '').trim();
       const out = document.getElementById(`iq-lookup-${m}`);
@@ -1969,12 +2042,30 @@ async function iqHandleAction(btn) {
     say(e.message);
     return;
   }
+  c.reconcile = null;
   await iqRefreshCase(m);
   const after = document.getElementById(`iq-msg-${m}`);
-  if (after) after.textContent = action === 'undo' ? 'Decision undone.' : 'Saved.';
+  if (after) after.textContent = saved;
+  if (reconcileAfter) {
+    if (after) after.textContent = saved + ' Reconciling this film...';
+    await iqReconcile(m, reconcileNconst, saved);
+  }
 }
 
 document.getElementById('identity-queue-btn').addEventListener('click', loadIdentityQueue);
+// Direct route: the banner at the top of the page and #identity-queue in the URL both open the queue.
+(async function setupIdentityBanner() {
+  const link = document.getElementById('identity-banner-link');
+  link.addEventListener('click', () => { if (!document.querySelector('#identity-queue-results .iq-case')) loadIdentityQueue(); });
+  if (location.hash === '#identity-queue') loadIdentityQueue();
+  try {
+    const d = await fetchJson('/api/identity-review/queue?limit=1');
+    if (d.corroborated_total > 0) {
+      link.textContent = `${d.corroborated_total} identity cases are corroborated by independent evidence and ready for your review -- open the identity queue`;
+      document.getElementById('identity-banner').style.display = 'block';
+    }
+  } catch { /* the banner is a convenience; the section below still works */ }
+})();
 document.getElementById('identity-queue-results').addEventListener('click', (ev) => {
   const btn = ev.target.closest('button.iq-act');
   if (btn) iqHandleAction(btn);
