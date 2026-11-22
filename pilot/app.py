@@ -32,7 +32,7 @@ from pilot.character_evidence import (
 )
 from pilot.characteristic_search import CharacteristicSearchError, SOURCED_SUBTYPES, search_titles
 from pilot.effective_outcome import effective_outcome_for_pair
-from pilot.identity_queue import build_identity_queue
+from pilot.identity_queue import build_identity_queue, list_current_decisions
 from pilot.media import ANY_MEDIA, FILMS, MediaError, TV_TYPE_ORDER, check_media, media_counts, media_of, type_label, types_for
 from pilot.identity_review import (
     IdentityReviewError,
@@ -908,6 +908,14 @@ def api_identity_review_pair_leave_unresolved(body: IdentityPairIn):
         )
         conn.commit()
         return {"correction_id": correction_id}
+
+
+@app.get("/api/identity-review/decisions")
+def api_identity_review_decisions(limit: int = 100):
+    """The identity decisions that currently stand, newest first (read-only)."""
+    with get_conn() as conn:
+        decisions, total = list_current_decisions(conn.cursor(), max(1, min(limit, 500)), with_total=True)
+        return {"decisions": decisions, "total": total}
 
 
 @app.get("/api/identity-review/current-correction")

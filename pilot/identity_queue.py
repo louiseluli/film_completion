@@ -286,3 +286,29 @@ def build_identity_queue(cur, search, *, limit: int = 10) -> dict:
         })
     return {"summary": summarize(rows), "cases": cases,
             "corroborated_total": sum(1 for r in rows if r["tier"] == "actionable_corroborated")}
+
+
+def list_current_decisions(cur, limit: int = 100, *, with_total: bool = False):
+    """Every identity decision that currently stands (confirmed or deferred), newest first, with the
+    film and the chosen person. Reconciling a confirmed mention removes it from the unresolved queue,
+    so without this list a decided case could no longer be reopened (film page, actor page, undo)."""
+    cur.execute(f"SELECT {', '.join(_CORRECTION_COLUMNS)} FROM personal.identity_corrections ORDER BY correction_id")
+    rows = [dict(zip(_CORRECTION_COLUMNS, r, strict=True)) for r in cur.fetchall()]
+    all_current = sorted(_reduce_to_current(rows), key=lambda r: r["correction_id"], reverse=True)
+    current = all_current[:limit]
+    out = []
+    for r in current:
+        cur.execute("SELECT primary_title, start_year, title_type FROM core.titles WHERE tconst=%s", (r["tconst"],))
+        title, year, ttype = cur.fetchone()
+        person = None
+        if r["nconst"]:
+            cur.execute("SELECT primary_name, birth_year, death_year FROM core.persons WHERE nconst=%s", (r["nconst"],))
+            row = cur.fetchone()
+            person = {"nconst": r["nconst"], "primary_name": row[0] if row else None,
+                      "birth_year": row[1] if row else None, "death_year": row[2] if row else None}
+        out.append({
+            "correction_id": r["correction_id"], "mentioned_name": r["mentioned_name"], "tconst": r["tconst"],
+            "primary_title": title, "start_year": year, "title_type": ttype, "title_type_label": type_label(ttype),
+            "resolution": r["resolution"], "person": person, "note": r["note"], "decided_at": str(r["created_at"]),
+        })
+    return (out, len(all_current)) if with_total else out

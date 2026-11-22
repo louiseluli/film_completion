@@ -1167,3 +1167,139 @@ class TestBlindReviewUI:
         page.wait_for_selector("#blind-review-body .br-reveal .obs-item")
         assert "Surfaced by:" in page.inner_text("#blind-review-body")
         assert page.page_errors == []
+
+
+def _in_view(pg, selector):
+    """True once the first match's top edge is inside the visible window (smooth scroll finished)."""
+    pg.wait_for_function(
+        "(sel) => { const e = document.querySelector(sel); if (!e) return false; const r = e.getBoundingClientRect(); "
+        "return r.top >= -2 && r.top < window.innerHeight - 40; }", arg=selector, timeout=8000,
+    )
+    return True
+
+
+@requires_browser
+class TestPanelNavigation:
+    """Regression: 'Open film' / 'Open actor page' worked (the API answered) but the panel opens near the
+    bottom of a very long page, so from the identity queue it looked like nothing happened."""
+
+    def test_open_film_and_open_actor_page_scroll_their_panel_into_view_from_the_real_buttons(self, browser_pilot):
+        from tests.test_pilot_identity_queue import FILM, NAME, PERSON, cleanup_queue_case, seed_queue_case
+        base_url, browser = browser_pilot
+        conn = psycopg2.connect(os.environ[TEST_DATABASE_ENV_VAR])
+        ids = seed_queue_case(conn)
+        cur = conn.cursor()
+        pg = browser.new_page(viewport={"width": 1280, "height": 800})
+        try:
+            pg.goto(base_url + "/#identity-queue", wait_until="networkidle")
+            pg.wait_for_selector(".iq-case")
+            card = pg.locator(".iq-case", has_text=NAME)
+            # the page is long: the destination really is far from the button
+            far = pg.evaluate("document.getElementById('standalone-films').getBoundingClientRect().top + window.scrollY")
+            assert far > 1500
+
+            card.get_by_role("button", name="Open film").click()
+            pg.wait_for_selector("#standalone-films [data-view='film:%s'] h2" % FILM)
+            _in_view(pg, "#standalone-films [data-view='film:%s']" % FILM)
+            assert "Fixture Feature Two" in pg.inner_text("#standalone-films [data-view='film:%s'] h2" % FILM)
+            assert "scrolled to it" in pg.inner_text("#iq-msg-%s" % card.get_attribute("data-mention"))
+            # spoilers stay hidden: the reveal button exists, nothing death-related is shown
+            panel = pg.inner_text("#standalone-films [data-view='film:%s']" % FILM)
+            assert "Reveal death details" in panel or "death info unavailable" in panel
+            assert "documented death" not in panel and "Current settled deaths" not in panel
+
+            # confirm, then use the real Open actor page button
+            card.get_by_role("button", name="Confirm " + NAME).click()
+            pg.wait_for_selector(".iq-case:has-text('Reconciled')")
+            conn.commit()
+            cur.execute("SELECT count(*) FROM personal.identity_corrections WHERE mentioned_name=%s", (NAME,))
+            before = cur.fetchone()[0]
+            pg.evaluate("window.scrollTo(0, 0)")
+            pg.locator(".iq-case", has_text=NAME).get_by_role("button", name="Open actor page").click()
+            pg.wait_for_selector("#standalone-films [data-view='actor:%s'] h2" % PERSON)
+            _in_view(pg, "#standalone-films [data-view='actor:%s']" % PERSON)
+            assert NAME in pg.inner_text("#standalone-films [data-view='actor:%s'] h2" % PERSON)
+            # opening views never touches an identity decision
+            conn.commit()
+            cur.execute("SELECT count(*) FROM personal.identity_corrections WHERE mentioned_name=%s", (NAME,))
+            assert cur.fetchone()[0] == before == 1
+
+            # reopening an already-open view brings it back instead of stacking a duplicate
+            pg.evaluate("window.scrollTo(0, 0)")
+            pg.locator(".iq-case", has_text=NAME).get_by_role("button", name="Open film").click()
+            _in_view(pg, "#standalone-films [data-view='film:%s']" % FILM)
+            assert pg.locator("#standalone-films [data-view='film:%s']" % FILM).count() == 1
+        finally:
+            pg.close()
+            conn.rollback()
+            cleanup_queue_case(conn, ids)
+            conn.close()
+
+    def test_a_failed_open_shows_an_inline_error_next_to_the_button(self, browser_pilot):
+        from tests.test_pilot_identity_queue import FILM, NAME, cleanup_queue_case, seed_queue_case
+        base_url, browser = browser_pilot
+        conn = psycopg2.connect(os.environ[TEST_DATABASE_ENV_VAR])
+        ids = seed_queue_case(conn)
+        pg = browser.new_page(viewport={"width": 1280, "height": 800})
+        try:
+            pg.goto(base_url + "/#identity-queue", wait_until="networkidle")
+            pg.wait_for_selector(".iq-case")
+            pg.route("**/api/title/%s" % FILM, lambda route: route.fulfill(status=500, content_type="application/json",
+                                                                            body='{"detail": "boom"}'))
+            card = pg.locator(".iq-case", has_text=NAME)
+            card.get_by_role("button", name="Open film").click()
+            pg.wait_for_function("document.querySelector('.iq-case .meta[id^=iq-msg]').innerText.includes('Could not open')")
+            assert "boom" in card.inner_text()
+            assert "Could not load this film: boom" in pg.inner_text("#standalone-films")     # and in the panel, with Retry
+            _in_view(pg, "#standalone-films [data-view='film:%s']" % FILM)
+        finally:
+            pg.close()
+            cleanup_queue_case(conn, ids)
+            conn.close()
+
+    def test_decided_cases_stay_reachable_after_a_reload(self, browser_pilot):
+        from tests.test_pilot_identity_queue import FILM, NAME, PERSON, cleanup_queue_case, seed_queue_case
+        base_url, browser = browser_pilot
+        conn = psycopg2.connect(os.environ[TEST_DATABASE_ENV_VAR])
+        ids = seed_queue_case(conn)
+        cur = conn.cursor()
+        pg = browser.new_page(viewport={"width": 1280, "height": 800})
+        try:
+            pg.goto(base_url + "/#identity-queue", wait_until="networkidle")
+            pg.wait_for_selector(".iq-case")
+            pg.locator(".iq-case", has_text=NAME).get_by_role("button", name="Confirm " + NAME).click()
+            pg.wait_for_selector(".iq-case:has-text('Reconciled')")
+            pg.reload(wait_until="networkidle")                              # the reconciled case has left the queue...
+            pg.wait_for_selector("#iq-decisions .iq-decision-row")
+            assert pg.locator(".iq-case", has_text=NAME).count() == 0
+            row = pg.locator("#iq-decisions .iq-decision-row", has_text=NAME)  # ...but the decision is still listed
+            assert "confirmed" in row.inner_text() and PERSON in row.inner_text()
+            row.get_by_role("button", name="Open film").click()
+            _in_view(pg, "#standalone-films [data-view='film:%s']" % FILM)
+            row.get_by_role("button", name="Open actor page").click()
+            _in_view(pg, "#standalone-films [data-view='actor:%s']" % PERSON)
+            conn.commit()
+            cur.execute("SELECT resolution, nconst FROM personal.identity_corrections WHERE mentioned_name=%s", (NAME,))
+            assert cur.fetchall() == [("confirmed", PERSON)]                  # opening changed nothing
+            row.get_by_role("button", name="Undo").click()
+            pg.wait_for_function("document.querySelector('#iq-decisions .iq-dec-msg').innerText.includes('reconciled')")
+            conn.commit()
+            cur.execute("SELECT action FROM personal.identity_corrections WHERE mentioned_name=%s ORDER BY correction_id", (NAME,))
+            assert [r[0] for r in cur.fetchall()] == ["create", "undo"]
+        finally:
+            pg.close()
+            conn.rollback()
+            cleanup_queue_case(conn, ids)
+            conn.close()
+
+    def test_clicking_a_title_in_find_opens_its_film_page_in_view(self, page):
+        page.fill("#find-film-input", "Fixture Feature Three")
+        page.click("#find-film-btn")
+        page.wait_for_selector("#find-film-results .result-row")
+        page.evaluate("window.scrollTo(0, 0)")
+        page.locator("#find-film-results .result-row", has_text="Fixture Feature Three").click()
+        page.wait_for_selector("#standalone-films [data-view='film:tt9000003'] h2")
+        _in_view(page, "#standalone-films [data-view='film:tt9000003']")
+        assert "Fixture Feature Three" in page.inner_text("#standalone-films [data-view='film:tt9000003'] h2")
+        assert "documented death" not in page.inner_text("#standalone-films")
+        assert page.page_errors == []

@@ -230,3 +230,23 @@ class TestQueueAgainstTheDatabase:
             assert case["actor_page_found"] is True
         finally:
             cleanup_queue_case(pg_conn, ids)
+
+
+@requires_pg
+class TestCurrentDecisions:
+    def test_a_confirmed_decision_is_listed_with_its_film_and_person_and_undo_removes_it(self, pg_conn):
+        from pilot.identity_queue import list_current_decisions
+        from pilot.identity_review import confirm_identity, undo_correction
+        ids = seed_queue_case(pg_conn)
+        try:
+            cur = pg_conn.cursor()
+            cid = confirm_identity(cur, NAME, FILM, PERSON)
+            pg_conn.commit()
+            row = next(d for d in list_current_decisions(cur) if d["mentioned_name"] == NAME)
+            assert row["resolution"] == "confirmed" and row["person"]["nconst"] == PERSON
+            assert row["primary_title"] == "Fixture Feature Two" and row["correction_id"] == cid
+            undo_correction(cur, cid)
+            pg_conn.commit()
+            assert not [d for d in list_current_decisions(cur) if d["mentioned_name"] == NAME]
+        finally:
+            cleanup_queue_case(pg_conn, ids)

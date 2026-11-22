@@ -45,6 +45,9 @@
   .na { color: var(--muted); font-style: italic; }
   .cinemorgue { margin-top: 6px; font-size: 0.78rem; }
   .cinemorgue .reveal-btn { font-size: 0.72rem; padding: 3px 8px; margin-left: 6px; }
+  /* room below the panels so scrolling a panel to the top of the window is always possible */
+  #standalone-films:not(:empty) { min-height: 92vh; }
+  .flash-panel { outline: 2px solid var(--accent); outline-offset: 3px; transition: outline-color 1.5s; }
   .death-box { background: #26161a; border: 1px solid var(--bad); border-radius: 6px; padding: 6px 10px;
                margin-top: 4px; font-size: 0.78rem; }
   .reactions { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -1472,13 +1475,28 @@ async function renderAnchor(tconst, myGen) {
   }
 }
 
-async function renderStandaloneFilm(tconst) {
+// Film and actor pages open in the panel area near the bottom of the page. Without moving the
+// viewport, a click far up the page (e.g. in the identity queue) looked like it did nothing. Every
+// user-initiated open now scrolls its panel into view and briefly outlines it; reopening something
+// already open just brings the existing panel back into view instead of stacking a duplicate.
+// opts.scroll === false is for silent refreshes (after a reconcile) that must not move the page.
+function bringIntoView(block) {
+  block.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  block.classList.add('flash-panel');
+  setTimeout(() => block.classList.remove('flash-panel'), 2200);
+}
+
+async function renderStandaloneFilm(tconst, opts) {
+  const scroll = !(opts && opts.scroll === false);
   const container = document.getElementById('standalone-films');
+  const existing = container.querySelector(`[data-view="film:${CSS.escape(tconst)}"]`);
+  if (existing && scroll) { bringIntoView(existing); return { ok: true, reused: true }; }
   const block = document.createElement('div');
   block.className = 'anchor-block';
   block.dataset.view = 'film:' + tconst;
   block.innerHTML = `<div class="loading">Loading ${escHtml(tconst)}...</div>`;
   container.prepend(block);
+  if (scroll) bringIntoView(block);
 
   let d;
   try {
@@ -1487,7 +1505,7 @@ async function renderStandaloneFilm(tconst) {
     block.innerHTML = `<div class="death-box">Could not load this film: ${escHtml(e.message)} `
       + `<button class="secondary" onclick="this.closest('.anchor-block').remove(); renderStandaloneFilm('${tconst}')">Retry</button> `
       + `<button class="secondary" onclick="this.closest('.anchor-block').remove()">Close</button></div>`;
-    return;
+    return { ok: false, error: e.message };
   }
   let reaction = { reaction: null };
   try { reaction = await getReaction(tconst); } catch { /* best-effort */ }
@@ -1509,15 +1527,20 @@ async function renderStandaloneFilm(tconst) {
   block.innerHTML = html;
   wireReactionBlock(block, tconst);
   await renderObservationsForSlot(tconst, slot);
+  return { ok: true };
 }
 
-async function renderActorPage(nconst) {
+async function renderActorPage(nconst, opts) {
+  const scroll = !(opts && opts.scroll === false);
   const container = document.getElementById('standalone-films');
+  const existing = container.querySelector(`[data-view="actor:${CSS.escape(nconst)}"]`);
+  if (existing && scroll) { bringIntoView(existing); return { ok: true, reused: true }; }
   const block = document.createElement('div');
   block.className = 'anchor-block';
   block.dataset.view = 'actor:' + nconst;
   block.innerHTML = `<div class="loading">Loading actor...</div>`;
   container.prepend(block);
+  if (scroll) bringIntoView(block);
 
   let d;
   try {
@@ -1525,7 +1548,7 @@ async function renderActorPage(nconst) {
   } catch (e) {
     block.innerHTML = `<div class="death-box">Could not load this person: ${escHtml(e.message)} `
       + `<button class="secondary" onclick="this.closest('.anchor-block').remove()">Close</button></div>`;
-    return;
+    return { ok: false, error: e.message };
   }
 
   let html = `<h2>${escHtml(d.primary_name)}${d.birth_year ? ` (${d.birth_year}${d.death_year ? '-' + d.death_year : ''})` : ''}</h2>`;
@@ -1605,6 +1628,7 @@ async function renderActorPage(nconst) {
 
   html += `<button class="secondary" style="margin-top:10px" onclick="this.closest('.anchor-block').remove()">Close</button>`;
   block.innerHTML = html;
+  return { ok: true };
 }
 
 async function toggleActorFilmography(nconst, filmoId) {
@@ -2199,12 +2223,57 @@ async function loadIdentityQueue() {
   d.cases.forEach(c => iqCases.set(c.mention_id, c));
   const chips = Object.entries(d.summary.counts_by_tier)
     .map(([t, n]) => `<span class="tag">${escHtml(IQ_TIER_LABELS[t] || t)}: ${n}</span>`).join(' ');
-  el.innerHTML = `<div class="pool-note"><strong>${d.summary.total} unresolved mentions</strong> in the watched cohort, all classified.</div>`
+  el.innerHTML = `<div id="iq-decisions"></div><div class="pool-note"><strong>${d.summary.total} unresolved mentions</strong> in the watched cohort, all classified.</div>`
     + `<div style="margin-bottom:8px">${chips}</div>`
     + `<div class="pool-note"><strong>${d.corroborated_total} corroborated cases come first</strong> -- Wikidata's cast list for the film names the same IMDb person. `
     + `Showing ${d.cases.length} actionable cases (at most one per film).</div>`
     + `<div class="obs-list" id="iq-cases">${d.cases.map(renderIqCase).join('') || '<div class="meta">No actionable cases.</div>'}</div>`;
+  loadIqDecisions();
 }
+
+// Decisions that currently stand. A confirmed case leaves the unresolved queue once its film is
+// reconciled, so this is where it can still be reopened (film, actor page) or undone.
+async function loadIqDecisions() {
+  const el = document.getElementById('iq-decisions');
+  if (!el) return;
+  let d;
+  try { d = await fetchJson('/api/identity-review/decisions?limit=100'); }
+  catch (e) { el.innerHTML = `<div class="death-box">Could not load your decisions: ${escHtml(e.message)}</div>`; return; }
+  const items = d.decisions;
+  el.innerHTML = `<h3 style="margin-top:6px">Your decisions (${d.total > items.length ? `newest ${items.length} of ${d.total}` : items.length})</h3>`
+    + (items.length ? `<div class="obs-list">` + items.map(x => `<div class="obs-item iq-decision-row" data-tconst="${escHtml(x.tconst)}" data-correction="${x.correction_id}" data-nconst="${escHtml(x.person ? x.person.nconst : '')}">`
+      + `<div class="obs-head"><span><strong>${escHtml(x.primary_title)}</strong>${x.start_year ? ' (' + x.start_year + ')' : ''}${typeBadge(x.title_type, x.title_type_label)} &mdash; ${escHtml(x.mentioned_name)}</span>`
+      + `<span class="tag">${x.resolution === 'confirmed' ? 'confirmed' : 'deferred'}</span></div>`
+      + `<div class="meta">${x.person ? escHtml((x.person.primary_name || x.person.nconst) + ' (' + x.person.nconst + ')') : 'reviewed, left unresolved'}${x.note ? ' -- ' + escHtml(x.note) : ''}</div>`
+      + `<div class="row"><button class="secondary iq-dec" data-act="film">Open film</button>`
+      + (x.person ? `<button class="secondary iq-dec" data-act="actor">Open actor page</button>` : '')
+      + `<button class="secondary iq-dec" data-act="undo">Undo</button></div><div class="meta iq-dec-msg"></div></div>`).join('') + `</div>`
+      : '<div class="meta">No decisions recorded yet.</div>');
+}
+
+async function iqDecisionAction(btn) {
+  const row = btn.closest('.iq-decision-row'), msg = row.querySelector('.iq-dec-msg');
+  const tconst = row.dataset.tconst, nconst = row.dataset.nconst, act = btn.dataset.act;
+  if (act === 'film' || act === 'actor') {
+    const r = act === 'film' ? await renderStandaloneFilm(tconst) : await renderActorPage(nconst);
+    msg.textContent = r && r.ok ? 'Opened in the panel below -- scrolled to it.' : `Could not open it: ${r ? r.error : 'unknown error'}`;
+    return;
+  }
+  btn.disabled = true; msg.textContent = 'Undoing...';
+  try {
+    await iqPostJson(`/api/identity-review/correction/${row.dataset.correction}/undo`);
+    msg.textContent = 'Decision undone. Reconciling the film...';
+    try {
+      await iqPostJson(`/api/identity-review/title/${encodeURIComponent(tconst)}/reconcile`);
+      msg.textContent = 'Decision undone and the film reconciled.';
+    } catch (e) { msg.textContent = `Decision undone, but reconciling the film failed: ${e.message}`; }
+    iqRefreshOpenViews(tconst, nconst);
+  } catch (e) { msg.textContent = e.message; btn.disabled = false; }
+}
+document.getElementById('identity-queue-results').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button.iq-dec');
+  if (b) iqDecisionAction(b);
+});
 
 async function iqRefreshCase(mentionId) {
   const c = iqCases.get(mentionId);
@@ -2226,7 +2295,7 @@ async function iqRefreshOpenViews(tconst, nconst) {
   for (const b of open) {
     const [kind, id] = b.dataset.view.split(':');
     b.remove();
-    if (kind === 'film') await renderStandaloneFilm(id); else await renderActorPage(id);
+    if (kind === 'film') await renderStandaloneFilm(id, { scroll: false }); else await renderActorPage(id, { scroll: false });
   }
 }
 
@@ -2280,11 +2349,10 @@ async function iqHandleAction(btn) {
       await iqPostJson(`/api/identity-review/correction/${btn.dataset.correction}/undo`);
       reconcileAfter = priorConfirmed; reconcileNconst = priorConfirmed ? c.current_correction.nconst : null;
       saved = 'Decision undone.';
-    } else if (action === 'open-film') {
-      await renderStandaloneFilm(c.tconst);
-      return;
-    } else if (action === 'open-actor') {
-      await renderActorPage(btn.dataset.nconst);
+    } else if (action === 'open-film' || action === 'open-actor') {
+      const result = action === 'open-film' ? await renderStandaloneFilm(c.tconst) : await renderActorPage(btn.dataset.nconst);
+      const what = action === 'open-film' ? `the film page for ${c.primary_title}` : `the actor page for ${btn.dataset.nconst}`;
+      say(result && result.ok ? `Opened ${what} in the panel below -- scrolled to it.` : `Could not open ${what}: ${result ? result.error : 'unknown error'}`);
       return;
     } else if (action === 'reconcile') {
       const cc = c.current_correction;
