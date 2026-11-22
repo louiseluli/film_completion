@@ -4,9 +4,9 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-11-22. **§19 is the CURRENT checkpoint** (local Cinemorgue
-recovery, identity queue, TMDB TV resolution, frontend/audit closure; HEAD at the time of
-writing `4bdb953` plus this handoff commit). Sections
+Last updated: 2026-11-22. **§20 is the CURRENT checkpoint** (finished local Cinemorgue
+audit, corroborated identity cases with reconcile, recommendation review set); §19 is the
+previous one and still accurate where §20 doesn't say otherwise. Sections
 §3, §4 and §9 below are frozen August snapshots and are stale wherever they
 disagree with §19; the live DB and `git log` are always the final word.
 
@@ -4514,3 +4514,106 @@ files, deliberately untouched.
 ### 19.5 Tests (run with `set -a; . ./.env; set +a` so the `*_test` database is used)
 
 `tests/test_source_absent_audit.py`, `tests/test_source_absent_recovery_batches.py`, `tests/test_pilot_identity_queue.py`, `tests/test_pilot_identity_review.py`, `tests/test_pilot_browser_regression.py`, `tests/test_tmdb_tv_resolve.py`, `tests/test_cinemorgue_*.py`.
+
+---
+
+## 20. Audit completion, identity review and recommendation review — 2026-11-22 (CURRENT)
+
+Verified in this pass (labels per §1). Nothing pushed; no feature build, scoring change, Shadow
+activation, Batch 13 or unwatched import. `hello.cpp` / `test.cpp` untouched. One process note: I
+used `git commit --amend` once on my own, unpushed commit (`353f535`→`e82024f`, a results-file
+number fix) although §1 says no amend without a controller request.
+
+### 20.1 How to open the pilot
+
+```
+cd /Users/louisesfer/Documents/Programming/film_completion
+set -a; . ./.env; set +a
+.venv/bin/python -m uvicorn pilot.app:app --port 8100 --host 127.0.0.1     # restart any older instance on 8100 first
+open http://127.0.0.1:8100/                      # recommendation review
+open http://127.0.0.1:8100/#identity-queue       # straight to the identity queue
+```
+
+An instance started before this pass keeps running the old code; restart it to see the changes.
+
+### 20.2 Local Cinemorgue audit — finished (`RUNTIME/LIVE DATA CONFIRMED`)
+
+Every eligible watched `source_absent` title (1,162 at the start of this pass; 968 unaudited) has now
+been checked against pinned snapshot `2026-05-04`: `cinemorgue.source_absent_audit_log` has 1,170 rows
+(52 under `v1-title-year`, 1,118 under `v2-independent-evidence`), **0 unaudited**. Batches 4–23 ran
+in resumable batches of 50 (last: 18). Per-batch lists (pages linked, assertions, events, leads, no
+evidence) are in `pipeline/postgres/source_absent_recovery_batches_result.json`.
+
+| v2 totals | |
+|---|---|
+| titles audited | 1,118 |
+| recoverable (confirmed) | 30 |
+| title pages linked | 15 (film/TV-movie/mini-series pages; page + sources visible in the ledger evidence) |
+| actor-page assertions imported | 21 → 18 death events |
+| ambiguous leads | 5 (*The Killer* 2022 unconfirmed page + 4 episodic TV-series pages) |
+| no evidence found | 1,083 — still shown as `source_absent`; absence of evidence, not proof of absence |
+
+**Defect found while validating batch 4 (fixed, `e82024f`):** 8 linked pages of ingest type `unknown`
+(ingest only calls a page `title` when its name ends in a bare `(YYYY)`, so e.g. *The Lion King
+(1994; animated)* is `unknown`) had parseable death lists the reconciler never read, so titles read
+"no death information documented" while their pages documented deaths. `populate_title_page_claims_
+for_titles` now parses matched `title` **or** `unknown` pages; reconciling the 16 affected titles added
+25 claims / 23 death events / 13 new unresolved mentions (*IT* 1990, *Rose Red*, *Salem's Lot*, *The
+Lion King* now carry evidence). Episodic **tvSeries** pages (guest deaths per episode — Fresh Prince,
+Ally McBeal, Nip/Tuck, Death Note) cannot be represented by the film importer, so their 4 links were
+withdrawn (they read `source_absent` again) and the ledger rows were corrected to
+`unresolved_possible_match` with `unsupported_reason: episodic_tv_series_page_not_importable`.
+
+Watched-cohort Cinemorgue status now (2,358 titles): complete 596, incomplete_unresolved_people 559,
+page_matched_no_death_information 34, manual_review 31, **source_absent 1,138**.
+
+### 20.3 Identity queue (`RUNTIME CONFIRMED`; decisions are Louise's)
+
+- Queue now covers 1,207 unresolved mentions (13 more from the reconciled pages): 8 corroborated,
+  263 unique-plausible, 385 birth-year-unknown, 232 several namesakes, 41 none plausible, 240 no
+  such person, 20 multi-character, 18 deferred. `pipeline/postgres/identity_queue_classification.json`.
+- The **8 corroborated cases are always listed first** (Jeroen Krabbe/*Jumpin' Jack Flash*, Shô
+  Kosugi/*Blind Fury*, Ramon Estevez/*Alligator II*, Rene Auberjonois/*The Princess Diaries*, Renee
+  Zellweger/*White Oleander*, Raekwon/*Scary Movie 3*, Ruben Blades/*Safe House*, Dino Kelly/*Den of
+  Thieves: Pantera*). A banner at the top of the page and `/#identity-queue` open the queue directly.
+  Each card shows the Cinemorgue film- and actor-page excerpts, the IMDb candidate with plausibility
+  reasons, the attributed Wikidata cast statement, and (7 of 8) that Cinemorgue's own actor page links
+  the same IMDb id.
+- Confirm / correct (and undo or defer over a confirmed identity) now **reconcile the film**, then
+  re-render any open film/actor view. The decision is saved first; if reconcile fails the card says
+  so and offers **Retry reconciliation**. Decisions are keyed by (mentioned name, film) because
+  reconciling re-creates `unresolved_mentions` rows (ids go stale).
+- Tested in `film_completion_v2_test` (`TestIdentityQueue`): confirm, undo, defer, correct (supersedes
+  a deferral), malformed id, reconcile + open-view refresh, failed reconcile + retry. **No decision
+  was made on production** (`personal.identity_corrections` is still 254 rows).
+
+### 20.4 Recommendation review set (`RUNTIME CONFIRMED` on real data)
+
+Preselected shortlist = five rich films + one sparse title, chosen from coverage and spread only:
+*Camille* (1936, Drama/Romance), *The African Queen* (1951), *A Clockwork Orange* (1971), *Frida*
+(2002), *Another Round* (2020), and the deliberately sparse *The Fresh Prince of Bel-Air* (1990; 5 of
+17 components — the frozen feature build predates its TMDB enrichment, which the card says).
+Five unwatched recommendations per anchor, each with its three largest real contributions
+(`ranking_drivers`, share of score) and, when language/country/decade/runtime crowd the top, a
+separate "Strongest content reasons" line. Written up in `docs/RECOMMENDATION_REVIEW_PROPOSED_ANCHORS.md`.
+
+Verified: Watched / Unwatched / All pools (2,358 / 231 / 2,589 candidates; "Not yet watched" on every
+unwatched card); the three discovery examples respect the chosen pool and re-run when it changes
+(a bug: presets used to force "All"). Lombard screwball 2 (both watched); time travel 59 = 35
+unwatched + 24 watched; horror + protagonists survive 0 confirmed matches, 0 documented non-matches,
+435 = 58 + 377 **endings not yet assessed**, listed apart from confirmed matches.
+
+### 20.5 Remaining work
+
+1. **Manual review queue**: the 8 corroborated cases first, then 263 unique-plausible; the
+   other tiers need a human choice or outside evidence. Reconcile each confirmed film.
+2. **No-evidence titles**: 1,138 watched titles remain `source_absent`; further recovery needs a
+   different source or snapshot (a new snapshot makes titles eligible again via the ledger).
+3. **Episodic TV series pages** (4 leads) need an episode-aware importer before they can be linked.
+4. Recommendation review is Louise's to do; scoring/feature build were not touched, so the sparse
+   anchor's thin explanation is a property of the frozen build until a rebuild is authorized.
+5. Still **paused**: Batch 13, unwatched imports, feature-build rebuilds, Shadow activation, pushing.
+
+Tests (use `set -a; . ./.env; set +a`): `tests/test_source_absent_audit.py`, `test_source_absent_recovery_batches.py`,
+`test_cinemorgue_scoped_claims.py`, `test_pilot_identity_queue.py`, `test_pilot_shortlist.py`,
+`test_pilot_browser_regression.py` (+ the other `test_pilot_*` and `test_cinemorgue_*`).

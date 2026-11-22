@@ -15,11 +15,13 @@ class TestPopulateTitlePageClaimsForTitles:
         target, the other is a control that must be left untouched."""
         cur = pg_conn.cursor()
         cur.execute(
-            "SELECT p.nconst, p.primary_name, t.tconst, t.primary_title, t.start_year "
+            # one pair per FILM (each gets its own page keyed by tconst) and a stable order -- an
+            # unordered LIMIT 2 could return two actors of the same film and violate the page key
+            "SELECT DISTINCT ON (t.tconst) p.nconst, p.primary_name, t.tconst, t.primary_title, t.start_year "
             "FROM core.title_principals pr JOIN core.persons p ON p.nconst = pr.nconst "
             "JOIN core.titles t ON t.tconst = pr.tconst WHERE pr.category IN ('actor','actress') "
             "AND NOT EXISTS (SELECT 1 FROM cinemorgue.outcome_claims oc "
-            "WHERE oc.nconst = p.nconst AND oc.tconst = t.tconst) LIMIT 2",
+            "WHERE oc.nconst = p.nconst AND oc.tconst = t.tconst) ORDER BY t.tconst, p.nconst LIMIT 2",
         )
         rows = cur.fetchall()
         assert len(rows) == 2, "fixture needs at least 2 untouched (actor,title) pairs in the seed data"
