@@ -412,9 +412,10 @@ def _actor_page_text_search(cur, tconst: str, *, cast_limit: int = 15) -> list[d
 
 
 def audit_title(cur, tconst: str, candidate_pages: list[tuple[int, str, str]] | None = None) -> dict:
-    cur.execute("SELECT start_year FROM core.titles WHERE tconst=%s", (tconst,))
+    cur.execute("SELECT start_year, title_type FROM core.titles WHERE tconst=%s", (tconst,))
     row = cur.fetchone()
     film_year = row[0] if row else None
+    title_type = row[1] if row else None
 
     aliases = _build_aliases(cur, tconst)
     if candidate_pages is None:
@@ -430,6 +431,16 @@ def audit_title(cur, tconst: str, candidate_pages: list[tuple[int, str, str]] | 
     remakes_or_unrelated_same_title = [m for m in all_title_matches if m["is_different_year_same_title"]]
     actor_page_hits = _actor_page_text_search(cur, tconst)
 
+    # An episodic TV-series page lists guest deaths per EPISODE ("(Episode 4.12 ...)"),
+    # which the film-oriented importer cannot represent: linking it would make the
+    # title read "no death information documented" while the page documents deaths.
+    # So it stays a visible lead, never a confirmed link. (Single-work pages -- films,
+    # TV movies, mini-series -- are character-based and importable.)
+    if title_type == "tvSeries":
+        for m in title_matches:
+            if m["confirmed"]:
+                m["confirmed"] = False
+                m["unsupported_reason"] = "episodic_tv_series_page_not_importable"
     confirmed_title_matches = [m for m in title_matches if m["confirmed"]]
     confirmed_actor_hits = [h for h in actor_page_hits if h["confirmed"]]
 

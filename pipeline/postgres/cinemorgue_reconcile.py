@@ -495,10 +495,16 @@ def populate_title_page_claims_for_titles(
     from pipeline.postgres.cinemorgue_title_attempts import populate_title_snapshot_attempts
 
     cur = conn.cursor()
+    # page_type 'unknown' is included on purpose: ingest classifies a page as
+    # 'title' only when its name ends in a bare "(YYYY)", so a real film page
+    # named like "The Lion King (1994; animated)" is 'unknown'. Such a page only
+    # has a matched title_matches row through an explicit, evidence-checked
+    # recovery link (source_absent_audit), and this stays bounded to the
+    # caller's tconst list.
     cur.execute(
         "SELECT sp.id, sp.raw_wikitext FROM cinemorgue.source_pages sp "
         "JOIN cinemorgue.title_matches tm ON tm.source_page_id = sp.id "
-        "WHERE tm.tconst = ANY(%s) AND tm.match_status = 'matched' AND sp.page_type = 'title'",
+        "WHERE tm.tconst = ANY(%s) AND tm.match_status = 'matched' AND sp.page_type IN ('title', 'unknown')",
         (tconsts,),
     )
     title_page_rows = cur.fetchall()

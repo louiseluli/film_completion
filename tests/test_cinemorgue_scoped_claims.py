@@ -88,6 +88,19 @@ class TestPopulateTitlePageClaimsForTitles:
         cur.execute("SELECT count(*) FROM cinemorgue.death_events WHERE tconst=%s", (tconst_a,))
         assert cur.fetchone()[0] == 1
 
+    def test_a_matched_unknown_type_film_page_is_parsed_too(self, pg_conn, two_title_pages):
+        # Real case: "The Lion King (1994; animated)" is page_type 'unknown' (ingest only
+        # classifies a name ending in a bare "(YYYY)" as 'title'), yet its page lists deaths.
+        # Once an evidence-checked link exists, its claims must not be silently skipped.
+        cur = pg_conn.cursor()
+        tconst_a = two_title_pages["a"]
+        cur.execute("UPDATE cinemorgue.source_pages SET page_type='unknown' WHERE snapshot_id=%s AND cinemorgue_page_id=%s",
+                    (SNAPSHOT_ID, tconst_a))
+        pg_conn.commit()
+        report = populate_title_page_claims_for_titles(pg_conn, [tconst_a])
+        assert report["title_pages_processed"] == 1
+        assert report["claims_inserted"] == 1 and report["death_events_inserted"] == 1
+
     def test_out_of_scope_title_is_never_touched(self, pg_conn, two_title_pages):
         cur = pg_conn.cursor()
         tconst_a, tconst_b = two_title_pages["a"], two_title_pages["b"]

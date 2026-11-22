@@ -472,3 +472,29 @@ class TestTitleYearCollisionNeedsIndependentEvidence:
             assert match["independent_evidence"]["status"] == "imdb_link" and match["confirmed"] is True
         finally:
             _cleanup(pg_conn)
+
+
+@requires_pg
+class TestEpisodicTvSeriesPagesAreNotLinked:
+    def test_a_year_confirmed_series_page_stays_a_lead_not_a_confirmed_link(self, pg_conn):
+        # A series page lists guest deaths per EPISODE; the film importer cannot represent
+        # that, so linking it would make the title read "no death information documented".
+        cur = pg_conn.cursor()
+        cur.execute(
+            "INSERT INTO core.titles (tconst, title_type, primary_title, original_title, is_adult, start_year, "
+            "snapshot_id) VALUES ('tt9000903', 'tvSeries', 'Fixture Show', 'Fixture Show', false, 2001, 'fixture-snapshot')",
+        )
+        page_id = _seed_page(cur, "tv1", "Fixture Show (2001 series)",
+                             "[https://www.imdb.com/title/tt9000903/ Fixture Show] (TV series; 2001 - )\n"
+                             "== Male Deaths ==\n*[[Some Guest]] (Episode 1.1 Pilot)\n", page_type="unknown")
+        pg_conn.commit()
+        try:
+            result = audit_title(cur, "tt9000903")
+            match = next(m for m in result["title_page_candidates"] if m["page_id"] == page_id)
+            assert match["year_confirmed"] is True and match["confirmed"] is False
+            assert match["unsupported_reason"] == "episodic_tv_series_page_not_importable"
+            assert result["classification"] == "unresolved_possible_match"
+        finally:
+            cur.execute("DELETE FROM core.titles WHERE tconst='tt9000903'")
+            pg_conn.commit()
+            _cleanup(pg_conn)
