@@ -88,12 +88,23 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from pipeline.postgres.cinemorgue_parse import extract_redirect_target, parse_person_page
+from pipeline.postgres.cinemorgue_parse import (
+    extract_imdb_tconst, extract_redirect_target, parse_person_page, parse_title_page,
+)
 from pipeline.postgres.cinemorgue_resolve import resolve_claim_title
 
 _YEAR_SUFFIX_RE = re.compile(r"\s*\((?:\d{4}(?:[;,][^)]*)?|[^)]*\d{4}[^)]*)\)\s*$")
 _APOSTROPHE_RE = re.compile(r"['’]")
-_PUNCT_RE = re.compile(r"[^a-z0-9]+")
+# Real collision this round found: stripping "#" as plain punctuation
+# made "#Alone" (a legitimate AKA of #Alive, tt10620868) normalize
+# identically to "Alone" (a wholly different, unrelated American film
+# that also happens to be titled "Alone" and released in 2020) --
+# title+year alone then "confirmed" a Cinemorgue page that actually
+# lists a different film's cast (Anthony Heald, Marc Menchaca -- the
+# real "Alone" (2020), not #Alive's Yoo Ah-in/Park Shin-hye/Jeon
+# Bae-soo). "#" is kept as a significant character so a hashtag-style
+# title never collapses onto its plain-word homonym.
+_PUNCT_RE = re.compile(r"[^a-z0-9#]+")
 _YEAR_IN_TITLE_RE = re.compile(r"\((\d{4})")
 
 
@@ -178,8 +189,95 @@ def _resolve_redirect_target(cur, redirect_target: str, film_year: int | None) -
     }
 
 
+def _cast_corroboration(cur, tconst: str, wikitext: str) -> dict:
+    """Cross-checks a title-page candidate's OWN listed cast (parsed via
+    the real cinemorgue_parse.parse_title_page, reused rather than a
+    new regex) against this tconst's actual core.title_principals --
+    defense-in-depth beyond title+year alone, per the real collision
+    this round found (two different, unrelated 2020 films both
+    normalizing to "alone"). checked=False means the page listed no
+    named cast to check against at all (a category-only page, e.g. 12
+    Angry Men -- title+year is all there is to go on, and nothing here
+    contradicts it). checked=True + overlap_count=0 means NAMED cast is
+    listed and NONE of it matches this film's real credits -- a real
+    contradiction, never silently accepted.
+
+    Known limitation (documented, not hidden): core.title_principals
+    only holds IMDb's top-credited people, so a page whose ONLY named
+    cast are minor supporting players can read as a conflict. Such a
+    page is reported under conflicting_evidence_excluded, never
+    silently dropped and never accepted."""
+    page_cast = {c.counterpart_title_or_actor for c in parse_title_page(wikitext or "") if c.counterpart_title_or_actor}
+    if not page_cast:
+        return {"checked": False, "page_cast_count": 0, "overlap_count": 0, "contradicted": False,
+                "page_cast": [], "overlapping_names": []}
+    cur.execute(
+        "SELECT p.primary_name FROM core.title_principals tp JOIN core.persons p ON p.nconst = tp.nconst "
+        "WHERE tp.tconst = %s", (tconst,),
+    )
+    real_cast = {normalize_title(r[0]) for r in cur.fetchall()} - {""}
+    page_cast_norm = {normalize_title(n) for n in page_cast} - {""}
+    overlap = page_cast_norm & real_cast
+    return {
+        "checked": True, "page_cast_count": len(page_cast), "overlap_count": len(overlap),
+        "contradicted": len(overlap) == 0,
+        "page_cast": sorted(page_cast), "overlapping_names": sorted(overlap),
+    }
+
+
+def _same_title_year_collisions(cur, tconst: str, page_norm: str, film_year: int | None) -> list[str]:
+    """OTHER core.titles rows whose primary/original title normalizes
+    to the same string within the same +/-1 year tolerance -- i.e. the
+    catalog itself holds a second film this exact title+year string
+    could equally refer to. Title+year alone can't tell them apart."""
+    if film_year is None or not page_norm:
+        return []
+    cur.execute(
+        "SELECT tconst, primary_title, original_title FROM core.titles "
+        "WHERE tconst <> %s AND start_year BETWEEN %s AND %s",
+        (tconst, film_year - 1, film_year + 1),
+    )
+    return sorted(
+        t for t, primary, original in cur.fetchall()
+        if page_norm in {normalize_title(primary), normalize_title(original)}
+    )
+
+
+def _independent_evidence(cur, tconst: str, wikitext: str, page_norm: str, film_year: int | None) -> dict:
+    """Title+year only GENERATES a candidate. Whether it may be accepted
+    depends on independent evidence about the page itself:
+
+      - "imdb_link": the page embeds an IMDb tt id equal to this tconst.
+      - "cast_overlap": the page's named cast includes someone credited
+        on this tconst.
+      - "conflicting": the page embeds a DIFFERENT tt id, or lists named
+        cast and none of them is credited on this tconst -- real
+        evidence it is another film that merely shares title+year.
+      - "none_available": no embedded id and no named cast to check (a
+        category-only page). Acceptable on title+year ONLY when no other
+        catalog film collides with that title+year; where one does,
+        nothing separates the two, so the page stays a lead.
+    """
+    embedded = extract_imdb_tconst(wikitext or "")
+    cast = _cast_corroboration(cur, tconst, wikitext)
+    collisions = _same_title_year_collisions(cur, tconst, page_norm, film_year)
+    if embedded is not None:
+        status = "imdb_link" if embedded == tconst else "conflicting"
+    elif cast["checked"]:
+        status = "cast_overlap" if cast["overlap_count"] > 0 else "conflicting"
+    else:
+        status = "none_available"
+    # A cast overlap alongside a mismatching embedded id is still a conflict
+    # (the id is the stronger, explicit identifier) -- handled by order above.
+    acceptable = status in ("imdb_link", "cast_overlap") or (status == "none_available" and not collisions)
+    return {
+        "status": status, "embedded_tconst": embedded, "cast": cast,
+        "colliding_tconsts": collisions, "acceptable": acceptable,
+    }
+
+
 def _title_page_matches(
-    cur, aliases: list[str], candidate_pages: list[tuple[int, str, str]], film_year: int | None,
+    cur, tconst: str, aliases: list[str], candidate_pages: list[tuple[int, str, str]], film_year: int | None,
 ) -> list[dict]:
     # Empty string is never a match -- a non-Latin-script alias (e.g. a
     # Cyrillic/CJK-only regional AKA) or page title can normalize to ""
@@ -215,9 +313,26 @@ def _title_page_matches(
             "redirect_target": redirect_target, "is_different_year_same_title": is_different_year,
             "year_confirmed": year_confirmed,
         }
+        evidence_text = wikitext
         if redirect_target:
             entry.update(_resolve_redirect_target(cur, redirect_target, film_year))
             entry["year_confirmed"] = entry["redirect_target_exists_in_snapshot"] and entry["redirect_target_year_confirmed"]
+            # A redirect page carries no content of its own -- the
+            # independent evidence has to come from its TARGET page.
+            if entry["redirect_target_page_id"] is not None:
+                cur.execute("SELECT raw_wikitext FROM cinemorgue.source_pages WHERE id=%s",
+                            (entry["redirect_target_page_id"],))
+                evidence_text = cur.fetchone()[0]
+        # A different-year page is already excluded as a likely remake;
+        # everything else (confirmed OR yearless) gets its evidence checked.
+        entry["independent_evidence"] = (
+            None if is_different_year
+            else _independent_evidence(cur, tconst, evidence_text, page_norm, film_year)
+        )
+        ie = entry["independent_evidence"]
+        # confirmed = year-confirmed AND independent evidence acceptable.
+        entry["confirmed"] = bool(entry["year_confirmed"] and ie and ie["acceptable"])
+        entry["conflicting_evidence"] = bool(ie and ie["status"] == "conflicting")
         matches.append(entry)
     return matches
 
@@ -295,12 +410,18 @@ def audit_title(cur, tconst: str, candidate_pages: list[tuple[int, str, str]] | 
     aliases = _build_aliases(cur, tconst)
     if candidate_pages is None:
         candidate_pages = _candidate_pages(cur)
-    all_title_matches = _title_page_matches(cur, aliases, candidate_pages, film_year)
-    title_matches = [m for m in all_title_matches if not m["is_different_year_same_title"]]
+    all_title_matches = _title_page_matches(cur, tconst, aliases, candidate_pages, film_year)
+    same_year_matches = [m for m in all_title_matches if not m["is_different_year_same_title"]]
+    # A same-title+year page whose OWN evidence contradicts this film
+    # (a different embedded IMDb id, or named cast with no overlap with
+    # this film's credits) is another film that merely shares the
+    # string -- reported on its own, never a candidate and never a lead.
+    conflicting_evidence_excluded = [m for m in same_year_matches if m["conflicting_evidence"]]
+    title_matches = [m for m in same_year_matches if not m["conflicting_evidence"]]
     remakes_or_unrelated_same_title = [m for m in all_title_matches if m["is_different_year_same_title"]]
     actor_page_hits = _actor_page_text_search(cur, tconst)
 
-    confirmed_title_matches = [m for m in title_matches if m["year_confirmed"]]
+    confirmed_title_matches = [m for m in title_matches if m["confirmed"]]
     confirmed_actor_hits = [h for h in actor_page_hits if h["confirmed"]]
 
     if confirmed_title_matches or confirmed_actor_hits:
@@ -323,6 +444,7 @@ def audit_title(cur, tconst: str, candidate_pages: list[tuple[int, str, str]] | 
         "tconst": tconst, "film_year": film_year, "aliases_checked": aliases,
         "title_page_candidates": title_matches,
         "remakes_or_unrelated_same_title_excluded": remakes_or_unrelated_same_title,
+        "conflicting_evidence_excluded": conflicting_evidence_excluded,
         "actor_page_hits": actor_page_hits,
         "classification": classification,
     }

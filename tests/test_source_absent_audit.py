@@ -302,3 +302,173 @@ class TestAuditTitle:
             cur.execute("DELETE FROM cinemorgue.source_pages WHERE id=%s", (page_id,))
             cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id='pytest-audit-snap2'")
             pg_conn.commit()
+
+
+class TestHashtagNormalization:
+    def test_a_hashtag_title_never_collapses_onto_its_plain_word_homonym(self):
+        # Real collision: "#Alone" (an AKA of #Alive, tt10620868) used to
+        # normalize to "alone" -- identical to the unrelated film "Alone
+        # (2020)" -- so title+year alone "confirmed" the wrong page.
+        assert normalize_title("#Alone") != normalize_title("Alone (2020)")
+        assert normalize_title("#Alone") == "#alone"
+
+    def test_a_hashtag_title_still_matches_itself_across_formatting(self):
+        assert normalize_title("#Alive (2020)") == normalize_title("#alive")
+        assert normalize_title("#Alive") != normalize_title("Alive (1993)")
+
+
+_SNAP = "pytest-audit-collide"
+
+
+def _seed_page(cur, key, title, wikitext, page_type="title"):
+    cur.execute(
+        "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+        "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now()) "
+        "ON CONFLICT (snapshot_id) DO NOTHING", (_SNAP,),
+    )
+    cur.execute(
+        "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, namespace, "
+        "raw_wikitext, content_sha256) VALUES (%s, %s, %s, %s, 0, %s, 'x') RETURNING id",
+        (_SNAP, key, title, page_type, wikitext),
+    )
+    return cur.fetchone()[0]
+
+
+def _cleanup(pg_conn):
+    cur = pg_conn.cursor()
+    cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id=%s", (_SNAP,))
+    cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id=%s", (_SNAP,))
+    cur.execute("DELETE FROM core.title_akas WHERE tconst='tt9000001' AND ordering >= 9900")
+    cur.execute("DELETE FROM core.titles WHERE tconst IN ('tt9000901')")
+    pg_conn.commit()
+
+
+@requires_pg
+class TestTitleYearCollisionNeedsIndependentEvidence:
+    """Title+year only GENERATES a candidate. Where it could equally be
+    another film, independent evidence is required before accepting."""
+
+    def test_a_page_listing_only_a_different_films_cast_is_excluded_as_conflicting(self, pg_conn):
+        # The real #Alive / "Alone (2020)" shape: same normalized title (via
+        # a plain alias) + same year, but the page's named cast are people
+        # who are not credited on this film at all.
+        cur = pg_conn.cursor()
+        cur.execute("INSERT INTO core.title_akas (tconst, ordering, title) VALUES ('tt9000001', 9901, 'Fixture Alone')")
+        page_id = _seed_page(
+            cur, "c1", "Fixture Alone (1985)",
+            "== Male Deaths ==\n\n* [[Unrelated Actor]] [''Robert'']\n* [[Another Stranger]] [Sam]\n",
+        )
+        pg_conn.commit()
+        try:
+            result = audit_title(cur, "tt9000001")
+            assert result["classification"] == "no_evidence_found"
+            assert result["title_page_candidates"] == []
+            conflicting = [m for m in result["conflicting_evidence_excluded"] if m["page_id"] == page_id]
+            assert len(conflicting) == 1
+            ie = conflicting[0]["independent_evidence"]
+            assert ie["status"] == "conflicting" and ie["cast"]["overlap_count"] == 0
+            assert conflicting[0]["confirmed"] is False
+        finally:
+            _cleanup(pg_conn)
+
+    def test_a_hashtag_alias_does_not_match_the_plain_word_page_but_a_real_hashtag_page_does(self, pg_conn):
+        cur = pg_conn.cursor()
+        cur.execute("INSERT INTO core.title_akas (tconst, ordering, title) VALUES ('tt9000001', 9902, '#Fixture Alone')")
+        plain = _seed_page(
+            cur, "h1", "Fixture Alone (1985)", "== Male Deaths ==\n\n* [[Unrelated Actor]] [Sam]\n",
+        )
+        hashtag = _seed_page(
+            cur, "h2", "#Fixture Alone (1985)", "== Male Deaths ==\n\n* [[Fixture Actor One]] [Sam]\n",
+        )
+        pg_conn.commit()
+        try:
+            result = audit_title(cur, "tt9000001")
+            ids = {m["page_id"] for m in result["title_page_candidates"]}
+            assert hashtag in ids and plain not in ids
+            assert all(m["page_id"] != plain for m in result["conflicting_evidence_excluded"])
+            match = next(m for m in result["title_page_candidates"] if m["page_id"] == hashtag)
+            assert match["confirmed"] is True
+            assert match["independent_evidence"]["status"] == "cast_overlap"
+            assert result["classification"] == "recoverable_matching_gap"
+        finally:
+            _cleanup(pg_conn)
+
+    def test_overlapping_named_cast_is_independent_evidence_even_with_a_colliding_film(self, pg_conn):
+        cur = pg_conn.cursor()
+        cur.execute(
+            "INSERT INTO core.titles (tconst, title_type, primary_title, original_title, is_adult, start_year, "
+            "snapshot_id) VALUES ('tt9000901', 'movie', 'Fixture Feature One', 'Fixture Feature One', false, 1985, "
+            "'fixture-snapshot')",
+        )
+        page_id = _seed_page(
+            cur, "o1", "Fixture Feature One (1985)", "== Male Deaths ==\n\n* [[Fixture Actor One]] [Sam]\n",
+        )
+        pg_conn.commit()
+        try:
+            result = audit_title(cur, "tt9000001")
+            match = next(m for m in result["title_page_candidates"] if m["page_id"] == page_id)
+            assert match["independent_evidence"]["colliding_tconsts"] == ["tt9000901"]
+            assert match["independent_evidence"]["status"] == "cast_overlap"
+            assert match["confirmed"] is True
+        finally:
+            _cleanup(pg_conn)
+
+    def test_a_castless_page_is_not_accepted_when_another_catalog_film_shares_title_and_year(self, pg_conn):
+        # No cast, no embedded id: title+year is all there is, and the
+        # catalog holds TWO films it could mean -- must stay a lead.
+        cur = pg_conn.cursor()
+        cur.execute(
+            "INSERT INTO core.titles (tconst, title_type, primary_title, original_title, is_adult, start_year, "
+            "snapshot_id) VALUES ('tt9000901', 'movie', 'Fixture Feature One', 'Fixture Feature One', false, 1985, "
+            "'fixture-snapshot')",
+        )
+        page_id = _seed_page(cur, "k1", "Fixture Feature One (1985)", "[[Category:Films]]\n[[Category:1985 Films]]\n")
+        pg_conn.commit()
+        try:
+            result = audit_title(cur, "tt9000001")
+            assert result["classification"] == "unresolved_possible_match"
+            match = next(m for m in result["title_page_candidates"] if m["page_id"] == page_id)
+            assert match["confirmed"] is False
+            assert match["independent_evidence"]["status"] == "none_available"
+            assert match["independent_evidence"]["colliding_tconsts"] == ["tt9000901"]
+        finally:
+            _cleanup(pg_conn)
+
+    def test_a_castless_category_only_page_without_a_collision_is_still_accepted(self, pg_conn):
+        # The 12 Angry Men shape -- nothing contradicts title+year and no
+        # other film competes for it.
+        cur = pg_conn.cursor()
+        page_id = _seed_page(cur, "n1", "Fixture Feature One (1985)", "[[Category:Films]]\n")
+        pg_conn.commit()
+        try:
+            result = audit_title(cur, "tt9000001")
+            match = next(m for m in result["title_page_candidates"] if m["page_id"] == page_id)
+            assert match["confirmed"] is True
+            assert result["classification"] == "recoverable_matching_gap"
+        finally:
+            _cleanup(pg_conn)
+
+    def test_an_embedded_imdb_id_for_a_different_film_is_conflicting_and_the_right_one_is_confirming(self, pg_conn):
+        cur = pg_conn.cursor()
+        wrong = _seed_page(
+            cur, "i1", "Fixture Feature One (1985)",
+            "[https://www.imdb.com/title/tt9000002/ IMDb]\n== Male Deaths ==\n\n* [[Fixture Actor One]] [Sam]\n",
+        )
+        pg_conn.commit()
+        try:
+            result = audit_title(cur, "tt9000001")
+            # A mismatching embedded id outranks a coincidental cast overlap.
+            assert any(m["page_id"] == wrong for m in result["conflicting_evidence_excluded"])
+            assert result["title_page_candidates"] == []
+        finally:
+            _cleanup(pg_conn)
+        right = _seed_page(
+            cur, "i2", "Fixture Feature One (1985)", "[https://www.imdb.com/title/tt9000001/ IMDb]\n",
+        )
+        pg_conn.commit()
+        try:
+            result = audit_title(cur, "tt9000001")
+            match = next(m for m in result["title_page_candidates"] if m["page_id"] == right)
+            assert match["independent_evidence"]["status"] == "imdb_link" and match["confirmed"] is True
+        finally:
+            _cleanup(pg_conn)

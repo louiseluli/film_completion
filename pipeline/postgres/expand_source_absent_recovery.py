@@ -162,7 +162,11 @@ def run(conn) -> dict:
             # it on its own.
             title_links_created = []
             for m in result["title_page_candidates"]:
-                if not m["year_confirmed"]:
+                # `confirmed` = year-confirmed AND independently
+                # corroborated (embedded IMDb id / cast overlap, or no
+                # competing same-title+year film) -- title+year alone
+                # only ever generated the candidate.
+                if not m["confirmed"]:
                     continue
                 page_id = m["redirect_target_page_id"] if m["is_redirect"] else m["page_id"]
                 cur.execute("SELECT 1 FROM cinemorgue.title_matches WHERE source_page_id=%s", (page_id,))
