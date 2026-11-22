@@ -33,6 +33,7 @@ from pilot.character_evidence import (
 from pilot.characteristic_search import CharacteristicSearchError, SOURCED_SUBTYPES, search_titles
 from pilot.effective_outcome import effective_outcome_for_pair
 from pilot.identity_queue import build_identity_queue
+from pilot.media import ANY_MEDIA, FILMS, MediaError, TV_TYPE_ORDER, check_media, media_counts, media_of, type_label, types_for
 from pilot.identity_review import (
     IdentityReviewError,
     get_current_correction,
@@ -98,6 +99,21 @@ def latest_build_id(cur) -> str:
     if row is None:
         raise HTTPException(500, "No complete feature build available.")
     return row[0]
+
+
+def episode_parent(cur, tconst: str) -> dict | None:
+    """IMDb's own episode->series link (core.title_episodes), if the catalog holds it. An
+    episode's evidence stays attached to the EPISODE's own tconst; this only says which series
+    it belongs to. None means the parent series is simply not in the catalog."""
+    cur.execute(
+        "SELECT e.parent_tconst, t.primary_title, e.season_number, e.episode_number "
+        "FROM core.title_episodes e LEFT JOIN core.titles t ON t.tconst = e.parent_tconst WHERE e.tconst=%s",
+        (tconst,),
+    )
+    row = cur.fetchone()
+    return None if row is None else {
+        "series_tconst": row[0], "series_title": row[1], "season": row[2], "episode": row[3],
+    }
 
 
 def title_display(cur, tconst: str) -> dict:
@@ -171,6 +187,8 @@ def title_display(cur, tconst: str) -> dict:
     return {
         "tconst": tconst, "primary_title": primary_title, "start_year": start_year,
         "runtime_minutes": runtime_minutes, "title_type": title_type,
+        "title_type_label": type_label(title_type), "media": media_of(title_type),
+        "episode_of": episode_parent(cur, tconst) if title_type == "tvEpisode" else None,
         "imdb_genres": imdb_genres, "directors": directors,
         "extended_genres": extended_genres, "themes": themes,
         "is_watched": is_watched,
@@ -189,12 +207,45 @@ def index():
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
 
+@app.get("/api/media/counts")
+def api_media_counts():
+    """Titles by media view and canonical IMDb type, each split watched / unwatched."""
+    with get_conn() as conn:
+        return media_counts(conn.cursor())
+
+
+@app.get("/api/tv/cinemorgue-leads")
+def api_tv_cinemorgue_leads():
+    """TV series whose Cinemorgue page exists in the pinned dump but is deliberately NOT linked:
+    guest deaths are listed per episode, and evidence must stay attached to the right episode.
+    They remain review leads until that attachment exists. Read from the audit ledger."""
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT l.tconst, t.primary_title, t.start_year, t.title_type, l.evidence, l.snapshot_id "
+            "FROM cinemorgue.source_absent_audit_log l JOIN core.titles t ON t.tconst = l.tconst "
+            "WHERE l.evidence ->> 'unsupported_reason' = 'episodic_tv_series_page_not_importable' ORDER BY t.primary_title"
+        )
+        leads = [{
+            "tconst": tconst, "title": title, "start_year": year, "title_type": ttype, "title_type_label": type_label(ttype),
+            "cinemorgue_pages": sorted(set((ev.get("title_pages_confirmed") or []) + (ev.get("title_pages_unconfirmed") or []))),
+            "snapshot_id": snap,
+            "why_not_linked": "The page lists guest deaths per episode. Each death must be attached to its own "
+                              "episode before the page can be linked; until then this stays a review lead.",
+        } for tconst, title, year, ttype, ev, snap in cur.fetchall()]
+        return {"leads": leads}
+
+
 @app.get("/api/shortlist")
-def api_shortlist():
+def api_shortlist(media: str = FILMS):
+    try:
+        check_media(media)
+    except MediaError as e:
+        raise HTTPException(400, str(e))
     with get_conn() as conn:
         cur = conn.cursor()
         build_id = latest_build_id(cur)
-        return build_review_shortlist(cur, build_id, n=12)
+        return build_review_shortlist(cur, build_id, n=12, media=media)
 
 
 @app.get("/api/title/{tconst}")
@@ -340,7 +391,9 @@ def api_title_deaths(tconst: str):
 
 
 @app.get("/api/recommendations/{tconst}")
-def api_recommendations(tconst: str, top_n: int = 10, status: str = UNWATCHED, include_unreleased: bool = False):
+def api_recommendations(
+    tconst: str, top_n: int = 10, status: str = UNWATCHED, include_unreleased: bool = False, media: str = FILMS,
+):
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute("SELECT 1 FROM core.titles WHERE tconst=%s", (tconst,))
@@ -349,7 +402,7 @@ def api_recommendations(tconst: str, top_n: int = 10, status: str = UNWATCHED, i
 
         try:
             service_result = get_recommendations(
-                cur, tconst, status=status, top_n=top_n, include_unreleased=include_unreleased,
+                cur, tconst, status=status, top_n=top_n, include_unreleased=include_unreleased, media=media,
             )
         except ValueError as e:
             raise HTTPException(400, str(e))
@@ -366,10 +419,11 @@ def api_recommendations(tconst: str, top_n: int = 10, status: str = UNWATCHED, i
                 "supporting_context": r["supporting_context"], "shared": r["shared"],
             })
 
+        noun = "films" if media == FILMS else "TV titles"
         pool_notes = {
-            WATCHED: "Watched-only similarity: these are films you've already watched, ranked by how similar they are to the anchor -- not new films to watch.",
-            UNWATCHED: "Unwatched candidates: films you haven't watched yet, ranked by similarity to the anchor.",
-            ALL: "All candidates (watched + unwatched), ranked by similarity to the anchor.",
+            WATCHED: f"Watched-only similarity: these are {noun} you've already watched, ranked by how similar they are to the anchor -- not new {noun} to watch.",
+            UNWATCHED: f"Unwatched candidates: {noun} you haven't watched yet, ranked by similarity to the anchor.",
+            ALL: f"All candidates ({noun}, watched + unwatched), ranked by similarity to the anchor.",
         }
         unreleased_note = (
             " Includes Planned/Canceled projects (each still labeled with its real status)." if include_unreleased
@@ -383,6 +437,7 @@ def api_recommendations(tconst: str, top_n: int = 10, status: str = UNWATCHED, i
             "empty_reason": service_result["empty_reason"],
             "build_id": service_result["build_id"],
             "include_unreleased": include_unreleased,
+            "media": service_result["media"], "anchor_outside_media": service_result["anchor_outside_media"],
             "candidate_pool_note": pool_notes.get(status, "") + unreleased_note,
             "results": results,
         }
@@ -553,23 +608,31 @@ def api_undo_assessment(assessment_id: int):
 
 
 @app.get("/api/search/titles")
-def api_search_titles(q: str, limit: int = 20):
-    """Find any title in core.titles by name, regardless of watched
-    status or the Candidate pool selector -- the manual death/survival
-    editor (and anything else that needs a specific film) must not be
-    limited to whatever the current shortlist/recommendation view
-    happens to be showing. Since checkpoint A2, core.titles holds both
-    the watched cohort and imported unwatched candidates; this search
-    has always covered the whole table, so no code change was needed
-    when that stopped being watched-only."""
+def api_search_titles(q: str, limit: int = 20, media: str = FILMS):
+    """Find a title by name. `media` is "films" (default) or "tv" to search within that view,
+    or "any" for an explicitly catalog-wide search across both. Independent of the watched
+    status selector. Every result carries its canonical IMDb title type, so a TV movie, a
+    series, a miniseries and an episode are never indistinguishable from a film."""
+    try:
+        check_media(media, allow_any=True)
+    except MediaError as e:
+        raise HTTPException(400, str(e))
     with get_conn() as conn:
         cur = conn.cursor()
+        params: list = [f"%{q}%"]
+        type_filter = ""
+        if media != ANY_MEDIA:
+            type_filter = "AND title_type = ANY(%s) "
+            params.append(list(types_for(media)))
+        params.append(limit)
         cur.execute(
-            "SELECT tconst, primary_title, start_year FROM core.titles "
-            "WHERE primary_title ILIKE %s ORDER BY start_year LIMIT %s",
-            (f"%{q}%", limit),
+            "SELECT tconst, primary_title, start_year, title_type FROM core.titles "
+            f"WHERE primary_title ILIKE %s {type_filter}ORDER BY start_year LIMIT %s", params,
         )
-        return {"results": [{"tconst": t, "primary_title": p, "start_year": y} for t, p, y in cur.fetchall()]}
+        return {"media": media, "scope": "whole catalog (films and TV)" if media == ANY_MEDIA else media,
+                "results": [{"tconst": t, "primary_title": p, "start_year": y, "title_type": tt,
+                             "title_type_label": type_label(tt), "media": media_of(tt)}
+                            for t, p, y, tt in cur.fetchall()]}
 
 
 @app.get("/api/search/persons")
@@ -595,7 +658,7 @@ def api_characteristic_search(
     person_nconst: str | None = None, person_roles: str | None = None,
     imdb_genres: str | None = None, sourced_subtypes: str | None = None,
     decade: int | None = None, language: str | None = None, ending_survives: bool = False,
-    reveal_spoilers: bool = False, status: str = ALL, limit: int = 50,
+    reveal_spoilers: bool = False, status: str = ALL, limit: int = 50, media: str = FILMS,
 ):
     with get_conn() as conn:
         cur = conn.cursor()
@@ -606,7 +669,7 @@ def api_characteristic_search(
                 imdb_genres=imdb_genres.split(",") if imdb_genres else None,
                 sourced_subtypes=sourced_subtypes.split(",") if sourced_subtypes else None,
                 decade=decade, language=language, ending_survives=ending_survives,
-                reveal_spoilers=reveal_spoilers, status=status, limit=limit,
+                reveal_spoilers=reveal_spoilers, status=status, limit=limit, media=media,
             )
         except CharacteristicSearchError as e:
             raise HTTPException(400, str(e))
@@ -634,7 +697,7 @@ def api_unresolved_mentions(tconst: str):
 
 
 @app.get("/api/cohort/watched-progress")
-def api_watched_cohort_progress(unresolved_queue_limit: int = 200):
+def api_watched_cohort_progress(unresolved_queue_limit: int = 200, media: str = "all"):
     """Point 5 of the 4th-round instructions: current status of every
     watched title, by source (TMDB/Wikidata/DDD/Cinemorgue), separating
     identity resolution, Cinemorgue page-processing completion, actually
@@ -643,7 +706,12 @@ def api_watched_cohort_progress(unresolved_queue_limit: int = 200):
     apart rather than collapsed into one "done" flag."""
     with get_conn() as conn:
         cur = conn.cursor()
-        return build_watched_cohort_progress(cur, unresolved_queue_limit=unresolved_queue_limit)
+        try:
+            if media != "all":
+                check_media(media)
+        except MediaError as e:
+            raise HTTPException(400, str(e))
+        return build_watched_cohort_progress(cur, unresolved_queue_limit=unresolved_queue_limit, media=media)
 
 
 @app.get("/api/title/{tconst}/field-detail")

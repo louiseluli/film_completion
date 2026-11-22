@@ -4,9 +4,9 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-11-22. **§20 is the CURRENT checkpoint** (finished local Cinemorgue
-audit, corroborated identity cases with reconcile, recommendation review set); §19 is the
-previous one and still accurate where §20 doesn't say otherwise. Sections
+Last updated: 2026-11-22. **§21 is the CURRENT checkpoint** (Films/TV media view, expand-all
+details); §20 (audit completion, identity review, review set) and §19 remain accurate where §21
+doesn't say otherwise. Sections
 §3, §4 and §9 below are frozen August snapshots and are stale wherever they
 disagree with §19; the live DB and `git log` are always the final word.
 
@@ -4617,3 +4617,80 @@ unwatched + 24 watched; horror + protagonists survive 0 confirmed matches, 0 doc
 Tests (use `set -a; . ./.env; set +a`): `tests/test_source_absent_audit.py`, `test_source_absent_recovery_batches.py`,
 `test_cinemorgue_scoped_claims.py`, `test_pilot_identity_queue.py`, `test_pilot_shortlist.py`,
 `test_pilot_browser_regression.py` (+ the other `test_pilot_*` and `test_cinemorgue_*`).
+
+---
+
+## 21. Films / TV media view and expand-all details — 2026-11-22 (CURRENT)
+
+Verified in the browser on real data (labels per §1). Nothing pushed; no scoring change, no feature
+build, Cinemorgue audit untouched, no activation. No watched entry or enrichment row was changed:
+the split is browsing, search and ranking only.
+
+### 21.1 Media split (canonical IMDb `title_type`; `pilot/media.py`)
+
+| View | IMDb types | Titles | Watched | Unwatched |
+|---|---|---|---|---|
+| **Films** (default) | movie 2,414 · **tvMovie 134** (labelled "TV movie") · video 24 · short 2 | 2,574 | 2,341 | 233 |
+| **TV** | tvSeries 8 · tvMiniSeries 8 · tvEpisode 1 | 17 | 17 | 0 |
+| total | | 2,591 | 2,358 | 233 |
+
+(`/api/media/counts`; the page shows the same strip. All 17 TV titles are watched; no unwatched TV
+was ever imported, so TV + Unwatched is an honest empty state.)
+
+- A **Media view** control (Films / TV) sits above the Candidate pool. It is separate from **Watched /
+  Unwatched / All**: "All" means every watch status *within* the selected view.
+- Applied **before** anchors are chosen and candidates ranked: shortlist (`/api/shortlist?media=`),
+  recommendations (`/api/recommendations/{t}?media=`; films are never ranked against TV), the
+  characteristic search + discovery presets (`media=`), the cohort-progress counts, and every pool
+  count/banner. Candidate pools in the Films view: unwatched 231, watched 2,341, all 2,572 (the 2
+  Planned/Canceled stay excluded by default); TV view: watched 17, unwatched 0, all 17.
+- **Find** searches the selected view by default; a labelled scope option "Whole catalog (films and
+  TV)" searches both. Every result shows its IMDb type (Film / TV movie / TV series / TV miniseries /
+  TV episode). Cards, anchors and recommendations carry a type badge for anything that isn't a plain film.
+- TV view shortlist: all 17 titles grouped **TV series / TV miniseries / TV episodes**, nothing
+  preselected. An episode keeps its evidence on its own tconst; its page says so, and names its
+  parent series when `core.title_episodes` has one (it has no rows today).
+- **The four deferred TV-series Cinemorgue leads** (*Ally McBeal*, *Death Note*, *Nip/Tuck*, *The
+  Fresh Prince of Bel-Air*) are listed in the TV view under "Cinemorgue leads awaiting episode
+  attachment" (`/api/tv/cinemorgue-leads`, from the audit ledger). They stay unlinked in review until
+  each death can be attached to its episode. (Their ledger rows said `imported: true` after the link
+  was withdrawn; corrected to `false`.)
+
+### 21.2 Review anchors, Films view
+
+*The Fresh Prince of Bel-Air* moved to TV. The review set is now **Camille** (1936), **The African
+Queen** (1951), **Night Creatures** (1962 — the chosen lower-coverage film: partial, 10 of 17
+components; missing DoesTheDogDie content topics, TMDB keywords, Wikidata themes), **A Clockwork
+Orange** (1971), **Frida** (2002), **Another Round** (2020). Verified: the default shortlist is
+films only (12 cards, all `movie`), and recommendations for all six anchors contain only films in
+every pool. Re-written in `docs/RECOMMENDATION_REVIEW_PROPOSED_ANCHORS.md`.
+
+### 21.3 Expand all / Collapse all details
+
+A toolbar above the results (shown only when there are results) opens or closes every
+`details.rec-detail` in one click: per recommendation **All ranking reasons**, **Component
+contributions & coverage**, **Sources** (IMDb fields vs. source-labelled TMDB/Wikidata); per anchor
+**Anchor coverage & sources**. It only toggles elements already in the page: verified 96/96 opened,
+**0 API requests**, no rerun, no film page loaded, and **0 of 20 death-reveal boxes visible** — death
+and ending detail keeps its explicit reveal buttons.
+
+### 21.4 Tests
+
+`tests/test_pilot_media.py` (classification, counts, view filter, search follows the view),
+`tests/test_pilot_shortlist.py` (review set, TV ordering), and in `tests/test_pilot_browser_regression.py`:
+`TestMediaView` (default films-only with TV movies labelled; TV view groups series/miniseries/episodes;
+watch-status filters inside each view; Find labels and catalog-wide scope; discovery follows the view)
+and `TestExpandAllDetails` (toolbar placement, no requests, spoilers hidden, collapse).
+
+### 21.5 Remaining
+
+Manual identity review, 1,138 no-evidence titles and the four TV leads (episode-aware importer)
+remain as in §20.5. Discovery examples now follow the view (all / unwatched / watched):
+
+| | Lombard screwball | Time travel | Horror + protagonists survive (0 confirmed; endings not yet assessed) |
+|---|---|---|---|
+| Films | 2 / 0 / 2 | 59 / 35 / 24 | 430 / 58 / 372 |
+| TV | 0 / 0 / 0 | 0 / 0 / 0 | 5 / 0 / 5 |
+
+The earlier "435 unassessed" was 430 films + 5 TV titles. Restart any running pilot to pick up this
+code (§20.1).

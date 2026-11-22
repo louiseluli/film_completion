@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from pilot.dedup import exclude_anchor_and_duplicate_titles
 from pilot.explain import build_explanation
+from pilot.media import FILMS, check_media, filter_tconsts_by_media, media_of, type_label
 from pilot.similarity import SimilarityEngine
 from pilot.watched_membership import ALL, UNWATCHED, VALID_STATUSES, WATCHED, filter_tconsts_by_status
 
@@ -38,6 +39,7 @@ DEFAULT_EXCLUDED_RELEASE_STATUSES = ("Planned", "Canceled")
 
 def get_recommendations(
     cur, anchor_tconst: str, status: str = UNWATCHED, top_n: int = 10, include_unreleased: bool = False,
+    media: str = FILMS,
 ) -> dict:
     """Applies the watched-status selector to the candidate pool BEFORE
     ranking -- a candidate excluded by the selector is never scored,
@@ -56,6 +58,7 @@ def get_recommendations(
     released film."""
     if status not in VALID_STATUSES:
         raise ValueError(f"status must be one of {VALID_STATUSES}, got {status!r}")
+    check_media(media)
 
     build_id = latest_build_id(cur)
     cur.execute("SELECT tconst FROM core.titles")
@@ -65,7 +68,10 @@ def get_recommendations(
     # by the selector from the CANDIDATE side (e.g. ranking an unwatched
     # film's neighbors should still work once A2 exists) -- the
     # selector governs what counts as a RESULT, not what the anchor is.
-    eligible_candidates = filter_tconsts_by_status(cur, all_tconsts, status)
+    # Media view first (canonical IMDb title type), then watched status -- both BEFORE
+    # ranking, so a film is never ranked against a TV series and "all" means all watch
+    # statuses within the selected media view.
+    eligible_candidates = filter_tconsts_by_status(cur, filter_tconsts_by_media(cur, all_tconsts, media), status)
     if not include_unreleased:
         cur.execute(
             "SELECT tconst FROM enrichment.tmdb_detail WHERE tconst = ANY(%s) AND release_status = ANY(%s)",
@@ -74,6 +80,15 @@ def get_recommendations(
         unreleased = {r[0] for r in cur.fetchall()}
         eligible_candidates = [t for t in eligible_candidates if t not in unreleased]
     candidate_pool_size = len(eligible_candidates)
+    cur.execute("SELECT title_type FROM core.titles WHERE tconst=%s", (anchor_tconst,))
+    anchor_row = cur.fetchone()
+    anchor_media = media_of(anchor_row[0]) if anchor_row else None
+    media_info = {
+        "media": media, "anchor_media": anchor_media, "anchor_type_label": type_label(anchor_row[0] if anchor_row else None),
+        # The anchor is never excluded by the selector, but ranking it against another media
+        # view's titles would be a cross-media comparison the page should say out loud.
+        "anchor_outside_media": anchor_media is not None and anchor_media != media,
+    }
 
     if anchor_tconst not in all_tconsts:
         raise LookupError(f"{anchor_tconst} is not a known title.")
@@ -85,10 +100,12 @@ def get_recommendations(
 
     if not raw_results:
         return {
-            "build_id": build_id, "status": status, "candidate_pool_size": candidate_pool_size,
+            "build_id": build_id, "status": status, "candidate_pool_size": candidate_pool_size, **media_info,
             "results": [], "empty": True,
             "empty_reason": (
-                f"No {status} titles exist in the candidate pool yet -- the candidate import "
+                f"No unwatched TV titles are in the catalog -- only films were imported as unwatched candidates."
+                if status == UNWATCHED and candidate_pool_size == 0 and media != FILMS
+                else f"No {status} titles exist in the candidate pool yet -- the candidate import "
                 "(checkpoint A2) is the next step." if status in (UNWATCHED,) and candidate_pool_size == 0
                 else "No candidates scored above the similarity floor for this anchor and status."
             ),
@@ -112,6 +129,6 @@ def get_recommendations(
         })
 
     return {
-        "build_id": build_id, "status": status, "candidate_pool_size": candidate_pool_size,
+        "build_id": build_id, "status": status, "candidate_pool_size": candidate_pool_size, **media_info,
         "results": results, "empty": False, "empty_reason": None,
     }

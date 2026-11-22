@@ -32,6 +32,7 @@ real Wikidata genre claim does.
 from __future__ import annotations
 
 from pilot.survival_evidence import filter_protagonists_survive
+from pilot.media import FILMS, MediaError, check_media, filter_tconsts_by_media, type_label
 from pilot.watched_membership import ALL, VALID_STATUSES, filter_tconsts_by_status
 
 SOURCED_SUBTYPES = {
@@ -132,10 +133,14 @@ def search_titles(
     person_nconst: str | None = None, person_roles: list[str] | None = None,
     imdb_genres: list[str] | None = None, sourced_subtypes: list[str] | None = None,
     decade: int | None = None, language: str | None = None, ending_survives: bool = False,
-    reveal_spoilers: bool = False, status: str = ALL, limit: int = 50,
+    reveal_spoilers: bool = False, status: str = ALL, limit: int = 50, media: str = FILMS,
 ) -> dict:
     if status not in VALID_STATUSES:
         raise CharacteristicSearchError(f"status must be one of {VALID_STATUSES}, got {status!r}")
+    try:
+        check_media(media)
+    except MediaError as e:
+        raise CharacteristicSearchError(str(e))
     if not any([person_nconst, imdb_genres, sourced_subtypes, decade, language, ending_survives]):
         raise CharacteristicSearchError("at least one filter is required -- a filterless search would return the whole catalog")
     # A shorthand like 30 (meaning "the 1930s") silently matches
@@ -171,7 +176,10 @@ def search_titles(
         # itself below, not by any of the filters above (none ran).
         cur.execute("SELECT tconst FROM core.titles")
         candidate = {r[0] for r in cur.fetchall()}
-    status_filtered = sorted(filter_tconsts_by_status(cur, list(candidate), status))
+    # Media view (canonical IMDb title type) first, then watch status -- both before the survival
+    # check, the limit and any counting, so every displayed count follows the selected view.
+    media_filtered = filter_tconsts_by_media(cur, sorted(candidate), media)
+    status_filtered = sorted(filter_tconsts_by_status(cur, media_filtered, status))
 
     survival_detail: dict = {}
     documented_non_match_tconsts: list[str] = []
@@ -201,7 +209,7 @@ def search_titles(
             match_reasons = [r for ev in evidence_by_filter for r in ev.get(t, [])]
             entry = {
                 "tconst": t, "primary_title": title, "start_year": year, "title_type": ttype,
-                "match_reasons": match_reasons,
+                "title_type_label": type_label(ttype), "match_reasons": match_reasons,
             }
             if t in survival_detail:
                 # The headline reason (e.g. "confirmed dead at the
@@ -220,7 +228,7 @@ def search_titles(
     results = _build_results(page, reveal_spoilers=reveal_spoilers)
 
     response = {
-        "status": status, "total_matched": total_matched, "returned": len(results),
+        "status": status, "media": media, "total_matched": total_matched, "returned": len(results),
         "results": results,
         "coverage_caveat": (
             "This search covers only the currently imported catalog and whatever classifications have "

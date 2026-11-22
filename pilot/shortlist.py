@@ -5,6 +5,12 @@ directors/enrichment-coverage levels -- never selected by any signal
 resembling a guess at preference."""
 from __future__ import annotations
 
+from pilot.media import FILMS, TV, TV_TYPE_ORDER, check_media, type_label, types_for
+
+# The lower-coverage film anchor for the November review, chosen by the user: a feature film
+# with partial (10 of 17) feature coverage, so its explanation shows how missing data matters.
+LOWER_COVERAGE_REVIEW_FILM = "tt0056277"   # Night Creatures (1962)
+
 
 def _decade(start_year: int | None) -> int | None:
     return (start_year // 10) * 10 if start_year is not None else None
@@ -19,7 +25,7 @@ def _coverage_level(available_components: int, total_components: int) -> str:
     return "sparse"
 
 
-def build_candidate_pool(cur, build_id: str) -> list[dict]:
+def build_candidate_pool(cur, build_id: str, media: str = FILMS) -> list[dict]:
     """Every WATCHED title with at least imdb_genre_vector and
     quality_vector available -- the floor for a recommendation that
     can say anything meaningful about shared genre or reception.
@@ -41,8 +47,8 @@ def build_candidate_pool(cur, build_id: str) -> list[dict]:
         "  AND g.component = 'imdb_genre_vector' AND g.available = true "
         "JOIN features.coverage_masks q ON q.tconst = t.tconst AND q.build_id = %s "
         "  AND q.component = 'quality_vector' AND q.available = true "
-        "WHERE t.tconst = ANY(%s) "
-        "ORDER BY t.tconst", (build_id, build_id, list(watched)),
+        "WHERE t.tconst = ANY(%s) AND t.title_type = ANY(%s) "
+        "ORDER BY t.tconst", (build_id, build_id, list(watched), list(types_for(media))),
     )
     rows = cur.fetchall()
     tconsts = [r[0] for r in rows]
@@ -75,6 +81,7 @@ def build_candidate_pool(cur, build_id: str) -> list[dict]:
         n_avail, n_total = coverage_by_t.get(tconst, (0, 1))
         pool.append({
             "tconst": tconst, "primary_title": primary_title, "start_year": start_year, "title_type": title_type,
+            "title_type_label": type_label(title_type),
             "decade": _decade(start_year), "genres": sorted(genres_by_t.get(tconst, [])),
             "directors": sorted(directors_by_t.get(tconst, [])),
             "coverage_level": _coverage_level(n_avail, n_total),
@@ -83,7 +90,7 @@ def build_candidate_pool(cur, build_id: str) -> list[dict]:
     return pool
 
 
-def select_shortlist(cur, build_id: str, n: int = 12, n_preselect: int = 6) -> dict:
+def select_shortlist(cur, build_id: str, n: int = 12, n_preselect: int = 6, media: str = FILMS) -> dict:
     """Greedy round-robin diversity pick across decade, primary genre,
     director, and coverage level -- deterministic (sorted by tconst
     within each bucket), so the same inputs always produce the same
@@ -93,7 +100,7 @@ def select_shortlist(cur, build_id: str, n: int = 12, n_preselect: int = 6) -> d
     list in selection order -- not a top-rated or most-similar
     subset -- precisely so the preselection carries no implied
     endorsement."""
-    pool = build_candidate_pool(cur, build_id)
+    pool = build_candidate_pool(cur, build_id, media)
     pool_by_tconst = {p["tconst"]: p for p in pool}
 
     # Decade is the OUTER round-robin key, genre/coverage only break
@@ -142,19 +149,21 @@ def select_shortlist(cur, build_id: str, n: int = 12, n_preselect: int = 6) -> d
     }
 
 
-def pick_review_anchors(pool: list[dict], n_rich: int = 5, n_sparse: int = 1) -> list[dict]:
-    """The suggested anchors for one recommendation-review sitting: `n_rich`
-    watched films with the richest descriptive coverage, spread across
-    decades and primary genres with distinct directors, plus `n_sparse`
-    deliberately data-poor title so the review shows how missing data changes
-    an explanation. Deterministic and preference-blind: coverage, decade,
-    genre and director are the only inputs -- never a rating or a guess at
-    taste -- and ties break on tconst, so the same pool gives the same six.
+def pick_review_anchors(pool: list[dict], n_rich: int = 5, lower_coverage_tconst: str | None = None) -> list[dict]:
+    """The suggested anchors for one recommendation-review sitting (Films view): `n_rich`
+    watched feature films with the richest descriptive coverage, spread across decades and
+    primary genres with distinct directors, plus ONE lower-coverage film so the review shows
+    how missing data changes an explanation. Deterministic and preference-blind: coverage,
+    decade, genre and director are the only inputs -- never a rating or a guess at taste --
+    and ties break on tconst.
 
-    Rich picks must be feature films (title_type 'movie'); decades are chosen
-    evenly across the span the rich titles actually cover, then within a decade
-    the title with the most available components that adds a new genre and
-    director wins."""
+    The lower-coverage film is `lower_coverage_tconst` when it is in the pool (the user's own
+    choice); otherwise the film with the fewest available components that adds a new decade
+    and genre.
+
+    Rich picks must be feature films (title_type 'movie'); decades are chosen evenly across the
+    span the rich titles actually cover, then within a decade the title with the most available
+    components that adds a new genre and director wins."""
     rich = [p for p in pool if p["coverage_level"] == "rich" and p.get("title_type") == "movie" and p["genres"]]
     decades = sorted({p["decade"] for p in rich if p["decade"] is not None})
     if not decades:
@@ -181,27 +190,50 @@ def pick_review_anchors(pool: list[dict], n_rich: int = 5, n_sparse: int = 1) ->
             used_genres.add(choice["genres"][0])
             used_directors |= set(choice["directors"])
 
-    used_decades = {p["decade"] for p in picked}
-    sparse = sorted(
-        (p for p in pool if p["coverage_level"] == "sparse" and p["genres"]),
-        key=lambda p: (
-            p["decade"] in used_decades, p["genres"][0] in used_genres, -p["n_components_available"], p["tconst"],
-        ),
-    )
-    picked.extend(dict(p, review_role="sparse") for p in sparse[:n_sparse])
+    chosen = {p["tconst"] for p in picked}
+    lower = next((p for p in pool if p["tconst"] == lower_coverage_tconst and p["tconst"] not in chosen), None)
+    if lower is None:
+        used_decades = {p["decade"] for p in picked}
+        candidates = sorted(
+            (p for p in pool if p["coverage_level"] != "rich" and p["genres"] and p["tconst"] not in chosen
+             and p.get("title_type") == "movie"),
+            key=lambda p: (p["decade"] in used_decades, p["genres"][0] in used_genres,
+                           p["n_components_available"], p["tconst"]),
+        )
+        lower = candidates[0] if candidates else None
+    if lower is not None:
+        picked.append(dict(lower, review_role="lower_coverage"))
     return sorted(picked, key=lambda p: (p["start_year"] or 0, p["tconst"]))
 
 
-def build_review_shortlist(cur, build_id: str, n: int = 12) -> dict:
-    """The pilot's shortlist for a review sitting: the suggested review anchors
-    first (preselected), then the usual diversity-ordered watched titles up to
-    `n`. Each review anchor carries its coverage and which similarity components
-    are missing for it, so the page can say how that affects its explanation."""
+def _tv_shortlist(pool: list[dict]) -> list[dict]:
+    """The TV view's shortlist: every watched TV title, series first, then miniseries, then
+    episodes (then by year), each carrying its type label. No suggested preselection -- the
+    review set is a Films-view construct."""
+    order = {t: i for i, t in enumerate(TV_TYPE_ORDER)}
+    return sorted(pool, key=lambda p: (order.get(p["title_type"], len(order)), p["start_year"] or 0, p["tconst"]))
+
+
+def build_review_shortlist(cur, build_id: str, n: int = 12, media: str = FILMS) -> dict:
+    """The pilot's shortlist for the selected media view.
+
+    Films: the suggested review anchors first (preselected), then the usual diversity-ordered
+    watched films up to `n`. Each review anchor carries its coverage and which similarity
+    components are missing for it, so the page can say how that affects its explanation.
+    TV: every watched TV title grouped series / miniseries / episode, nothing preselected."""
     from pilot.similarity import COMPONENT_LABELS, SIMILARITY_COMPONENTS
 
-    base = select_shortlist(cur, build_id, n=n, n_preselect=0)
-    pool = build_candidate_pool(cur, build_id)
-    review = pick_review_anchors(pool)
+    check_media(media)
+    pool = build_candidate_pool(cur, build_id, media)
+    if media == TV:
+        shortlist = _tv_shortlist(pool)
+        return {
+            "media": TV, "shortlist": shortlist, "preselected_tconsts": [],
+            "preselection_method": "no preselection in the TV view -- pick up to six TV titles as anchors",
+        }
+
+    base = select_shortlist(cur, build_id, n=n, n_preselect=0, media=media)
+    review = pick_review_anchors(pool, lower_coverage_tconst=LOWER_COVERAGE_REVIEW_FILM)
     review_tconsts = [p["tconst"] for p in review]
 
     cur.execute(
@@ -224,10 +256,10 @@ def build_review_shortlist(cur, build_id: str, n: int = 12) -> dict:
     rest = [s for s in base["shortlist"] if s["tconst"] not in set(review_tconsts)]
     shortlist = review + rest[: max(0, n - len(review))]
     return {
-        "shortlist": shortlist, "preselected_tconsts": review_tconsts,
+        "media": FILMS, "shortlist": shortlist, "preselected_tconsts": review_tconsts,
         "preselection_method": (
             "suggested review set: five films with the richest descriptive coverage spread across decades, genres "
-            "and directors, plus one deliberately sparse title; chosen from coverage and spread only -- no rating or "
+            "and directors, plus one chosen lower-coverage film; picked from coverage and spread only -- no rating or "
             "preference signal"
         ),
     }

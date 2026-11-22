@@ -43,6 +43,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+from pilot.media import type_label
 from pilot.identity_review import (
     _CORRECTION_COLUMNS, _reduce_to_current, _resolve_actor_page, get_mention_review_context,
 )
@@ -122,7 +123,7 @@ def tier_for(candidates: list[dict], assessments: list[dict], corroborated: set[
 def _mentions(cur) -> list[tuple]:
     cur.execute(
         "SELECT DISTINCT ON (um.mentioned_name, tm.tconst) um.id, um.mentioned_name, um.character_name, tm.tconst, "
-        "t.primary_title, t.start_year FROM cinemorgue.unresolved_mentions um "
+        "t.primary_title, t.start_year, t.title_type FROM cinemorgue.unresolved_mentions um "
         "JOIN cinemorgue.source_pages sp ON sp.id = um.source_page_id "
         "JOIN cinemorgue.title_matches tm ON tm.source_page_id = sp.id "
         "JOIN core.titles t ON t.tconst = tm.tconst "
@@ -189,14 +190,14 @@ def classify_identity_queue(cur, search, *, wikidata_cast: dict | None = None) -
     if wikidata_cast is not None:
         pre.wikidata_cast = wikidata_cast
     rows = []
-    for mention_id, name, character, tconst, title, year in _mentions(cur):
+    for mention_id, name, character, tconst, title, year, title_type in _mentions(cur):
         candidates = _catalog_candidates(pre, search, name)
         assessments = [assess_candidate(c, year) for c in candidates]
         corroborating = pre.wikidata_cast.get(tconst, set())
         tier, reason = tier_for(candidates, assessments, corroborating, character, pre.corrections.get((name, tconst)))
         rows.append({
             "mention_id": mention_id, "mentioned_name": name, "character_name": character, "tconst": tconst,
-            "primary_title": title, "start_year": year, "tier": tier, "reason": reason,
+            "primary_title": title, "start_year": year, "title_type": title_type, "tier": tier, "reason": reason,
             "candidates": candidates, "assessments": assessments,
             "corroborating_nconsts": sorted(corroborating & {c["nconst"] for c in candidates}),
         })
@@ -277,7 +278,8 @@ def build_identity_queue(cur, search, *, limit: int = 10) -> dict:
         cases.append({
             "mention_id": r["mention_id"], "mentioned_name": r["mentioned_name"],
             "character_name": r["character_name"], "tconst": r["tconst"], "primary_title": r["primary_title"],
-            "start_year": r["start_year"], "tier": r["tier"], "reason": r["reason"],
+            "start_year": r["start_year"], "title_type": r["title_type"], "title_type_label": type_label(r["title_type"]),
+            "tier": r["tier"], "reason": r["reason"],
             "film_page_excerpt": ctx["film_page_excerpt"], "actor_page_excerpt": ctx["actor_page_excerpt"],
             "actor_page_found": ctx["actor_page_found"], "candidates": candidates,
             "current_correction": ctx["current_correction"],

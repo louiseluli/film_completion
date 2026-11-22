@@ -106,6 +106,17 @@
   it defaults to Unwatched. Manual death/survival observations are editable and are never used in recommendation scoring.
 </div>
 
+<div class="section" id="media-view">
+  <h2>Media view</h2>
+  <div class="pool-note">Splits the pilot by IMDb's own title type. <strong>Films</strong> (the default) holds feature films, direct-to-video features, shorts and feature-length <em>TV movies</em> (each labelled as such). <strong>TV</strong> holds series, miniseries and episodes, each labelled. The view decides which titles can be anchors, recommendations, search results and counts -- before anything is ranked. It is separate from the Watched / Unwatched / All control below: "All" there means every watch status <em>within</em> this view. Nothing is removed from your watch history or enrichment.</div>
+  <div class="find-film" role="radiogroup" aria-label="Media view">
+    <label class="pick"><input type="radio" name="media-view" value="films" checked> Films</label>
+    <label class="pick"><input type="radio" name="media-view" value="tv"> TV</label>
+  </div>
+  <div id="media-counts" class="meta" style="margin-top:6px"></div>
+  <div id="tv-leads"></div>
+</div>
+
 <div class="section">
   <h2>Candidate pool</h2>
   <div class="pool-note">Controls what recommendations are ranked against, for every anchor below -- not the title search in "Find a film" underneath, which always searches every title in the database regardless of this selector. Changing this re-queries from scratch -- the selector is applied before ranking, not as a filter on top of it.</div>
@@ -122,6 +133,10 @@
   <div class="pool-note">Searches every title in the database -- both watched films and imported unwatched candidates -- independent of the Candidate pool selector above. Use this to open any film's page, e.g. to add or correct death/survival information. A reaction can only be recorded for a film with a watch-ledger entry; an unwatched result opens normally but shows that state instead of reaction controls.</div>
   <div class="find-film">
     <input type="text" id="find-film-input" placeholder="Search by title...">
+    <select id="find-scope" aria-label="Search scope">
+      <option value="view" selected>Within the selected media view</option>
+      <option value="any">Whole catalog (films and TV)</option>
+    </select>
     <button id="find-film-btn">Search</button>
   </div>
   <div id="find-film-results" class="find-results"></div>
@@ -220,6 +235,12 @@
 </div>
 
 <div id="standalone-films" class="section"></div>
+<div id="details-toolbar" class="section" style="display:none">
+  <button class="secondary" id="expand-all-details">Expand all details</button>
+  <button class="secondary" id="collapse-all-details">Collapse all details</button>
+  <span class="meta" id="details-toolbar-msg" style="margin-left:8px"></span>
+  <div class="meta">Opens the ordinary detail sections already on the page -- ranking reasons, score contributions, coverage and sources. It never re-runs recommendations, loads film pages, or reveals death and ending details: those keep their own reveal buttons.</div>
+</div>
 <div id="anchors" class="section"></div>
 
 <template id="tpl-shortlist-card">
@@ -234,7 +255,8 @@
 <script>
 const MAX_ANCHORS = 6;
 let REC_TOP_N = 5;       // a few recommendations per anchor, so a review fits one sitting
-const state = { shortlist: null, selected: new Set(), reactions: {}, poolStatus: 'unwatched', includeUnreleased: false };
+const state = { shortlist: null, selected: new Set(), reactions: {}, poolStatus: 'unwatched', includeUnreleased: false, media: 'films' };
+const MEDIA_NOUN = { films: 'films', tv: 'TV titles' };
 
 // Every piece of text below that came from the database or an API
 // response (titles, names, explanations, notes, character names, user
@@ -289,14 +311,18 @@ document.getElementById('include-unreleased-box').addEventListener('change', (e)
   if (state.selected.size > 0) runRecommendations();
 });
 
-const POOL_BANNER_TEXT = {
-  unwatched: 'Candidate pool: Unwatched. Recommendations below are films you have NOT watched, ranked by similarity to each anchor.',
-  watched: 'Candidate pool: Watched. Recommendations below are films you HAVE watched, ranked by similarity to each anchor -- not a "what to watch next" list.',
-  all: 'Candidate pool: All. Recommendations below are ranked across watched and unwatched films together.',
-};
+function poolBannerText() {
+  const n = MEDIA_NOUN[state.media];
+  const view = state.media === 'films' ? 'Films' : 'TV';
+  return {
+    unwatched: `Candidate pool: Unwatched ${view}. Recommendations below are ${n} you have NOT watched, ranked by similarity to each anchor.`,
+    watched: `Candidate pool: Watched ${view}. Recommendations below are ${n} you HAVE watched, ranked by similarity to each anchor -- not a "what to watch next" list.`,
+    all: `Candidate pool: All ${view}. Recommendations below are ranked across watched and unwatched ${n} together.`,
+  }[state.poolStatus];
+}
 function updatePoolBanner() {
   document.getElementById('pool-banner').textContent =
-    POOL_BANNER_TEXT[state.poolStatus] + ' Manual death/survival observations are editable and are never used in recommendation scoring.';
+    poolBannerText() + ' Manual death/survival observations are editable and are never used in recommendation scoring.';
 }
 updatePoolBanner();
 
@@ -312,7 +338,7 @@ async function loadShortlist() {
   el.innerHTML = '<div class="loading">Loading shortlist...</div>';
   let data;
   try {
-    data = await fetchJson('/api/shortlist');
+    data = await fetchJson(`/api/shortlist?media=${state.media}`);
   } catch (e) {
     el.innerHTML = `<div class="death-box">Could not load the shortlist: ${escHtml(e.message)} `
       + `<button class="secondary" onclick="loadShortlist()">Retry</button></div>`;
@@ -331,10 +357,30 @@ function updateSelectionCountUI() {
     : `${state.selected.size} / ${MAX_ANCHORS} selected.`;
 }
 
+const TYPE_GROUP_HEADINGS = { tvSeries: 'TV series', tvMiniSeries: 'TV miniseries', tvEpisode: 'TV episodes',
+  tvSpecial: 'TV specials', tvShort: 'TV shorts' };
+
+function typeBadge(titleType, label) {
+  // A plain film needs no badge; everything else says what it is (TV movie, series, episode...).
+  return (!titleType || titleType === 'movie') ? '' : ` <span class="tag type-badge">${escHtml(label || titleType)}</span>`;
+}
+
 function renderShortlist() {
   const el = document.getElementById('shortlist');
   el.innerHTML = '';
+  let lastGroup = null;
+  if (!state.shortlist.shortlist.length) {
+    el.innerHTML = `<div class="meta">No watched ${escHtml(MEDIA_NOUN[state.media])} with enough feature coverage to use as anchors.</div>`;
+  }
   for (const film of state.shortlist.shortlist) {
+    if (state.media === 'tv' && film.title_type !== lastGroup) {
+      lastGroup = film.title_type;
+      const h = document.createElement('h3');
+      h.className = 'type-group';
+      h.style.cssText = 'grid-column:1/-1;margin:10px 0 2px';
+      h.textContent = TYPE_GROUP_HEADINGS[film.title_type] || film.title_type_label;
+      el.appendChild(h);
+    }
     const tpl = document.getElementById('tpl-shortlist-card').content.cloneNode(true);
     const card = tpl.querySelector('.card');
     const checked = state.selected.has(film.tconst);
@@ -356,7 +402,7 @@ function renderShortlist() {
       card.classList.toggle('preselected', cb.checked);
       updateSelectionCountUI();
     });
-    tpl.querySelector('.t').textContent = film.primary_title;
+    tpl.querySelector('.t').innerHTML = escHtml(film.primary_title) + typeBadge(film.title_type, film.title_type_label);
     const dirs = film.directors.length > 3 ? film.directors.slice(0, 3).join(', ') + ` and ${film.directors.length - 3} more` : film.directors.join(', ');
     tpl.querySelector('.y').textContent = (film.start_year || '?') + (dirs ? ' -- ' + dirs : '');
     tpl.querySelector('.genres').innerHTML = film.genres.map(g => `<span class="tag">${escHtml(g)}</span>`).join('');
@@ -368,11 +414,11 @@ function renderShortlist() {
       if (film.review_role === 'rich') {
         note.innerHTML = '<span class="tag">Suggested anchor -- rich data</span> Most descriptive signals are present, so its recommendations can lean on many reasons.';
       } else {
-        note.innerHTML = '<span class="badge conflict">Suggested anchor -- sparse data</span> Included on purpose to show how missing data shapes an explanation. '
+        note.innerHTML = '<span class="badge conflict">Suggested anchor -- lower coverage</span> Included on purpose to show how missing data shapes an explanation. '
           + 'Missing for this title: ' + escHtml((film.missing_components || []).join(', ') || 'none') + '. '
           + (film.tmdb_detail_exists_but_unused_by_frozen_build
               ? 'TMDB detail now exists for it, but the frozen feature build predates that enrichment, so scoring cannot use it yet.' : '')
-          + ' The "Strongest reasons" below are then drawn from only the few signals that exist.';
+          + ' The "Strongest reasons" below are then drawn from fewer signals.';
       }
       tpl.querySelector('.cov').after(note);
     }
@@ -1233,6 +1279,57 @@ function wireReactionBlock(container, tconst) {
 
 // The reasons that actually moved this candidate's score: the three largest real
 // contributions, each with its share of the total score.
+// Ordinary detail sections: closed by default, opened together by "Expand all details". They
+// only ever contain data already in the page -- never spoilers (death/ending detail has its own
+// reveal button inside renderCinemorgue) and never anything fetched on open.
+function sourceTag(src) { return `<span class="tag src-${escHtml(src)}">${escHtml(src)}</span>`; }
+
+function renderSourcesBlock(d) {
+  const ext = (d.extended_genres || []).map(g => `${escHtml(g.label)} ${sourceTag(g.source)}`).join(' ') || 'none';
+  const themes = (d.themes || []).map(t => `${escHtml(t.label)} ${sourceTag('wikidata')}`).join(' ') || 'none';
+  return `<div class="meta">IMDb (canonical): genres ${escHtml((d.imdb_genres || []).join(', ')) || 'none recorded'}; `
+    + `directors ${escHtml((d.directors || []).map(x => x.name).join(', ')) || 'unknown'}; type ${escHtml(d.title_type_label || d.title_type || '?')}</div>`
+    + `<div class="meta">Supplemental genres (source-labelled, never merged into IMDb's): ${ext}</div>`
+    + `<div class="meta">Themes: ${themes}</div>`
+    + (d.release_status ? `<div class="meta">Release status (TMDB): ${escHtml(d.release_status)}</div>` : '');
+}
+
+function renderRecDetails(r) {
+  const drivers = (r.ranking_drivers || []).filter(x => x.contribution > 0);
+  const reasons = drivers.length
+    ? `<ol style="margin:2px 0 4px 18px;padding:0">` + drivers.map(x =>
+        `<li>${escHtml(x.label)} <span class="meta">(similarity ${x.raw_similarity}, contributes ${x.contribution})</span></li>`).join('') + `</ol>`
+    : '<div class="meta">No single signal drove this ranking.</div>';
+  const context = (r.supporting_context || []).length ? `<div class="meta">${(r.supporting_context || []).map(escHtml).join('; ')}</div>` : '';
+  return `<details class="rec-detail"><summary>All ranking reasons</summary>${reasons}${context}<div class="explain">${escHtml(r.explanation)}</div></details>`
+    + `<details class="rec-detail"><summary>Component contributions &amp; coverage</summary>${renderContribTable(r.component_breakdown)}</details>`
+    + `<details class="rec-detail"><summary>Sources</summary>${renderSourcesBlock(r.display)}</details>`;
+}
+
+function renderAnchorDetails(anchor) {
+  const sl = (state.shortlist && state.shortlist.shortlist || []).find(x => x.tconst === anchor.tconst);
+  const cov = sl
+    ? `<div class="meta">Feature coverage: ${escHtml(sl.coverage_level)} (${sl.n_components_available} of ${sl.n_components_total} components)`
+      + (sl.missing_components && sl.missing_components.length ? `; missing: ${escHtml(sl.missing_components.join(', '))}` : '') + `</div>`
+    : '<div class="meta">Feature coverage is shown for shortlist anchors.</div>';
+  return `<details class="rec-detail"><summary>Anchor coverage &amp; sources</summary>${cov}${renderSourcesBlock(anchor)}</details>`;
+}
+
+function setAllDetails(open) {
+  const nodes = document.querySelectorAll('#anchors details.rec-detail');
+  nodes.forEach(d => { d.open = open; });
+  const msg = document.getElementById('details-toolbar-msg');
+  if (msg) msg.textContent = `${open ? 'Expanded' : 'Collapsed'} ${nodes.length} detail section${nodes.length === 1 ? '' : 's'}.`;
+}
+document.getElementById('expand-all-details').addEventListener('click', () => setAllDetails(true));
+document.getElementById('collapse-all-details').addEventListener('click', () => setAllDetails(false));
+// The toolbar sits above the results and is only shown while there are results to open.
+new MutationObserver(() => {
+  const any = document.querySelector('#anchors details.rec-detail') !== null;
+  document.getElementById('details-toolbar').style.display = any ? 'block' : 'none';
+  if (!any) document.getElementById('details-toolbar-msg').textContent = '';
+}).observe(document.getElementById('anchors'), { childList: true, subtree: true });
+
 const CONTENT_COMPONENTS = new Set(['imdb_genre_vector', 'extended_genre_vector', 'theme_vector',
   'enrichment_keyword_vector', 'combined_text_embedding', 'mood_content_vector']);
 function renderTopReasons(r) {
@@ -1271,7 +1368,7 @@ async function renderAnchor(tconst, myGen) {
   let data;
   try {
     data = await fetchJson(
-      `/api/recommendations/${encodeURIComponent(tconst)}?top_n=${REC_TOP_N}&status=${encodeURIComponent(state.poolStatus)}&include_unreleased=${state.includeUnreleased}`,
+      `/api/recommendations/${encodeURIComponent(tconst)}?top_n=${REC_TOP_N}&status=${encodeURIComponent(state.poolStatus)}&include_unreleased=${state.includeUnreleased}&media=${state.media}`,
     );
   } catch (e) {
     if (stale()) return;
@@ -1286,15 +1383,17 @@ async function renderAnchor(tconst, myGen) {
   if (stale()) return;
 
   const anchorSlot = nextSlotId();
-  let html = `<h2>${escHtml(anchor.primary_title)} (${anchor.start_year || '?'})${unreleasedBadge(anchor)}</h2>`;
+  let html = `<h2>${escHtml(anchor.primary_title)} (${anchor.start_year || '?'})${typeBadge(anchor.title_type, anchor.title_type_label)}${unreleasedBadge(anchor)}</h2>`;
+  if (data.anchor_outside_media) html += `<div class="death-box">This anchor is a ${escHtml(anchor.title_type_label)}, outside the selected ${escHtml(state.media)} view -- its neighbours below are ranked within the ${escHtml(state.media)} view only.</div>`;
   html += `<div class="meta">IMDb genres: ${escHtml(anchor.imdb_genres.join(', ')) || 'none recorded'} -- `
         + `Directors: ${escHtml(anchor.directors.map(d=>d.name).join(', ')) || 'unknown'}</div>`;
   html += `<div class="meta">Extended: ${anchor.extended_genres.map(g=>`<span class="tag src-${escHtml(g.source)}">${escHtml(g.label)} (${escHtml(g.source)})</span>`).join(' ')} `
         + `${anchor.themes.map(t=>`<span class="tag src-wikidata">${escHtml(t.label)} (theme)</span>`).join(' ')}</div>`;
+  html += renderAnchorDetails(anchor);
   html += renderCinemorgue(tconst, anchor.cinemorgue, anchorSlot);
   html += `<div style="margin-top:8px"><strong>Your reaction to this film:</strong></div>`;
   html += renderReactionBlock(tconst, anchorReaction.reaction, anchor.is_watched);
-  html += `<div class="pool-note" style="margin-top:10px"><strong>Pool: ${escHtml(data.status)}</strong> -- ${data.candidate_pool_size} eligible candidate(s), build <code>${escHtml(data.build_id)}</code>. ${escHtml(data.candidate_pool_note)}</div>`;
+  html += `<div class="pool-note" style="margin-top:10px"><strong>Pool: ${escHtml(data.status)} (${escHtml(state.media === 'films' ? 'Films' : 'TV')} view)</strong> -- ${data.candidate_pool_size} eligible candidate(s), build <code>${escHtml(data.build_id)}</code>. ${escHtml(data.candidate_pool_note)}</div>`;
   if (data.empty) {
     if (stale()) return;
     block.innerHTML = html + `<div class="death-box" style="margin-top:10px">${escHtml(data.empty_reason)}</div>`;
@@ -1309,12 +1408,11 @@ async function renderAnchor(tconst, myGen) {
     const slot = nextSlotId();
     recSlots.push(slot);
     html += `<div class="rec-card">`;
-    html += `<div class="rec-head"><strong>${escHtml(d.primary_title)} (${d.start_year || '?'})${unreleasedBadge(d)}</strong><span class="score">score ${r.score.toFixed(3)} (${r.n_components_used} components)</span></div>`;
+    html += `<div class="rec-head"><strong>${escHtml(d.primary_title)} (${d.start_year || '?'})${typeBadge(d.title_type, d.title_type_label)}${unreleasedBadge(d)}</strong><span class="score">score ${r.score.toFixed(3)} (${r.n_components_used} components)</span></div>`;
     html += `<div class="meta">IMDb genres: ${escHtml(d.imdb_genres.join(', ')) || 'none'} -- Directors: ${escHtml(d.directors.map(x=>x.name).join(', ')) || 'unknown'}</div>`;
     html += renderTopReasons(r);
-    html += `<div class="explain">${escHtml(r.explanation)}</div>`;
     html += renderCinemorgue(r.tconst, d.cinemorgue, slot);
-    html += `<details><summary>Component contributions &amp; coverage</summary>${renderContribTable(r.component_breakdown)}</details>`;
+    html += renderRecDetails(r);
     html += `<div style="margin-top:6px"><strong>Your reaction:</strong></div>`;
     let rReaction = { reaction: null };
     try { rReaction = await getReaction(r.tconst); } catch { /* best-effort */ }
@@ -1355,7 +1453,11 @@ async function renderStandaloneFilm(tconst) {
   try { reaction = await getReaction(tconst); } catch { /* best-effort */ }
   const slot = nextSlotId();
 
-  let html = `<h2>${escHtml(d.primary_title)} (${d.start_year || '?'})${unreleasedBadge(d)}</h2>`;
+  let html = `<h2>${escHtml(d.primary_title)} (${d.start_year || '?'})${typeBadge(d.title_type, d.title_type_label)}${unreleasedBadge(d)}</h2>`;
+  if (d.title_type === 'tvEpisode') {
+    html += `<div class="meta">TV episode` + (d.episode_of ? ` of ${escHtml(d.episode_of.series_title || d.episode_of.series_tconst)}${d.episode_of.season ? ' S' + d.episode_of.season : ''}${d.episode_of.episode ? 'E' + d.episode_of.episode : ''}` : ' -- its parent series is not in the catalog')
+      + `. Evidence on this page belongs to the episode itself, never to a series.</div>`;
+  }
   html += `<div class="meta">IMDb genres: ${escHtml(d.imdb_genres.join(', ')) || 'none recorded'} -- `
         + `Directors: ${escHtml(d.directors.map(x=>x.name).join(', ')) || 'unknown'}</div>`;
   html += `<div class="meta">Extended: ${d.extended_genres.map(g=>`<span class="tag src-${escHtml(g.source)}">${escHtml(g.label)} (${escHtml(g.source)})</span>`).join(' ')} `
@@ -1558,15 +1660,19 @@ document.getElementById('find-film-btn').addEventListener('click', async () => {
   el.innerHTML = '<div class="loading">Searching...</div>';
   let data;
   try {
-    data = await fetchJson(`/api/search/titles?q=${encodeURIComponent(q)}`);
+    const scope = document.getElementById('find-scope').value === 'any' ? 'any' : state.media;
+    data = await fetchJson(`/api/search/titles?q=${encodeURIComponent(q)}&media=${scope}`);
   } catch (e) {
     el.innerHTML = `<div class="death-box">Search failed: ${escHtml(e.message)} `
       + `<button class="secondary" onclick="document.getElementById('find-film-btn').click()">Retry</button></div>`;
     return;
   }
-  el.innerHTML = data.results.map(f =>
-    `<div class="result-row" onclick="renderStandaloneFilm('${escHtml(f.tconst)}')">${escHtml(f.primary_title)} (${f.start_year || '?'})</div>`
-  ).join('') || '<div class="meta">No matching titles.</div>';
+  const scopeNote = data.media === 'any'
+    ? '<div class="meta"><strong>Whole catalog</strong> -- films and TV together; each result shows its IMDb title type.</div>'
+    : `<div class="meta">Searching the <strong>${data.media === 'tv' ? 'TV' : 'Films'}</strong> view. Switch the scope to "Whole catalog" to search both.</div>`;
+  el.innerHTML = scopeNote + (data.results.map(f =>
+    `<div class="result-row" onclick="renderStandaloneFilm('${escHtml(f.tconst)}')">${escHtml(f.primary_title)} (${f.start_year || '?'}) <span class="tag type-badge">${escHtml(f.title_type_label)}</span></div>`
+  ).join('') || '<div class="meta">No matching titles.</div>');
 });
 document.getElementById('find-film-input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') document.getElementById('find-film-btn').click();
@@ -1676,6 +1782,7 @@ async function runCharacteristicSearch(overrides) {
   const status = (overrides && overrides.status) ??
     document.querySelector('input[name="cs-status"]:checked').value;
   params.set('status', status);
+  params.set('media', state.media);
 
   const el = document.getElementById('cs-results');
   csHasRun = true;
@@ -1691,11 +1798,11 @@ async function runCharacteristicSearch(overrides) {
 
   const renderCard = (r) => `
       <div class="rec-card">
-        <div class="rec-head"><strong onclick="renderStandaloneFilm('${escHtml(r.tconst)}')" style="cursor:pointer">${escHtml(r.primary_title)} (${r.start_year || '?'})${unreleasedBadge(r.display)}</strong></div>
+        <div class="rec-head"><strong onclick="renderStandaloneFilm('${escHtml(r.tconst)}')" style="cursor:pointer">${escHtml(r.primary_title)} (${r.start_year || '?'})${typeBadge(r.title_type, r.title_type_label)}${unreleasedBadge(r.display)}</strong></div>
         <div class="explain">Matched because: ${escHtml(r.match_reasons.join('; '))}</div>
       </div>`;
 
-  let html = `<div class="pool-note">${data.total_matched} matched, showing ${data.returned}, pool: ${escHtml(data.status)}. ${escHtml(data.coverage_caveat)}</div>`;
+  let html = `<div class="pool-note">${data.total_matched} matched, showing ${data.returned}, view: ${escHtml(data.media === 'tv' ? 'TV' : 'Films')}, pool: ${escHtml(data.status)}. ${escHtml(data.coverage_caveat)}</div>`;
   if (!data.results.length) {
     html += `<div class="meta">No confirmed matches (seeding only evidence-supported facts can honestly produce zero -- this is not an error).</div>`;
   } else {
@@ -1807,12 +1914,14 @@ function fmtDist(dist) {
     .join(' ');
 }
 
+let cohortLoaded = false;
 async function renderCohortProgress() {
   const el = document.getElementById('cohort-progress-results');
   el.innerHTML = '<div class="loading">Loading cohort progress...</div>';
   let d;
   try {
-    d = await fetchJson('/api/cohort/watched-progress?unresolved_queue_limit=50');
+    cohortLoaded = true;
+    d = await fetchJson(`/api/cohort/watched-progress?unresolved_queue_limit=50&media=${state.media}`);
   } catch (e) {
     el.innerHTML = `<div class="death-box">Could not load cohort progress: ${escHtml(e.message)} `
       + `<button class="secondary" onclick="renderCohortProgress()">Retry</button></div>`;
@@ -1824,7 +1933,7 @@ async function renderCohortProgress() {
     ? `Cinemorgue snapshot <strong>${escHtml(snap.cinemorgue.snapshot_id)}</strong> `
       + `(downloaded ${escHtml(snap.cinemorgue.downloaded_at)}, ${snap.cinemorgue.page_count ?? '?'} pages)`
     : 'No Cinemorgue snapshot recorded';
-  let html = `<div class="pool-note"><strong>${d.watched_total} watched titles.</strong> ${cinemorgueSnap}. `
+  let html = `<div class="pool-note"><strong>${d.watched_total} watched ${state.media === 'films' ? 'films' : 'TV titles'}</strong> (${state.media === 'films' ? 'Films' : 'TV'} view). ${cinemorgueSnap}. `
     + `IMDb identity snapshot <strong>${escHtml(snap.pinned_imdb_name_basics_snapshot_id)}</strong>.</div>`;
   html += `<div class="meta" style="margin-bottom:10px">${escHtml(snap.note)}</div>`;
 
@@ -1958,7 +2067,7 @@ function renderIqCase(c) {
   }
   const supersedes = cur ? cur.correction_id : '';
   return `<div class="obs-item iq-case" id="iq-case-${m}" data-mention="${m}" data-supersedes="${supersedes}">`
-    + `<div class="obs-head"><span><strong>${escHtml(c.primary_title)}</strong>${c.start_year ? ' (' + c.start_year + ')' : ''} &mdash; `
+    + `<div class="obs-head"><span><strong>${escHtml(c.primary_title)}</strong>${c.start_year ? ' (' + c.start_year + ')' : ''}${typeBadge(c.title_type, c.title_type_label)} &mdash; `
     + `Cinemorgue names <strong>${escHtml(c.mentioned_name)}</strong>${c.character_name ? ' as ' + escHtml(c.character_name) : ''}</span>`
     + `<span class="tag">${escHtml(IQ_TIER_LABELS[c.tier] || c.tier)}</span></div>`
     + `<div class="meta">${escHtml(c.reason)}</div>`
@@ -2130,6 +2239,61 @@ document.getElementById('identity-queue-results').addEventListener('click', (ev)
 });
 
 
+// ── Media view (Films / TV) ───────────────────────────────────────────
+function renderMediaCounts() {
+  const el = document.getElementById('media-counts');
+  const c = state.mediaCounts;
+  if (!c) { el.textContent = ''; return; }
+  const fmt = (n) => n.toLocaleString('en-US');
+  const part = (key, label) => {
+    const v = c[key];
+    const body = `${label}: ${fmt(v.total)} titles (${fmt(v.watched)} watched, ${fmt(v.unwatched)} unwatched)`;
+    return key === state.media ? `<strong>${body}</strong>` : body;
+  };
+  const byType = Object.values(c[state.media].by_type).map(t => `${fmt(t.total)} ${escHtml(t.total === 1 ? t.label : t.plural)}`).join(', ');
+  el.innerHTML = `${part('films', 'Films')} &middot; ${part('tv', 'TV')}<br>In the ${state.media === 'films' ? 'Films' : 'TV'} view: ${byType}.`;
+}
+
+async function loadMediaCounts() {
+  try { state.mediaCounts = await fetchJson('/api/media/counts'); } catch { state.mediaCounts = null; }
+  renderMediaCounts();
+}
+
+async function loadTvLeads() {
+  const el = document.getElementById('tv-leads');
+  if (state.media !== 'tv') { el.innerHTML = ''; return; }
+  try {
+    const d = await fetchJson('/api/tv/cinemorgue-leads');
+    el.innerHTML = `<h3 style="margin-top:10px">Cinemorgue leads awaiting episode attachment (${d.leads.length})</h3>`
+      + `<div class="pool-note">These series have a page in the pinned Cinemorgue dump, but it lists guest deaths per <em>episode</em>. `
+      + `They stay in review, unlinked, until each death can be attached to the right episode -- nothing is attached to the series itself.</div>`
+      + d.leads.map(l => `<div class="obs-item"><strong>${escHtml(l.title)}</strong> (${l.start_year || '?'}) ${typeBadge(l.title_type, l.title_type_label)}`
+        + `<div class="meta">Cinemorgue page${l.cinemorgue_pages.length === 1 ? '' : 's'}: ${l.cinemorgue_pages.map(escHtml).join('; ') || 'none recorded'} (snapshot ${escHtml(l.snapshot_id)})</div>`
+        + `<div class="meta">${escHtml(l.why_not_linked)}</div></div>`).join('');
+  } catch (e) {
+    el.innerHTML = `<div class="death-box">Could not load the TV leads: ${escHtml(e.message)}</div>`;
+  }
+}
+
+async function setMedia(media) {
+  if (media === state.media) return;
+  state.media = media;
+  ++runGeneration;                                         // abandon any in-flight recommendation run
+  document.getElementById('anchors').innerHTML = '';       // results belong to the previous view
+  document.getElementById('find-film-results').innerHTML = '';
+  const view = media === 'films' ? 'Films' : 'TV';
+  document.querySelector('#find-scope option[value="view"]').textContent = `Within the selected media view (${view})`;
+  updatePoolBanner();
+  renderMediaCounts();
+  await loadShortlist();                                   // anchors come from the new view only
+  loadTvLeads();
+  if (csHasRun) runCharacteristicSearch();                 // discovery follows the view
+  if (cohortLoaded) renderCohortProgress();
+}
+document.querySelectorAll('input[name="media-view"]').forEach(el => {
+  el.addEventListener('change', () => { if (el.checked) setMedia(el.value); });
+});
+loadMediaCounts();
 loadShortlist();
 </script>
 </body>

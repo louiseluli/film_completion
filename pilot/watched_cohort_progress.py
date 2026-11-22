@@ -165,12 +165,17 @@ def _source_snapshots(cur) -> dict:
     }
 
 
-def build_watched_cohort_progress(cur, *, unresolved_queue_limit: int = 200) -> dict:
+def build_watched_cohort_progress(cur, *, unresolved_queue_limit: int = 200, media: str = "all") -> dict:
+    """media: "all" (every watched title), or "films" / "tv" to follow the selected media view."""
     cur.execute("SELECT DISTINCT tconst FROM personal.watch_sessions")
     watched = [r[0] for r in cur.fetchall()]
+    if media != "all":
+        from pilot.media import filter_tconsts_by_media
+        watched = filter_tconsts_by_media(cur, watched, media)
 
     return {
         "watched_total": len(watched),
+        "media": media,
         "source_snapshots": _source_snapshots(cur),
         "concepts": {
             "source_processing_finished": "processing_completion -- whether this title's own Cinemorgue "

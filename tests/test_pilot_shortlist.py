@@ -155,38 +155,43 @@ class TestPickReviewAnchors:
     def pool(self):
         rich = [_p(f"tt{i:03d}", 1930 + 10 * i, g, f"D{i}") for i, g in
                 enumerate(["Drama", "Drama", "Comedy", "Crime", "Action", "Horror", "Drama", "Comedy", "Crime"])]
-        rich.append(_p("tt100", 1951, "Comedy", "D100", n=13))       # same decade as tt002? (no: 1950 bucket)
-        sparse = [_p("tt900", 1990, "Comedy", "D900", level="sparse", n=5, title_type="tvSeries"),
-                  _p("tt901", 1960, "Horror", "D901", level="sparse", n=4, title_type="tvSeries")]
-        partial = [_p("tt800", 1975, "Drama", "D800", level="partial", n=10)]
-        return rich + sparse + partial
+        partial = [_p("tt800", 1975, "Drama", "D800", level="partial", n=10),
+                   _p("tt801", 1962, "Adventure", "D801", level="partial", n=10),
+                   _p("tt802", 1985, "Comedy", "D802", level="partial", n=7)]
+        return rich + partial
 
-    def test_five_rich_films_one_sparse_title_sorted_by_year(self):
+    def test_five_rich_films_one_lower_coverage_film_sorted_by_year(self):
         from pilot.shortlist import pick_review_anchors
-        picked = pick_review_anchors(self.pool())
-        assert [p["review_role"] for p in picked].count("rich") == 5
-        assert [p["review_role"] for p in picked].count("sparse") == 1
+        picked = pick_review_anchors(self.pool(), lower_coverage_tconst="tt801")
+        roles = [p["review_role"] for p in picked]
+        assert roles.count("rich") == 5 and roles.count("lower_coverage") == 1
         years = [p["start_year"] for p in picked]
         assert years == sorted(years)
 
+    def test_the_chosen_lower_coverage_film_is_used_when_it_is_in_the_pool(self):
+        from pilot.shortlist import pick_review_anchors
+        picked = pick_review_anchors(self.pool(), lower_coverage_tconst="tt801")
+        assert next(p for p in picked if p["review_role"] == "lower_coverage")["tconst"] == "tt801"
+
+    def test_without_a_chosen_film_a_non_rich_film_adding_a_new_decade_and_genre_is_used(self):
+        from pilot.shortlist import pick_review_anchors
+        picked = pick_review_anchors(self.pool(), lower_coverage_tconst="tt-not-in-pool")
+        lower = next(p for p in picked if p["review_role"] == "lower_coverage")
+        # tt801 (1960s, Adventure) adds a new decade AND genre; tt802 has fewer components but repeats a genre
+        assert lower["tconst"] == "tt801" and lower["coverage_level"] != "rich"
+
     def test_rich_picks_are_distinct_decades_and_feature_films_only(self):
         from pilot.shortlist import pick_review_anchors
-        rich = [p for p in pick_review_anchors(self.pool()) if p["review_role"] == "rich"]
+        pool = self.pool() + [_p("tt950", 1951, "Comedy", "D950", title_type="tvMovie")]
+        rich = [p for p in pick_review_anchors(pool) if p["review_role"] == "rich"]
         assert len({p["decade"] for p in rich}) == 5
         assert all(p["title_type"] == "movie" and p["coverage_level"] == "rich" for p in rich)
-        # spread covers both ends of the rich range
         assert min(p["decade"] for p in rich) == 1930 and max(p["decade"] for p in rich) == 2010
 
-    def test_partial_coverage_titles_are_never_suggested(self):
+    def test_tv_titles_are_never_picked(self):
         from pilot.shortlist import pick_review_anchors
-        assert "tt800" not in {p["tconst"] for p in pick_review_anchors(self.pool())}
-
-    def test_the_sparse_pick_prefers_a_new_decade_and_genre(self):
-        from pilot.shortlist import pick_review_anchors
-        picked = pick_review_anchors(self.pool())
-        sparse = next(p for p in picked if p["review_role"] == "sparse")
-        rich_decades = {p["decade"] for p in picked if p["review_role"] == "rich"}
-        assert sparse["decade"] not in rich_decades or sparse["tconst"] == "tt901"
+        pool = self.pool() + [_p("tt900", 1990, "Comedy", "D900", level="sparse", n=4, title_type="tvSeries")]
+        assert "tt900" not in {p["tconst"] for p in pick_review_anchors(pool)}
 
     def test_deterministic(self):
         from pilot.shortlist import pick_review_anchors
@@ -194,5 +199,13 @@ class TestPickReviewAnchors:
 
     def test_a_pool_without_enough_rich_films_still_returns_what_exists(self):
         from pilot.shortlist import pick_review_anchors
-        small = [_p("tt1", 1980, "Drama", "A"), _p("tt2", 1990, "Comedy", "B", level="sparse", n=4, title_type="tvSeries")]
+        small = [_p("tt1", 1980, "Drama", "A"), _p("tt2", 1990, "Comedy", "B", level="partial", n=8)]
         assert {p["tconst"] for p in pick_review_anchors(small)} == {"tt1", "tt2"}
+
+
+class TestTvShortlistOrdering:
+    def test_series_then_miniseries_then_episodes(self):
+        from pilot.shortlist import _tv_shortlist
+        pool = [_p("e", 1964, "Drama", "x", title_type="tvEpisode"), _p("m", 1980, "Drama", "x", title_type="tvMiniSeries"),
+                _p("s2", 2001, "Drama", "x", title_type="tvSeries"), _p("s1", 1990, "Drama", "x", title_type="tvSeries")]
+        assert [p["tconst"] for p in _tv_shortlist(pool)] == ["s1", "s2", "m", "e"]

@@ -56,6 +56,19 @@ WATCHED = [f"tt900000{i}" for i in range(1, 8)]
 UNWATCHED_RELEASED = ["tt9000008"]
 PLANNED = "tt9000009"
 CANCELED = "tt9000010"
+# Media-view fixtures (canonical IMDb title types): three watched TV titles of different
+# kinds, a watched TV movie (a FILM, labelled as a TV movie) and an unwatched TV movie.
+TV_SERIES, TV_MINISERIES, TV_EPISODE = "tt9000931", "tt9000932", "tt9000933"
+TV_MOVIE_WATCHED, TV_MOVIE_UNWATCHED = "tt9000934", "tt9000935"
+MEDIA_FIXTURES = [
+    (TV_SERIES, "tvSeries", "Fixture Series One", 2001),
+    (TV_MINISERIES, "tvMiniSeries", "Fixture Miniseries Two", 2003),
+    (TV_EPISODE, "tvEpisode", "Fixture Episode Three", 1999),
+    (TV_MOVIE_WATCHED, "tvMovie", "Fixture TV Movie Watched", 2005),
+    (TV_MOVIE_UNWATCHED, "tvMovie", "Fixture TV Movie Unwatched", 2006),
+]
+MEDIA_TCONSTS = [m[0] for m in MEDIA_FIXTURES]
+MEDIA_WATCHED = [TV_SERIES, TV_MINISERIES, TV_EPISODE, TV_MOVIE_WATCHED]
 ALL_TCONSTS = WATCHED + UNWATCHED_RELEASED + [PLANNED, CANCELED]
 XSS_TITLE = '<img src=x onerror="window.__xss_fired=true">XSS Fixture'
 
@@ -98,20 +111,25 @@ def _seeded_fixture(conn):
     )
     from pilot.similarity import SIMILARITY_COMPONENTS
 
-    vectors = [(BUILD_ID, t, "imdb_genre_vector", [1.0, 0.0]) for t in ALL_TCONSTS]
+    cur.executemany(
+        "INSERT INTO core.titles (tconst, title_type, primary_title, original_title, is_adult, start_year, "
+        "snapshot_id) VALUES (%s, %s, %s, %s, false, %s, 'fixture-snapshot') ON CONFLICT DO NOTHING",
+        [(t, ttype, title, title, year) for t, ttype, title, year in MEDIA_FIXTURES],
+    )
+    vectors = [(BUILD_ID, t, "imdb_genre_vector", [1.0, 0.0]) for t in ALL_TCONSTS + MEDIA_TCONSTS]
     cur.executemany(
         "INSERT INTO features.title_vectors (build_id, tconst, component, vector) VALUES (%s,%s,%s,%s) "
         "ON CONFLICT DO NOTHING", vectors,
     )
     masks = [
         (BUILD_ID, t, component, component in ("imdb_genre_vector", "quality_vector"))
-        for t in ALL_TCONSTS for component in SIMILARITY_COMPONENTS
+        for t in ALL_TCONSTS + MEDIA_TCONSTS for component in SIMILARITY_COMPONENTS
     ]
     cur.executemany(
         "INSERT INTO features.coverage_masks (build_id, tconst, component, available) VALUES (%s,%s,%s,%s) "
         "ON CONFLICT DO NOTHING", masks,
     )
-    for t in WATCHED:
+    for t in WATCHED + MEDIA_WATCHED:
         cur.execute(
             "INSERT INTO personal.watch_sessions (user_id, tconst, started_at, current_status, source_platform) "
             "VALUES (1, %s, now(), 'watched', 'browser-regression-fixture') RETURNING session_id", (t,),
@@ -140,6 +158,7 @@ def _seeded_fixture(conn):
         cur.execute("DELETE FROM features.title_vectors WHERE build_id=%s", (BUILD_ID,))
         cur.execute("DELETE FROM features.coverage_masks WHERE build_id=%s", (BUILD_ID,))
         cur.execute("DELETE FROM features.feature_builds WHERE build_id=%s", (BUILD_ID,))
+        cur.execute("DELETE FROM core.titles WHERE tconst = ANY(%s)", (MEDIA_TCONSTS,))
         cur.execute("UPDATE core.titles SET primary_title=%s WHERE tconst=%s", (original_planned_title, PLANNED))
         cur.execute(
             "UPDATE enrichment.tmdb_detail SET release_status=NULL WHERE tconst IN (%s, %s)", (PLANNED, CANCELED),
@@ -765,3 +784,194 @@ class TestReviewSet:
         text = page.inner_text("#cs-results")
         assert "Endings not yet assessed" in text and "possibilities, not matches" in text
         assert page.page_errors == []
+
+
+def _clear_selection_and_pick(page, *titles):
+    for cb in page.query_selector_all("#shortlist input[type=checkbox]"):
+        if cb.is_checked():
+            cb.click()
+    for title in titles:
+        page.locator("#shortlist .card", has_text=title).locator("input[type=checkbox]").check()
+
+
+def _run_recs(page, expected_blocks=None):
+    page.click("#show-recs")
+    page.wait_for_selector("#anchors .anchor-block")
+    page.wait_for_timeout(900)
+
+
+@requires_browser
+class TestMediaView:
+    def test_default_view_is_films_only_with_tv_movies_labelled(self, page):
+        assert page.is_checked('input[name="media-view"][value="films"]')
+        shortlist = page.inner_text("#shortlist")
+        assert "Fixture TV Movie Watched" in shortlist                      # a TV movie is a FILM...
+        assert page.locator("#shortlist .card", has_text="Fixture TV Movie Watched").inner_text().count("TV movie") == 1   # ...and says so
+        for tv_title in ("Fixture Series One", "Fixture Miniseries Two", "Fixture Episode Three"):
+            assert tv_title not in shortlist
+        # recommendations in the default view never contain a TV series, miniseries or episode
+        page.click('input[name="pool-status"][value="all"]')
+        _clear_selection_and_pick(page, "Fixture Feature One")
+        _run_recs(page)
+        text = page.inner_text("#anchors")
+        assert "Fixture Series One" not in text and "Fixture Miniseries Two" not in text and "Fixture Episode Three" not in text
+        assert "Fixture TV Movie Unwatched" in text and "TV movie" in text   # unwatched TV movie ranks among films, labelled
+        assert "Films view" in text
+        assert page.page_errors == []
+
+    def test_tv_view_lists_series_miniseries_and_episodes_separately(self, page):
+        page.click('input[name="media-view"][value="tv"]')
+        page.wait_for_selector("#shortlist h3.type-group")
+        headings = page.locator("#shortlist h3.type-group").all_inner_texts()
+        assert headings == ["TV series", "TV miniseries", "TV episodes"]
+        shortlist = page.inner_text("#shortlist")
+        assert "Fixture Series One" in shortlist and "Fixture Miniseries Two" in shortlist and "Fixture Episode Three" in shortlist
+        assert "Fixture Feature One" not in shortlist and "Fixture TV Movie" not in shortlist
+        assert page.locator("#shortlist .card", has_text="Fixture Series One").inner_text().count("TV series") == 1
+        assert page.locator("#shortlist .card", has_text="Fixture Episode Three").inner_text().count("TV episode") == 1
+        assert "0 / 6 selected" in page.inner_text("#shortlist-msg")      # nothing preselected in the TV view
+        counts = page.inner_text("#media-counts")
+        assert "TV: 3 titles (3 watched, 0 unwatched)" in counts
+        assert "In the TV view: 1 TV series, 1 TV miniseries, 1 TV episode." in counts
+        assert page.page_errors == []
+
+    def test_watch_status_filters_work_inside_each_view(self, page):
+        # TV view: watched pool ranks TV titles only; unwatched is honestly empty
+        page.click('input[name="media-view"][value="tv"]')
+        page.wait_for_selector("#shortlist h3.type-group")
+        _clear_selection_and_pick(page, "Fixture Series One")
+        page.click('input[name="pool-status"][value="watched"]')
+        _run_recs(page)
+        watched = page.inner_text("#anchors")
+        assert "Fixture Miniseries Two" in watched and "Fixture Episode Three" in watched
+        assert "Fixture Feature" not in watched and "TV movie" not in watched.replace("TV movies", "")
+        assert "Watched TV" in page.inner_text("#pool-banner")
+        page.click('input[name="pool-status"][value="unwatched"]')
+        page.wait_for_selector("#anchors .death-box")
+        assert "No unwatched TV titles are in the catalog" in page.inner_text("#anchors")
+        page.click('input[name="pool-status"][value="all"]')
+        page.wait_for_timeout(900)
+        assert "Fixture Miniseries Two" in page.inner_text("#anchors")      # all = every watch status WITHIN TV
+
+        # back to Films: unwatched pool holds films only (including the unwatched TV movie)
+        page.click('input[name="media-view"][value="films"]')
+        page.wait_for_selector("#shortlist .card")
+        assert page.inner_text("#anchors") == ""                            # the old view's results are gone
+        _clear_selection_and_pick(page, "Fixture Feature One")
+        page.click('input[name="pool-status"][value="unwatched"]')
+        _run_recs(page)
+        text = page.inner_text("#anchors")
+        assert "Fixture Feature Eight" in text and "Fixture TV Movie Unwatched" in text
+        assert "Fixture Series One" not in text
+        assert page.page_errors == []
+
+    def test_find_labels_every_result_and_the_catalog_wide_scope(self, page):
+        page.fill("#find-film-input", "Fixture")
+        page.click("#find-film-btn")
+        page.wait_for_selector("#find-film-results .result-row")
+        within = page.inner_text("#find-film-results")
+        assert "Fixture Series One" not in within and "Fixture Feature One" in within
+        assert "Searching the Films view" in within
+        assert "TV movie" in page.locator("#find-film-results .result-row", has_text="Fixture TV Movie Watched").inner_text()
+        page.select_option("#find-scope", "any")
+        page.click("#find-film-btn")
+        page.wait_for_function("document.querySelector('#find-film-results').innerText.includes('Whole catalog')")
+        wide = page.inner_text("#find-film-results")
+        assert "Whole catalog -- films and TV together" in wide
+        for title, label in (("Fixture Series One", "TV series"), ("Fixture Miniseries Two", "TV miniseries"),
+                             ("Fixture Episode Three", "TV episode"), ("Fixture Feature One", "Film")):
+            assert label in page.locator("#find-film-results .result-row", has_text=title).inner_text()
+        assert page.page_errors == []
+
+    def test_discovery_search_and_counts_follow_the_view(self, page):
+        page.click("#cs-preset-horror-survives")
+        page.wait_for_function("document.querySelector('#cs-results').innerText.includes('view: Films')")
+        page.click('input[name="media-view"][value="tv"]')                  # discovery re-runs in the TV view
+        page.wait_for_function("document.querySelector('#cs-results').innerText.includes('view: TV')")
+        assert "view: Films" not in page.inner_text("#cs-results")
+        assert page.page_errors == []
+
+
+@requires_browser
+class TestExpandAllDetails:
+    def test_expand_and_collapse_all_open_only_ordinary_details_and_keep_spoilers_hidden(self, browser_pilot):
+        base_url, browser = browser_pilot
+        conn = psycopg2.connect(os.environ[TEST_DATABASE_ENV_VAR])
+        cur = conn.cursor()
+        snapshot_id = "pytest-expand-all"
+        cur.execute(
+            "INSERT INTO cinemorgue.source_snapshots (snapshot_id, dump_filename, dump_sha256, retrieval_url, "
+            "downloaded_at) VALUES (%s, 'x.xml', 'deadbeef', 'https://example.com', now())", (snapshot_id,),
+        )
+        cur.execute(
+            "INSERT INTO cinemorgue.source_pages (snapshot_id, cinemorgue_page_id, page_title, page_type, namespace, "
+            "raw_wikitext, content_sha256) VALUES (%s, 't1', 'Fixture Title', 'title', 0, 'x', 'x') RETURNING id", (snapshot_id,),
+        )
+        page_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO cinemorgue.outcome_claims (source_page_id, nconst, tconst, character_name, outcome_claimed, "
+            "original_text_excerpt) VALUES (%s, 'nm9000001', 'tt9000001', 'Spoiler Victim', 'dies', 'x') RETURNING claim_id",
+            (page_id,),
+        )
+        claim_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO cinemorgue.death_events (claim_id, nconst, tconst, character_name, death_description, certainty, "
+            "finality, canonical_outcome, death_depiction) VALUES (%s, 'nm9000001', 'tt9000001', 'Spoiler Victim', 'dies', "
+            "'confirmed', 'permanent', 'dies', 'permanent_death')", (claim_id,),
+        )
+        cur.execute("INSERT INTO cinemorgue.title_snapshot_attempts (tconst, coverage_state) VALUES ('tt9000001', "
+                    "'processing_incomplete') ON CONFLICT (tconst) DO UPDATE SET coverage_state='processing_incomplete'")
+        conn.commit()
+        pg = browser.new_page(viewport={"width": 1280, "height": 1600})
+        errors, api_requests = [], []
+        pg.on("pageerror", lambda exc: errors.append(str(exc)))
+        try:
+            pg.goto(base_url + "/", wait_until="networkidle")
+            pg.evaluate("REC_TOP_N = 3")
+            assert pg.locator("#details-toolbar").is_hidden()               # nothing to expand yet
+            _clear_selection_and_pick(pg, "Fixture Feature One", "Fixture Feature Two")
+            pg.click('input[name="pool-status"][value="all"]')
+            _run_recs(pg)
+            assert pg.locator("#details-toolbar").is_visible()
+            # the toolbar sits above the results
+            tool_y = pg.locator("#details-toolbar").bounding_box()["y"]
+            assert tool_y < pg.locator("#anchors").bounding_box()["y"]
+
+            details = pg.locator("#anchors details.rec-detail")
+            total = details.count()
+            assert total >= 2 * (1 + 3)                                     # per anchor: coverage + 3 sections per recommendation
+            assert pg.locator("#anchors details.rec-detail[open]").count() == 0
+
+            before = pg.locator("#anchors .rec-card").count()
+            pg.on("request", lambda req: api_requests.append(req.url) if "/api/" in req.url else None)
+            pg.click("#expand-all-details")
+            assert pg.locator("#anchors details.rec-detail[open]").count() == total
+            assert "Expanded %d detail sections" % total in pg.inner_text("#details-toolbar-msg")
+            opened = pg.inner_text("#anchors")
+            for wanted in ("All ranking reasons", "Component contributions", "Sources", "Anchor coverage"):
+                assert wanted in opened
+            assert "IMDb (canonical)" in opened and "similarity" in opened
+            # expanding did not rerun recommendations or load any film page
+            assert api_requests == []
+            assert pg.locator("#anchors .rec-card").count() == before
+            assert pg.locator("#standalone-films .anchor-block").count() == 0
+            # spoilers stay behind their reveal buttons
+            assert "Spoiler Victim" not in opened and "documented death" not in opened and "Current settled deaths" not in opened
+            assert pg.locator("#anchors .reveal-btn", has_text="Reveal death details").count() >= 1
+            for hidden in pg.locator("#anchors [id^='cm-']").all():
+                assert not hidden.is_visible()
+            assert pg.locator("#anchors .char-editor:visible, #anchors .identity-review:visible").count() == 0
+
+            pg.click("#collapse-all-details")
+            assert pg.locator("#anchors details.rec-detail[open]").count() == 0
+            assert errors == []
+        finally:
+            pg.close()
+            conn.rollback()
+            cur.execute("DELETE FROM cinemorgue.death_events WHERE tconst='tt9000001'")
+            cur.execute("DELETE FROM cinemorgue.outcome_claims WHERE tconst='tt9000001'")
+            cur.execute("DELETE FROM cinemorgue.source_pages WHERE snapshot_id=%s", (snapshot_id,))
+            cur.execute("DELETE FROM cinemorgue.source_snapshots WHERE snapshot_id=%s", (snapshot_id,))
+            cur.execute("UPDATE cinemorgue.title_snapshot_attempts SET coverage_state='not_attempted' WHERE tconst='tt9000001'")
+            conn.commit()
+            conn.close()
