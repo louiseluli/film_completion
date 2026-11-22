@@ -85,3 +85,38 @@ class TestFiltersAgainstTheDatabase:
     def test_an_invalid_view_is_a_search_error(self, media_titles):
         with pytest.raises(CharacteristicSearchError):
             search_titles(media_titles, imdb_genres=["Zzmediatest"], media="everything")
+
+
+@requires_pg
+class TestSearchPaging:
+    def test_pages_are_distinct_ordered_and_cover_every_result(self, media_titles):
+        full = search_titles(media_titles, imdb_genres=["Zzmediatest"], media=TV, limit=50)
+        pages, offset = [], 0
+        while True:
+            page = search_titles(media_titles, imdb_genres=["Zzmediatest"], media=TV, limit=2, offset=offset)
+            assert page["total_matched"] == full["total_matched"] == 3 and page["offset"] == offset
+            if not page["results"]:
+                break
+            pages.append([r["tconst"] for r in page["results"]])
+            offset += 2
+        flat = [t for p in pages for t in p]
+        assert flat == [r["tconst"] for r in full["results"]] and len(set(flat)) == 3
+        assert [len(p) for p in pages] == [2, 1]
+
+    def test_the_three_lists_page_independently(self, media_titles):
+        # no protagonist evidence for these titles: all three are "unassessed"; matches/non-matches are empty
+        first = search_titles(media_titles, imdb_genres=["Zzmediatest"], media=TV, ending_survives=True, limit=2)
+        assert first["total_matched"] == 0 and first["documented_non_matches_total"] == 0
+        assert first["unresolved_possibilities_total"] == 3 and len(first["unresolved_possibilities"]) == 2
+        second = search_titles(media_titles, imdb_genres=["Zzmediatest"], media=TV, ending_survives=True, limit=2,
+                               unresolved_offset=2)
+        assert [r["tconst"] for r in second["unresolved_possibilities"]] == \
+            [r["tconst"] for r in search_titles(media_titles, imdb_genres=["Zzmediatest"], media=TV, ending_survives=True,
+                                                limit=50)["unresolved_possibilities"]][2:]
+        assert second["unresolved_possibilities_offset"] == 2 and second["offset"] == 0
+
+    def test_bad_paging_arguments_are_refused(self, media_titles):
+        with pytest.raises(CharacteristicSearchError):
+            search_titles(media_titles, imdb_genres=["Zzmediatest"], limit=0)
+        with pytest.raises(CharacteristicSearchError):
+            search_titles(media_titles, imdb_genres=["Zzmediatest"], offset=-1)

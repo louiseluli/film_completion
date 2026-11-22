@@ -1826,34 +1826,92 @@ async function runCharacteristicSearch(overrides) {
     return;
   }
 
-  const renderCard = (r) => `
+  // Remember exactly which search produced these results, so "Load more" pages THAT search (same
+  // filters, view and pool) even if the form is edited afterwards; a new search starts over.
+  csState = {
+    query: params.toString(), media: data.media, status: data.status, caveat: data.coverage_caveat, limit: data.limit,
+    sections: {
+      matches: { items: data.results.slice(), total: data.total_matched },
+      ...('documented_non_matches' in data ? {
+        nonMatches: { items: data.documented_non_matches.slice(), total: data.documented_non_matches_total },
+        unresolved: { items: data.unresolved_possibilities.slice(), total: data.unresolved_possibilities_total },
+      } : {}),
+    },
+  };
+  renderCsResults();
+}
+
+let csState = null;
+const CS_SECTION_API = { matches: 'offset', nonMatches: 'non_match_offset', unresolved: 'unresolved_offset' };
+const CS_SECTION_KEY = { matches: 'results', nonMatches: 'documented_non_matches', unresolved: 'unresolved_possibilities' };
+
+function csRenderCard(r) {
+  return `
       <div class="rec-card">
         <div class="rec-head"><strong onclick="renderStandaloneFilm('${escHtml(r.tconst)}')" style="cursor:pointer">${escHtml(r.primary_title)} (${r.start_year || '?'})${typeBadge(r.title_type, r.title_type_label)}${unreleasedBadge(r.display)}</strong></div>
         <div class="explain">Matched because: ${escHtml(r.match_reasons.join('; '))}</div>
       </div>`;
+}
 
-  let html = `<div class="pool-note">${data.total_matched} matched, showing ${data.returned}, view: ${escHtml(data.media === 'tv' ? 'TV' : 'Films')}, pool: ${escHtml(data.status)}. ${escHtml(data.coverage_caveat)}</div>`;
-  if (!data.results.length) {
+// "Showing 1-50 of N" plus a Load more control wherever the list is capped.
+function csPager(key) {
+  const sec = csState.sections[key];
+  if (!sec.items.length) return '';
+  let html = `<div class="meta cs-range" data-section="${key}">Showing 1&ndash;${sec.items.length} of ${sec.total}</div>`;
+  if (sec.items.length < sec.total) {
+    const next = Math.min(csState.limit, sec.total - sec.items.length);
+    html += `<button class="secondary cs-load-more" data-section="${key}">Load more (next ${next})</button>`;
+  }
+  return html;
+}
+
+function renderCsResults() {
+  const el = document.getElementById('cs-results');
+  const st = csState, sections = st.sections;
+  const view = st.media === 'tv' ? 'TV' : 'Films';
+  let html = `<div class="pool-note">${sections.matches.total} matched, showing ${sections.matches.items.length}, view: ${escHtml(view)}, pool: ${escHtml(st.status)}. ${escHtml(st.caveat)}</div>`;
+  if (!sections.matches.items.length) {
     html += `<div class="meta">No confirmed matches (seeding only evidence-supported facts can honestly produce zero -- this is not an error).</div>`;
   } else {
-    html += data.results.map(renderCard).join('');
+    html += `<div class="cs-list" data-section="matches">${sections.matches.items.map(csRenderCard).join('')}</div>` + csPager('matches');
   }
-  if ('documented_non_matches' in data) {
-    html += `<h3 style="margin-top:16px">Documented non-matches (${data.documented_non_matches_total} total)</h3>`;
+  if (sections.nonMatches) {
+    html += `<h3 style="margin-top:16px">Documented non-matches (${sections.nonMatches.total} total)</h3>`;
     html += `<div class="pool-note">A reviewed, evidenced, undisputed protagonist is confirmed dead at the ending -- a real, documented verdict, not a lack of evidence. (Details conceal which character and what happens unless revealed.)</div>`;
-    html += data.documented_non_matches.length
-      ? data.documented_non_matches.map(renderCard).join('')
+    html += sections.nonMatches.items.length
+      ? `<div class="cs-list" data-section="nonMatches">${sections.nonMatches.items.map(csRenderCard).join('')}</div>` + csPager('nonMatches')
       : '<div class="meta">None.</div>';
-  }
-  if ('unresolved_possibilities' in data) {
-    html += `<h3 style="margin-top:16px">Endings not yet assessed -- possibilities, not matches (${data.unresolved_possibilities_total} total)</h3>`;
+    html += `<h3 style="margin-top:16px">Endings not yet assessed -- possibilities, not matches (${sections.unresolved.total} total)</h3>`;
     html += `<div class="pool-note">These matched every other filter but the survival evidence is incomplete, missing, stale, or disputed -- not a confirmed match, and not a confirmed non-match either. Unresolved possibilities, listed apart from the confirmed matches above.</div>`;
-    html += data.unresolved_possibilities.length
-      ? data.unresolved_possibilities.map(renderCard).join('')
+    html += sections.unresolved.items.length
+      ? `<div class="cs-list" data-section="unresolved">${sections.unresolved.items.map(csRenderCard).join('')}</div>` + csPager('unresolved')
       : '<div class="meta">None.</div>';
   }
   el.innerHTML = html;
 }
+
+async function csLoadMore(key, btn) {
+  const sec = csState.sections[key];
+  btn.disabled = true; btn.textContent = 'Loading...';
+  try {
+    // same query as the search that produced these results, advanced for THIS list only; spoiler
+    // detail stays off (reveal_spoilers is never sent)
+    const data = await fetchJson(`/api/characteristic-search?${csState.query}&${CS_SECTION_API[key]}=${sec.items.length}`);
+    const seen = new Set(sec.items.map(x => x.tconst));
+    for (const r of data[CS_SECTION_KEY[key]]) if (!seen.has(r.tconst)) sec.items.push(r);
+  } catch (e) {
+    btn.disabled = false; btn.textContent = 'Load more';
+    const msg = document.createElement('div');
+    msg.className = 'death-box'; msg.textContent = 'Could not load more: ' + e.message;
+    btn.after(msg);
+    return;
+  }
+  renderCsResults();
+}
+document.getElementById('cs-results').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button.cs-load-more');
+  if (btn) csLoadMore(btn.dataset.section, btn);
+});
 
 document.getElementById('cs-search-btn').addEventListener('click', () => runCharacteristicSearch());
 

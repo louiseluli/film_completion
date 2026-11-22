@@ -1009,3 +1009,77 @@ class TestClarity:
         assert "always searches every title" not in page.inner_text("body")
         legend = page.inner_text("#shortlist .components-note")
         assert "feature components" in legend and "similarity score" in legend
+
+
+@requires_browser
+class TestDiscoveryPaging:
+    @pytest.fixture
+    def sixty_titles(self):
+        conn = psycopg2.connect(os.environ[TEST_DATABASE_ENV_VAR])
+        cur = conn.cursor()
+        tconsts = [f"tt91{i:05d}" for i in range(1, 61)]
+        cur.executemany(
+            "INSERT INTO core.titles (tconst, title_type, primary_title, original_title, is_adult, start_year, snapshot_id) "
+            "VALUES (%s, 'movie', %s, %s, false, 2000, 'fixture-snapshot')",
+            [(t, f"Pagetest Film {i:02d}", f"Pagetest Film {i:02d}") for i, t in enumerate(tconsts, 1)],
+        )
+        cur.executemany("INSERT INTO core.title_genres_imdb (tconst, genre, rank) VALUES (%s, 'Zzpage', 0)", [(t,) for t in tconsts])
+        conn.commit()
+        yield tconsts
+        cur.execute("DELETE FROM core.title_genres_imdb WHERE tconst = ANY(%s)", (tconsts,))
+        cur.execute("DELETE FROM core.titles WHERE tconst = ANY(%s)", (tconsts,))
+        conn.commit()
+        conn.close()
+
+    def test_load_more_reaches_every_result_with_distinct_titles_and_the_same_filters(self, page, sixty_titles):
+        urls = []
+        page.on("request", lambda r: urls.append(r.url) if "characteristic-search" in r.url else None)
+        page.fill("#cs-genre-input", "Zzpage")
+        page.click("#cs-search-btn")
+        page.wait_for_selector("#cs-results .cs-range")
+        assert "Showing 1–50 of 60" in page.inner_text("#cs-results .cs-range")
+        assert page.locator('#cs-results .cs-list[data-section="matches"] .rec-card').count() == 50
+        # editing the form after the search must not change what "Load more" pages
+        page.fill("#cs-genre-input", "Comedy")
+        page.click("#cs-results button.cs-load-more")
+        page.wait_for_function("document.querySelectorAll('#cs-results .cs-list .rec-card').length === 60")
+        assert "Showing 1–60 of 60" in page.inner_text("#cs-results .cs-range")
+        titles = page.locator('#cs-results .cs-list[data-section="matches"] .rec-head strong').all_inner_texts()
+        assert len(titles) == 60 and len(set(titles)) == 60                  # distinct, nothing repeated
+        assert page.locator("#cs-results button.cs-load-more").count() == 0  # nothing left to load
+        more = [u for u in urls if "offset=50" in u][0]
+        assert "imdb_genres=Zzpage" in more and "media=films" in more and "status=all" in more
+        assert "reveal_spoilers" not in " ".join(urls)                       # the spoiler gate is never opened
+        # a new search starts over
+        page.fill("#cs-genre-input", "Zzpage")
+        page.click("#cs-search-btn")
+        page.wait_for_function("document.querySelector('#cs-results .cs-range') && document.querySelector('#cs-results .cs-range').innerText.includes('1–50 of 60')")
+        assert page.page_errors == []
+
+    def test_confirmed_non_matches_and_unassessed_have_their_own_totals_and_controls(self, page, sixty_titles):
+        page.fill("#cs-genre-input", "Zzpage")
+        page.check("#cs-ending-survives-box")
+        page.click("#cs-search-btn")
+        page.wait_for_selector("#cs-results .cs-range")
+        text = page.inner_text("#cs-results")
+        assert "0 matched" in text and "Documented non-matches (0 total)" in text
+        assert "Endings not yet assessed -- possibilities, not matches (60 total)" in text
+        assert page.locator('#cs-results .cs-range[data-section="unresolved"]').inner_text() == "Showing 1–50 of 60"
+        assert page.locator('#cs-results .cs-load-more[data-section="unresolved"]').count() == 1
+        assert page.locator('#cs-results .cs-load-more[data-section="matches"]').count() == 0
+        page.click('#cs-results .cs-load-more[data-section="unresolved"]')
+        page.wait_for_function("document.querySelector('.cs-range[data-section=unresolved]').innerText.includes('1–60 of 60')")
+        titles = page.locator('#cs-results .cs-list[data-section="unresolved"] .rec-head strong').all_inner_texts()
+        assert len(set(titles)) == 60
+        assert "Matched because" in page.inner_text("#cs-results")
+        assert page.page_errors == []
+
+    def test_changing_the_pool_resets_paging(self, page, sixty_titles):
+        page.fill("#cs-genre-input", "Zzpage")
+        page.click("#cs-search-btn")
+        page.wait_for_selector("#cs-results .cs-load-more")
+        page.click("#cs-results .cs-load-more")
+        page.wait_for_function("document.querySelectorAll('#cs-results .cs-list .rec-card').length === 60")
+        page.click('input[name="cs-status"][value="unwatched"]')           # re-runs the search from the form
+        page.wait_for_function("document.querySelector('#cs-results .cs-range') && document.querySelector('#cs-results .cs-range').innerText.includes('1–50 of 60')")
+        assert page.locator('#cs-results .cs-list .rec-card').count() == 50

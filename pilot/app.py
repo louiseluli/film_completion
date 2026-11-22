@@ -678,6 +678,7 @@ def api_characteristic_search(
     imdb_genres: str | None = None, sourced_subtypes: str | None = None,
     decade: int | None = None, language: str | None = None, ending_survives: bool = False,
     reveal_spoilers: bool = False, status: str = ALL, limit: int = 50, media: str = FILMS,
+    offset: int = 0, non_match_offset: int = 0, unresolved_offset: int = 0,
 ):
     with get_conn() as conn:
         cur = conn.cursor()
@@ -689,6 +690,7 @@ def api_characteristic_search(
                 sourced_subtypes=sourced_subtypes.split(",") if sourced_subtypes else None,
                 decade=decade, language=language, ending_survives=ending_survives,
                 reveal_spoilers=reveal_spoilers, status=status, limit=limit, media=media,
+                offset=offset, non_match_offset=non_match_offset, unresolved_offset=unresolved_offset,
             )
         except CharacteristicSearchError as e:
             raise HTTPException(400, str(e))

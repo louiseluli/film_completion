@@ -134,9 +134,15 @@ def search_titles(
     imdb_genres: list[str] | None = None, sourced_subtypes: list[str] | None = None,
     decade: int | None = None, language: str | None = None, ending_survives: bool = False,
     reveal_spoilers: bool = False, status: str = ALL, limit: int = 50, media: str = FILMS,
+    offset: int = 0, non_match_offset: int = 0, unresolved_offset: int = 0,
 ) -> dict:
+    """offset / non_match_offset / unresolved_offset page the THREE result lists independently
+    (confirmed matches, documented non-matches, unassessed endings), each over a stable sorted
+    order, so every result is reachable and a page never repeats or skips one."""
     if status not in VALID_STATUSES:
         raise CharacteristicSearchError(f"status must be one of {VALID_STATUSES}, got {status!r}")
+    if limit < 1 or min(offset, non_match_offset, unresolved_offset) < 0:
+        raise CharacteristicSearchError("limit must be at least 1 and offsets cannot be negative")
     try:
         check_media(media)
     except MediaError as e:
@@ -193,7 +199,7 @@ def search_titles(
         status_filtered = [t for t in status_filtered if t in confirmed_set]
 
     total_matched = len(status_filtered)
-    page = status_filtered[:limit]
+    page = status_filtered[offset:offset + limit]
 
     def _build_results(tconsts: list[str], reveal_spoilers: bool = False) -> list[dict]:
         if not tconsts:
@@ -229,6 +235,7 @@ def search_titles(
 
     response = {
         "status": status, "media": media, "total_matched": total_matched, "returned": len(results),
+        "offset": offset, "limit": limit,
         "results": results,
         "coverage_caveat": (
             "This search covers only the currently imported catalog and whatever classifications have "
@@ -238,11 +245,13 @@ def search_titles(
         ),
     }
     if ending_survives:
-        non_match_page = documented_non_match_tconsts[:limit]
+        non_match_page = documented_non_match_tconsts[non_match_offset:non_match_offset + limit]
         response["documented_non_matches"] = _build_results(non_match_page, reveal_spoilers=reveal_spoilers)
         response["documented_non_matches_total"] = len(documented_non_match_tconsts)
+        response["documented_non_matches_offset"] = non_match_offset
 
-        unresolved_page = unresolved_survival_tconsts[:limit]
+        unresolved_page = unresolved_survival_tconsts[unresolved_offset:unresolved_offset + limit]
         response["unresolved_possibilities"] = _build_results(unresolved_page, reveal_spoilers=reveal_spoilers)
         response["unresolved_possibilities_total"] = len(unresolved_survival_tconsts)
+        response["unresolved_possibilities_offset"] = unresolved_offset
     return response
