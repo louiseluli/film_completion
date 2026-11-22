@@ -1,0 +1,23 @@
+{
+  "run_date": "2026-11-22",
+  "scope": "recheck of the 2 titles left unresolved by tmdb_tv_resolve_result.json (1 ambiguous, 1 no_match); IMDb-ID /find lookup only, 3 TMDB calls for the resolved title and 1 for the other",
+  "results": [
+    {
+      "tconst": "tt0099864",
+      "imdb_title": "IT (tvMiniSeries, 1990)",
+      "previous": "ambiguous (movie 1123170 + tv 19614)",
+      "now": "matched",
+      "media_type": "tv",
+      "tmdb_id": 19614,
+      "note": "TMDB's /find now returns only the TV series (first_air_date 1990-11-18); the earlier extra movie result is gone. Detail response external_ids.imdb_id re-verified equal to tt0099864 before persisting."
+    },
+    {
+      "tconst": "tt0209297",
+      "imdb_title": "Sabrina, Down Under (tvMovie, 1999)",
+      "previous": "no_match",
+      "now": "no_match",
+      "note": "TMDB /find returns every bucket empty for this IMDb id. Left as no_match; no title-search guess is made (only the IMDb-ID lookup is authorized)."
+    }
+  ],
+  "needs_reevaluation_remaining": 0
+}
