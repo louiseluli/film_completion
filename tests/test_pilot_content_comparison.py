@@ -105,3 +105,47 @@ class TestCompareRankings:
             compare_rankings(seeded_build, "tt0000000")
         with pytest.raises(ValueError):
             compare_rankings(seeded_build, ANCHOR, status="nope")
+
+
+@requires_pg
+class TestMinimumEvidenceRule:
+    def test_plot_plus_one_other_family_qualifies_and_a_genres_only_title_does_not(self, seeded_build):
+        cmp = compare_rankings(seeded_build, ANCHOR)
+        rule = cmp["minimum_evidence_rule"]
+        by = {x["tconst"]: x for x in cmp["current_top"] + cmp["content_top"] + rule["content_top_among_qualifying"]}
+        assert by[GENRES_ONLY]["qualifies"] is False and "no plot" in by[GENRES_ONLY]["fails_rule_because"]
+        assert by[FULL]["qualifies"] and by[NO_KEYWORDS]["qualifies"]          # plot + genres is enough
+        assert rule["qualifying_count"] == 2 and rule["failing_count"] == 1 and rule["failing_breakdown"] == {"no_plot": 1, "plot_only": 0}
+        assert GENRES_ONLY not in {x["tconst"] for x in rule["content_top_among_qualifying"]}
+        assert GENRES_ONLY not in {x["tconst"] for x in rule["live_top_among_qualifying"]}
+
+    def test_live_rank_among_qualifying_is_the_same_live_score_with_the_rule_applied(self, seeded_build):
+        cmp = compare_rankings(seeded_build, ANCHOR)
+        live_all = {x["tconst"]: x for x in cmp["current_top"]}
+        qual = cmp["minimum_evidence_rule"]["live_top_among_qualifying"]
+        assert [x["tconst"] for x in qual] == [t for t in live_all if t != GENRES_ONLY] or \
+            {x["tconst"] for x in qual} == {FULL, NO_KEYWORDS}
+        for x in qual:
+            assert x["current_score"] == live_all[x["tconst"]]["current_score"]    # scoring untouched; only the list changed
+        assert [x["live_rank_among_qualifying"] for x in qual] == list(range(1, len(qual) + 1))
+
+    def test_missing_is_distinct_from_zero_overlap_and_genre_sources_stay_separate(self, seeded_build):
+        cmp = compare_rankings(seeded_build, ANCHOR)
+        rows = {x["tconst"]: x for x in cmp["current_top"]}
+        no_kw = rows[NO_KEYWORDS]
+        assert no_kw["signal_states"]["keywords"] == "missing" and no_kw["signal_values"]["keywords"] is None
+        assert "keywords" not in no_kw["zero_overlap_signals"]
+        # an available signal with no overlap is a real 0.0, not missing: orthogonal keyword vectors
+        assert set(no_kw["genre_by_source"]) == {"imdb", "tmdb_wikidata"}
+        assert no_kw["genre_by_source"]["imdb"] is not None and no_kw["genre_by_source"]["tmdb_wikidata"] is None
+
+    def test_exclusion_and_scoring_effects_are_reported_separately(self, seeded_build):
+        o = compare_rankings(seeded_build, ANCHOR)["minimum_evidence_rule"]["overlaps"]
+        assert set(o) == {"exclusion_effect_live_all_vs_live_qualifying",
+                          "scoring_effect_live_qualifying_vs_content_qualifying", "live_all_vs_content_qualifying", "top_n"}
+
+    def test_two_genre_sources_do_not_count_as_two_families(self):
+        v = _signal_values({"imdb_genre_vector": 0.9, "extended_genre_vector": 0.7, "combined_text_embedding": None,
+                            "enrichment_keyword_vector": None, "theme_vector": None})
+        # genres present, nothing else: only ONE family is available, so plot-less rule cannot be met by genres twice
+        assert sum(1 for x in v.values() if x is not None) == 1

@@ -12,6 +12,12 @@ Content signals (four, equally weighted among those that are available for the p
   keywords  enrichment_keyword_vector      (TMDB keywords)
   themes    theme_vector                   (Wikidata themes)
 
+MINIMUM EVIDENCE RULE (for the "qualifying" rankings): a candidate qualifies only if PLOT is
+available for the pair AND at least one other content family is too. IMDb genres and the
+supplemental TMDB/Wikidata genres count as ONE family ("genres") for this rule -- two genre sources
+do not make two kinds of evidence -- but each keeps its own source label and value in the output.
+A signal that is missing is reported as missing; an available signal with no overlap is a real 0.0.
+
 Same rules as the live engine: a signal missing for the anchor OR the candidate is left out of
 that pair's average, never treated as a zero -- so a title with only genres is scored on genres
 alone. That is exactly why the comparison also reports, per result, WHICH signals were missing and
@@ -99,6 +105,19 @@ def compare_rankings(
             "candidate_missing": [m["signal"] for m in missing if m["side"] == "candidate"],
         }
 
+    for t, rw in rows.items():
+        cs = next(r for r in scored if r["tconst"] == t)["component_scores"]
+        rw["genre_by_source"] = {"imdb": cs.get("imdb_genre_vector"), "tmdb_wikidata": cs.get("extended_genre_vector")}
+        rw["signal_states"] = {k: ("missing" if v is None else "available") for k, v in rw["signal_values"].items()}
+        rw["zero_overlap_signals"] = [k for k, v in rw["signal_values"].items() if v is not None and v <= 0.0]
+        others = [k for k in ("genres", "keywords", "themes") if rw["signal_values"][k] is not None]
+        rw["qualifies"] = rw["signal_values"]["plot"] is not None and bool(others)
+        rw["fails_rule_because"] = (
+            None if rw["qualifies"] else
+            ("no plot text for this pair" if rw["signal_values"]["plot"] is None
+             else "plot only: no genre, keyword or theme signal for this pair")
+        )
+
     # Live order = engine order (score desc), then the same duplicate/anchor-title exclusion the live
     # recommendations apply. Content order is built the same way from the content score.
     current_order = exclude_anchor_and_duplicate_titles(key_by_tconst[anchor_tconst], scored, key_by_tconst.get)
@@ -129,7 +148,27 @@ def compare_rankings(
         r["thin_content_score"] = r["content_signals_used"] <= 2 and r["content_signals_used"] < len(anchor_signals)
         return r
 
-    current_top = [row(r["tconst"]) for r in current_order[:top_n]]
+    qualifying = [c for c in rows.values() if c["qualifies"]]
+    qualifying_set = {c["tconst"] for c in qualifying}
+    qual_content_order = order_by_content(qualifying)
+    qual_content_rank = {c["tconst"]: i + 1 for i, c in enumerate(qual_content_order)}
+    live_qualifying_order = [r for r in current_order if r["tconst"] in qualifying_set]
+    live_qualifying_rank = {r["tconst"]: i + 1 for i, r in enumerate(live_qualifying_order)}
+
+    def qrow(tconst: str) -> dict:
+        r = row(tconst)
+        r["live_rank_among_qualifying"] = live_qualifying_rank.get(tconst)
+        r["content_rank_among_qualifying"] = qual_content_rank.get(tconst)
+        return r
+
+    live_top_qualifying = [qrow(r["tconst"]) for r in live_qualifying_order[:top_n]]
+    content_top_qualifying = [qrow(c["tconst"]) for c in qual_content_order[:top_n]]
+    failing = [c for c in rows.values() if not c["qualifies"]]
+    failing_breakdown = {
+        "no_plot": sum(1 for c in failing if c["signal_values"]["plot"] is None),
+        "plot_only": sum(1 for c in failing if c["signal_values"]["plot"] is not None),
+    }
+    current_top = [qrow(r["tconst"]) for r in current_order[:top_n]]
     content_top = [row(c["tconst"]) for c in content_order[:top_n]]
     full_top = [row(c["tconst"]) for c in full_order[:top_n]]
 
@@ -180,7 +219,30 @@ def compare_rankings(
             f"therefore rests mostly on the non-content components (language, country, decade, runtime/format, ratings), not on plot or genre overlap."
         )
 
+    top_sets = {
+        "live_all": {x["tconst"] for x in current_top},
+        "live_qualifying": {x["tconst"] for x in live_top_qualifying},
+        "content_qualifying": {x["tconst"] for x in content_top_qualifying},
+    }
+    rule_overlaps = {
+        "exclusion_effect_live_all_vs_live_qualifying": len(top_sets["live_all"] & top_sets["live_qualifying"]),
+        "scoring_effect_live_qualifying_vs_content_qualifying": len(top_sets["live_qualifying"] & top_sets["content_qualifying"]),
+        "live_all_vs_content_qualifying": len(top_sets["live_all"] & top_sets["content_qualifying"]),
+        "top_n": top_n,
+    }
     return {
+        "minimum_evidence_rule": {
+            "text": "plot must be available for the pair AND at least one other content family (genres, keywords or themes); "
+                    "IMDb and TMDB/Wikidata genres are one family for the rule but keep separate source labels",
+            "qualifying_count": len(qualifying), "failing_count": len(failing), "failing_breakdown": failing_breakdown,
+            # context only (not applied): how many would qualify if two OTHER families were required
+            "stricter_rule_plot_plus_two_other_families": sum(
+                1 for c in rows.values()
+                if c["signal_values"]["plot"] is not None
+                and sum(1 for k in ("genres", "keywords", "themes") if c["signal_values"][k] is not None) >= 2),
+            "live_top_among_qualifying": live_top_qualifying, "content_top_among_qualifying": content_top_qualifying,
+            "overlaps": rule_overlaps,
+        },
         "anchor": {"tconst": anchor_tconst, "primary_title": meta[anchor_tconst][0], "start_year": meta[anchor_tconst][1],
                    "title_type": meta[anchor_tconst][2]},
         "build_id": build_id, "status": status, "media": media, "include_unreleased": include_unreleased,
@@ -205,22 +267,23 @@ def compare_rankings(
 # Markdown report (read-only; `python -m pilot.content_comparison tt... tt... > report.md`)
 # ---------------------------------------------------------------------------
 
-def _fmt(v, digits=2):
-    return "—" if v is None else f"{v:.{digits}f}"
+def _cell(v, digits=2):
+    """missing is NOT zero: an available signal with no overlap is shown as 0.00 (no overlap)."""
+    if v is None:
+        return "*missing*"
+    return f"{v:.{digits}f} (no overlap)" if v <= 0.0 else f"{v:.{digits}f}"
 
 
-def _table(rows: list[dict]) -> list[str]:
-    out = ["| # | Title | Live rank / score | Content rank / score | plot | genres | keywords | themes | Missing signals |",
+def _table(rows: list[dict], *, content_rank_key: str = "content_rank_among_qualifying") -> list[str]:
+    out = ["| # | Title | Live rank: all / among qualifying | Content rank among qualifying / score | plot | IMDb genres | TMDB/Wikidata genres | keywords | themes |",
            "|---|---|---|---|---|---|---|---|---|"]
     for i, r in enumerate(rows, 1):
-        sv = r["signal_values"]
-        missing = "; ".join(f"{m['signal']} ({m['side']})" for m in r["missing_signals"]) or "none"
-        flag = " ⚠" if r["rests_on_partial_signals"] or r["thin_content_score"] else ""
+        sv, gs = r["signal_values"], r["genre_by_source"]
+        qual = r.get("live_rank_among_qualifying")
         out.append(
-            f"| {i} | **{r['primary_title']}** ({r['start_year']}){flag} | {r['current_rank']} / {_fmt(r['current_score'])} "
-            f"({r['current_components_used']} comp.) | {r['content_rank'] or '—'} / {_fmt(r['content_score'])} "
-            f"({r['content_signals_used']} of 4) | {_fmt(sv['plot'])} | {_fmt(sv['genres'])} | {_fmt(sv['keywords'])} | "
-            f"{_fmt(sv['themes'])} | {missing} |"
+            f"| {i} | **{r['primary_title']}** ({r['start_year']}) | {r['current_rank']} / {qual if qual else 'fails rule'} | "
+            f"{r.get(content_rank_key) or 'fails rule'} / {_cell(r['content_score'])} ({r['content_signals_used']} of 4 families) | "
+            f"{_cell(sv['plot'])} | {_cell(gs['imdb'])} | {_cell(gs['tmdb_wikidata'])} | {_cell(sv['keywords'])} | {_cell(sv['themes'])} |"
         )
     return out
 
@@ -228,44 +291,54 @@ def _table(rows: list[dict]) -> list[str]:
 def render_markdown(results: list[dict]) -> str:
     first = results[0]
     b0 = first["candidate_pool_breakdown"]
+    rule = first["minimum_evidence_rule"]["text"]
     lines = [
-        "# Ranking review: live score vs. a content-focused comparison",
+        "# Ranking review: live score vs. a content-focused alternative with a minimum evidence rule",
         "",
-        f"Read-only. Generated 2026-11-22 from feature build `{first['build_id']}`, **{first['media']} view, {first['status']} pool**. "
+        f"Read-only. Generated 2026-11-23 from feature build `{first['build_id']}`, **{first['media']} view, {first['status']} pool**: "
+        f"the same **{b0['eligible']} eligible films** the pilot ranks ({b0['in_catalog_for_view_and_status']} in the catalog"
+        + (f"; excluded: {', '.join(e['primary_title'] + ' (TMDB ' + e['release_status'] + ')' for e in b0['excluded'])}" if b0["excluded"] else "") + "). "
         "Nothing here changes scoring, the feature build or any stored data.",
         "",
-        "## How to read this",
+        "## Method",
         "",
-        "- **Live** = what the pilot shows today: an equal-weight average over the (up to 11) scored components available for the pair, "
+        "- **Live** = the score the pilot shows: equal-weight average over the (up to 11) scored components available for the pair, "
         "including metadata (language, country, decade, runtime/format, ratings/popularity).",
-        "- **Content** = an equal-weight average over four content signals, only those available for the pair: plot/overview text "
-        "(TMDB overview), genres (IMDb and TMDB/Wikidata, averaged), TMDB keywords, Wikidata themes.",
-        "- Both rank the **same eligible candidates** (" + f"{b0['eligible']} of {b0['in_catalog_for_view_and_status']} {first['status']} films"
-        + (f"; excluded: {', '.join(e['primary_title'] + ' (' + e['release_status'] + ')' for e in b0['excluded'])}" if b0["excluded"] else "") + ").",
-        "- A missing signal is **left out** of the average, never counted as zero. So a title with one signal can score high on content from "
-        "that one number. ⚠ marks results that rest on partial signals; the third table re-ranks on level ground (only candidates that "
-        "have every signal the anchor has).",
+        "- **Content** = equal-weight average over the available content families: plot/overview text; genres; TMDB keywords; Wikidata themes. "
+        "IMDb genres and TMDB/Wikidata genres are **one family** (their values are averaged for the score) but are shown separately with their sources.",
+        f"- **Minimum evidence rule**: {rule}.",
+        "- **Missing is not zero.** *missing* means the signal could not be compared for that pair (left out of the average); "
+        "*0.00 (no overlap)* means it was compared and nothing was shared.",
+        "- To tell exclusion from scoring, three lists per anchor: the live top five over all eligible films; the live top five among only the "
+        "qualifying films (the same live scores, rule applied); and the content top five among the qualifying films. "
+        "If the first two differ, the rule changed the list; if the last two differ, scoring did.",
         "",
     ]
     for r in results:
-        a = r["anchor"]
+        a, m = r["anchor"], r["minimum_evidence_rule"]
+        o = m["overlaps"]
         lines += [f"## {a['primary_title']} ({a['start_year']})", ""]
+        lines += [
+            f"**Rule outcome:** {m['qualifying_count']} of {r['scored_candidates']} candidates qualify; **{m['failing_count']} fail** "
+            f"({m['failing_breakdown']['no_plot']} with no plot text for the pair, {m['failing_breakdown']['plot_only']} with plot but no other family). "
+            f"For context, requiring plot plus *two* other families would leave {m['stricter_rule_plot_plus_two_other_families']}.",
+            "",
+            f"**Where the change comes from:** exclusion — the live top five and the live top five among qualifying share **{o['exclusion_effect_live_all_vs_live_qualifying']} of {o['top_n']}**; "
+            f"scoring — the live top five among qualifying and the content top five share **{o['scoring_effect_live_qualifying_vs_content_qualifying']} of {o['top_n']}**.",
+            "",
+        ]
         cov = r["signal_coverage"]
-        lines += ["**Signal coverage** (how many of the {n} eligible candidates have each signal):".format(n=r["scored_candidates"]), "",
-                  "| Signal | Anchor has it | Candidates where it is usable for the pair |", "|---|---|---|"]
+        lines += ["| Signal | Anchor has it | Candidates where it is usable for the pair |", "|---|---|---|"]
         for k, v in cov.items():
             lines.append(f"| {v['label']} | {'yes' if v['anchor_has'] else '**no**'} | {v['candidates_with_signal']} |")
-        lines += ["", f"Candidates with every signal the anchor has: **{r['candidates_with_full_signal_coverage']}** of {r['scored_candidates']}. "
-                  f"Overlap of the live top {r['overlap']['top_n']} with the content top {r['overlap']['top_n']}: "
-                  f"**{r['overlap']['current_vs_content']}**.", ""]
-        lines += [
-            "**At a glance.** The live top five sit at content ranks "
-            + ", ".join(str(x["content_rank"] or "—") for x in r["current_top"]) + f" of {r['content_scored_candidates']}; the content top five sit at live ranks "
-            + ", ".join(str(x["current_rank"]) for x in r["content_top"]) + f" of {r['scored_candidates']}.", ""]
-        lines += ["### Live top five", ""] + _table(r["current_top"]) + [""]
-        lines += ["### Content top five (all eligible candidates)", ""] + _table(r["content_top"]) + [""]
-        lines += ["### Content top five among candidates with full signal coverage", ""] + _table(r["content_top_full_coverage"]) + [""]
-        lines += ["### What changes because a signal is missing", ""] + [f"- {n}" for n in r["notes"]] + [""]
+        lines += ["", "### Live top five (all eligible films)", ""] + _table(r["current_top"]) + [""]
+        lines += ["### Live top five among qualifying films", ""] + _table(m["live_top_among_qualifying"]) + [""]
+        lines += ["### Content top five among qualifying films", ""] + _table(m["content_top_among_qualifying"]) + [""]
+        thin = [x["primary_title"] for x in m["content_top_among_qualifying"] if x["content_signals_used"] <= 2 and len([k for k, v in cov.items() if v["anchor_has"]]) > 2]
+        notes = [n for n in r["notes"] if "Averaging only" not in n and "Not in the top" not in n and "rank on fewer signals" not in n]
+        if thin:
+            notes.append(f"{len(thin)} of the content top five ({'; '.join(thin)}) pass the rule on exactly two families (plot + genres) because keywords and themes are missing for them.")
+        lines += ["### Notes", ""] + [f"- {n}" for n in notes] + [""]
     return "\n".join(lines)
 
 
