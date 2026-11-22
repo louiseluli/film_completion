@@ -516,3 +516,36 @@ class TestFilmDeathDetailReadsCurrentEvidence:
             cur.execute("UPDATE cinemorgue.title_snapshot_attempts SET coverage_state='not_attempted' WHERE tconst='tt9000003'")
             conn.commit()
             conn.close()
+
+    def test_normal_navigation_via_search_keeps_the_spoiler_gate_then_shows_current_evidence(self, browser_pilot):
+        # Same behavior as above, but reached the way a person reaches it
+        # (Find a film -> result -> Reveal), not by calling a render
+        # function directly: nothing about deaths is visible until the
+        # reveal button is clicked, and after it the page says so.
+        base_url, browser = browser_pilot
+        conn = psycopg2.connect(os.environ[TEST_DATABASE_ENV_VAR])
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO cinemorgue.title_snapshot_attempts (tconst, coverage_state) VALUES "
+            "('tt9000003', 'matched_checked') ON CONFLICT (tconst) DO UPDATE SET coverage_state='matched_checked'",
+        )
+        conn.commit()
+        try:
+            pg = browser.new_page(viewport={"width": 1280, "height": 900})
+            try:
+                pg.goto(base_url + "/", wait_until="networkidle")
+                pg.fill("#find-film-input", "Fixture Feature Three")
+                pg.click("#find-film-btn")
+                pg.wait_for_selector("#find-film-results >> text=Fixture Feature Three")
+                pg.locator("#find-film-results").get_by_text("(2001)").first.click()
+                pg.wait_for_selector("button:has-text('Reveal death details')")
+                assert "No death information documented" not in pg.inner_text("#standalone-films")
+                pg.click("button:has-text('Reveal death details')")
+                pg.wait_for_selector(".death-box")
+                assert "No death information documented" in pg.inner_text("#standalone-films")
+            finally:
+                pg.close()
+        finally:
+            cur.execute("UPDATE cinemorgue.title_snapshot_attempts SET coverage_state='not_attempted' WHERE tconst='tt9000003'")
+            conn.commit()
+            conn.close()
