@@ -88,6 +88,15 @@ from __future__ import annotations
 import re
 import unicodedata
 
+# Bumped whenever the audit's ACCEPTANCE logic changes in a way that could
+# change an outcome -- recorded per title in cinemorgue.source_absent_audit_log
+# so a title already checked under this exact version (and snapshot) is never
+# re-selected. v1 = title+year acceptance (before this round); v2 = title+year
+# generates a candidate, independent evidence (IMDb id / cast / no collision)
+# accepts it, "#" is significant in normalization.
+AUDIT_RESOLVER_VERSION = "source_absent_audit/v2-independent-evidence"
+PRIOR_AUDIT_RESOLVER_VERSION = "source_absent_audit/v1-title-year"
+
 from pipeline.postgres.cinemorgue_parse import (
     extract_imdb_tconst, extract_redirect_target, parse_person_page, parse_title_page,
 )
