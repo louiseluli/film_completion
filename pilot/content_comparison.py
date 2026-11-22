@@ -103,6 +103,7 @@ def compare_rankings(
             "signal_values": {k: (round(v, 3) if v is not None else None) for k, v in values.items()},
             "missing_signals": missing,
             "candidate_missing": [m["signal"] for m in missing if m["side"] == "candidate"],
+            "component_scores": r["component_scores"],
         }
 
     for t, rw in rows.items():
@@ -321,7 +322,9 @@ def render_markdown(results: list[dict]) -> str:
         lines += [
             f"**Rule outcome:** {m['qualifying_count']} of {r['scored_candidates']} candidates qualify; **{m['failing_count']} fail** "
             f"({m['failing_breakdown']['no_plot']} with no plot text for the pair, {m['failing_breakdown']['plot_only']} with plot but no other family). "
-            f"For context, requiring plot plus *two* other families would leave {m['stricter_rule_plot_plus_two_other_families']}.",
+            f"For context, requiring plot plus *two* other families would leave {m['stricter_rule_plot_plus_two_other_families']}"
+            + (" (this anchor has no keywords or themes, so only plot and genres can ever be compared and no candidate could meet it)."
+               if sum(1 for v in r["signal_coverage"].values() if v["anchor_has"]) < 3 else "."),
             "",
             f"**Where the change comes from:** exclusion — the live top five and the live top five among qualifying share **{o['exclusion_effect_live_all_vs_live_qualifying']} of {o['top_n']}**; "
             f"scoring — the live top five among qualifying and the content top five share **{o['scoring_effect_live_qualifying_vs_content_qualifying']} of {o['top_n']}**.",

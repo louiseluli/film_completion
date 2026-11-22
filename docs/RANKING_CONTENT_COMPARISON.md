@@ -60,7 +60,7 @@ Read-only. Generated 2026-11-23 from feature build `pg_watched_v12_ddd_mood_fix_
 
 ## Night Creatures (1962)
 
-**Rule outcome:** 229 of 231 candidates qualify; **2 fail** (2 with no plot text for the pair, 0 with plot but no other family). For context, requiring plot plus *two* other families would leave 0.
+**Rule outcome:** 229 of 231 candidates qualify; **2 fail** (2 with no plot text for the pair, 0 with plot but no other family). For context, requiring plot plus *two* other families would leave 0 (this anchor has no keywords or themes, so only plot and genres can ever be compared and no candidate could meet it).
 
 **Where the change comes from:** exclusion — the live top five and the live top five among qualifying share **5 of 5**; scoring — the live top five among qualifying and the content top five share **0 of 5**.
 

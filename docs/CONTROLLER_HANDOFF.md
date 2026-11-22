@@ -4,8 +4,8 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-11-22. **§22 is the CURRENT checkpoint** (pool/copy clarity + read-only content
-comparison); §21 (Films/TV view, expand-all, closed) and §20 (audit completion, identity review, review set) and §19 remain accurate where §21
+Last updated: 2026-11-23. **§23 is the CURRENT checkpoint** (navigable discovery, minimum-evidence
+comparison, blind ranking review); §22 (pool/copy clarity, first comparison) and §21 (Films/TV view, expand-all, closed) and §20 (audit completion, identity review, review set) and §19 remain accurate where §21
 doesn't say otherwise. Sections
 §3, §4 and §9 below are frozen August snapshots and are stale wherever they
 disagree with §19; the live DB and `git log` are always the final word.
@@ -4749,3 +4749,62 @@ What it shows for *Camille*, *Night Creatures*, *Another Round* (unwatched Films
 
 Tests: `tests/test_pilot_content_comparison.py` (same pool/order/scores as live, signals attributed
 to the right side, thin results flagged, writes nothing) and `TestClarity` in the browser suite.
+
+---
+
+## 23. Navigable discovery, minimum-evidence comparison, blind ranking review — 2026-11-23 (CURRENT)
+
+Live ranking, feature build, Cinemorgue, Batch 13, unwatched imports and activation are untouched. Nothing pushed.
+New migration **050** (`personal.ranking_review_items`, `personal.ranking_review_labels`; applied to
+`film_completion_v2` as admin and to the test DB as its owner).
+
+### 23.1 Every discovery result is reachable (`RUNTIME CONFIRMED`)
+
+The search API now pages the three lists independently (`offset`, `non_match_offset`,
+`unresolved_offset` over a stable sorted order). Each list shows "Showing 1–a of N" and **Load more**:
+confirmed matches, documented non-matches and unassessed endings have separate totals and controls.
+Load more pages the search that produced the results (same filters/view/pool) even if the form was edited
+since; a new search or a pool/media change starts over; `reveal_spoilers` is never sent. Real data,
+Films → All: time travel initially "1–50 of 59", one Load more → **59 of 59, 59 distinct, the same set the
+API returns in one call**; horror + protagonists survive: 0 matches, 0 non-matches, **430 unassessed
+reachable in 9 pages (430 distinct)**. Tests: `TestSearchPaging` (API) and `TestDiscoveryPaging` (browser: 60
+fixture titles — distinct, filters retained, separate lists, reset on pool change).
+
+### 23.2 Minimum-evidence comparison (`pilot/content_comparison.py`, `docs/RANKING_CONTENT_COMPARISON.md`)
+
+Same 231 eligible films, same engine. Content-focused ranking requires **plot plus at least one other
+available family**; IMDb and TMDB/Wikidata genres are one family for the rule but keep separate labels and
+values; *missing* is shown distinct from *available with no overlap (0.00)*.
+
+| Anchor | Fail the rule | Live top 5 vs live top 5 among qualifying (exclusion effect) | Live-qualifying vs content top 5 (scoring effect) |
+|---|---|---|---|
+| Camille | 2 of 231 (no plot text) | 5 of 5 shared | **0 of 5** |
+| Night Creatures | 2 of 231 | 5 of 5 | **0 of 5** |
+| Another Round | 2 of 231 | 5 of 5 | **0 of 5** |
+
+The rule is weak here: nearly every film has plot + genres, so only 2 candidates are excluded (e.g. *The
+Last Egyptian*, no plot text). **The differences come from scoring, not exclusion.** Many content winners
+still pass on exactly two families (plot + genres) because keywords (182 of 231) and themes (75 of 231) are
+sparse; requiring plot + two other families would leave 186 for Camille/Another Round and 0 for Night
+Creatures (it has no keywords or themes). That is context, not applied.
+
+### 23.3 Blind review (`pilot/blind_review.py`; section "Blind ranking review", `/#blind-review`)
+
+Frozen set `blind-2026-11` created on production (18 items, **0 labels, nothing revealed**): for each of
+Camille / Night Creatures / Another Round, six shuffled films drawn from the live top three and the
+content-focused (rule-qualifying) top three, shown **without** which ranking surfaced them (no ranks,
+scores, reasons or provenance in the payload — a test asserts that). The reviewer marks Good match / Maybe /
+Poor match / Not sure; reveal is refused until every film of an anchor is marked, then shows the surfacing
+ranking, live reasons, ranks and the content evidence, and locks that anchor's labels. Ranks/scores/reasons
+are frozen in the set at creation. `GET /api/review/blind/outcomes` groups labels by surfacing ranking
+(live only / content only / both) for revealed anchors, with a "few labels, treat as hints" caution.
+
+Process note: while verifying I ran a SQL query that printed `surfaced_by` for the production items, so the
+executor has seen the mapping; the reviewer-facing page/API remain blind.
+
+### 23.4 Remaining
+
+Louise's review is the next input. **No scoring change is recommended until labels exist** — with 0 labels
+the outcomes are empty. Remaining items from §22.3: if the labels favour the content ranking, a minimum
+number of families (the stricter rule) is the first thing to test; if they favour the live ranking, the
+metadata weights are fine. Open the pilot (§20.1) → **Blind ranking review** (banner at the top).

@@ -254,6 +254,80 @@ def api_content_comparison(
             raise HTTPException(400, str(e))
 
 
+class BlindStartIn(BaseModel):
+    review_set: str | None = None
+    anchors: list[str] | None = None
+
+
+class BlindLabelIn(BaseModel):
+    label: str
+    note: str | None = None
+
+
+@app.post("/api/review/blind/start")
+def api_blind_start(body: BlindStartIn | None = None):
+    """Creates the frozen blind set the first time (idempotent) and returns what the reviewer sees --
+    which carries no ranking information."""
+    from pilot import blind_review as br
+
+    body = body or BlindStartIn()
+    review_set = body.review_set or br.REVIEW_SET_ID
+    with get_conn() as conn:
+        cur = conn.cursor()
+        try:
+            br.ensure_set(cur, review_set, tuple(body.anchors or br.DEFAULT_ANCHORS))
+        except (LookupError, ValueError) as e:
+            raise HTTPException(400, str(e))
+        conn.commit()
+        return br.blind_payload(cur, review_set)
+
+
+@app.get("/api/review/blind")
+def api_blind_get(review_set: str | None = None):
+    from pilot import blind_review as br
+
+    with get_conn() as conn:
+        return br.blind_payload(conn.cursor(), review_set or br.REVIEW_SET_ID)
+
+
+@app.post("/api/review/blind/items/{item_id}/label")
+def api_blind_label(item_id: int, body: BlindLabelIn):
+    from pilot import blind_review as br
+
+    with get_conn() as conn:
+        try:
+            br.save_label(conn.cursor(), item_id, body.label, body.note)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except br.BlindReviewError as e:
+            raise HTTPException(409 if "locked" in str(e) else 400, str(e))
+        conn.commit()
+        return {"item_id": item_id, "label": body.label}
+
+
+@app.post("/api/review/blind/{anchor}/reveal")
+def api_blind_reveal(anchor: str, review_set: str | None = None):
+    from pilot import blind_review as br
+
+    with get_conn() as conn:
+        try:
+            result = br.reveal(conn.cursor(), review_set or br.REVIEW_SET_ID, anchor)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except br.BlindReviewError as e:
+            raise HTTPException(409, str(e))
+        conn.commit()
+        return result
+
+
+@app.get("/api/review/blind/outcomes")
+def api_blind_outcomes(review_set: str | None = None):
+    from pilot import blind_review as br
+
+    with get_conn() as conn:
+        return br.outcomes(conn.cursor(), review_set or br.REVIEW_SET_ID)
+
+
 @app.get("/api/shortlist")
 def api_shortlist(media: str = FILMS):
     try:

@@ -1083,3 +1083,87 @@ class TestDiscoveryPaging:
         page.click('input[name="cs-status"][value="unwatched"]')           # re-runs the search from the form
         page.wait_for_function("document.querySelector('#cs-results .cs-range') && document.querySelector('#cs-results .cs-range').innerText.includes('1–50 of 60')")
         assert page.locator('#cs-results .cs-list .rec-card').count() == 50
+
+
+@requires_browser
+class TestBlindReviewUI:
+    SET = "pytest-blind-ui"
+    ANCHOR_T, STRONG, GENRES_ONLY_T = "tt9000001", "tt9000008", "tt9000935"
+
+    @pytest.fixture
+    def blind_build(self):
+        from pilot.similarity import SIMILARITY_COMPONENTS
+        build = "pytest-blind-ui-build"
+        conn = psycopg2.connect(os.environ[TEST_DATABASE_ENV_VAR])
+        cur = conn.cursor()
+        cur.execute("INSERT INTO features.feature_builds (build_id, status, builder_contract_id, completed_at, manifest) "
+                    "VALUES (%s, 'complete', 'blind-ui-fixture', now() + interval '3 days', '{}')", (build,))
+        plan = {
+            "imdb_genre_vector": {self.ANCHOR_T: [1, 0], self.STRONG: [0.9, 0.4], self.GENRES_ONLY_T: [1, 0]},
+            "combined_text_embedding": {self.ANCHOR_T: [1, 0, 0], self.STRONG: [0.7, 0.7, 0]},
+            "enrichment_keyword_vector": {self.ANCHOR_T: [1, 0], self.STRONG: [0.9, 0.4]},
+        }
+        for component in SIMILARITY_COMPONENTS:
+            for t in (self.ANCHOR_T, self.STRONG, self.GENRES_ONLY_T):
+                vec = plan.get(component, {}).get(t)
+                cur.execute("INSERT INTO features.coverage_masks (build_id, tconst, component, available) VALUES (%s,%s,%s,%s)",
+                            (build, t, component, vec is not None))
+                if vec is not None:
+                    cur.execute("INSERT INTO features.title_vectors (build_id, tconst, component, vector) VALUES (%s,%s,%s,%s)",
+                                (build, t, component, vec))
+        conn.commit()
+        yield conn, cur
+        conn.rollback()
+        cur.execute("DELETE FROM personal.ranking_review_labels WHERE item_id IN "
+                    "(SELECT item_id FROM personal.ranking_review_items WHERE review_set=%s)", (self.SET,))
+        cur.execute("DELETE FROM personal.ranking_review_items WHERE review_set=%s", (self.SET,))
+        cur.execute("DELETE FROM features.title_vectors WHERE build_id=%s", (build,))
+        cur.execute("DELETE FROM features.coverage_masks WHERE build_id=%s", (build,))
+        cur.execute("DELETE FROM features.feature_builds WHERE build_id=%s", (build,))
+        conn.commit()
+        conn.close()
+
+    def test_blind_then_label_then_reveal_then_locked_and_persistent(self, page, blind_build):
+        conn, cur = blind_build
+        opts = '{review_set: "%s", anchors: ["%s"]}' % (self.SET, self.ANCHOR_T)
+        page.evaluate("startBlindReview(%s)" % opts)
+        page.wait_for_selector("#blind-review-body .br-item")
+        before = page.inner_text("#blind-review-body")
+        # blind: nothing says which ranking surfaced a title, and no ranks/scores/reasons are shown
+        for leaked in ("Surfaced by", "Live ranking", "Content-focused", "score", "Strongest reasons"):
+            assert leaked not in before
+        assert page.locator(".br-item").count() == 2
+        assert page.locator(".br-reveal-btn").is_disabled()                 # cannot reveal before marking everything
+        buttons = page.locator(".br-item").first.locator("button.br-label").all_inner_texts()
+        assert buttons == ["Good match", "Maybe", "Poor match", "Not sure"]
+
+        items = page.locator(".br-item")
+        items.nth(0).get_by_role("button", name="Good match").click()
+        page.wait_for_function("document.querySelector('.br-progress').innerText.startsWith('1 of 2')")
+        assert page.locator(".br-reveal-btn").is_disabled()
+        items.nth(1).get_by_role("button", name="Poor match").click()
+        page.wait_for_function("document.querySelector('.br-progress').innerText.startsWith('2 of 2')")
+        assert page.locator(".br-reveal-btn").is_enabled()
+        conn.commit()
+        cur.execute("SELECT label FROM personal.ranking_review_labels l JOIN personal.ranking_review_items i USING(item_id) "
+                    "WHERE i.review_set=%s ORDER BY label_id", (self.SET,))
+        assert [r[0] for r in cur.fetchall()] == ["good_match", "poor_match"]
+
+        page.click(".br-reveal-btn")
+        page.wait_for_function("document.querySelector('#blind-review-body').innerText.includes('marks locked') "
+                               "&& document.querySelectorAll('#blind-review-body .br-reveal .obs-item').length === 2 "
+                               "&& document.querySelector('#br-outcomes').innerText.length > 0")
+        revealed = page.inner_text("#blind-review-body")
+        assert "Surfaced by:" in revealed and "Live ranking:" in revealed and "Content-focused ranking:" in revealed
+        assert "live ranking only" in revealed and "not eligible" in revealed       # the genres-only film fails the rule
+        assert "<em>missing</em>" in page.inner_html("#blind-review-body") or "missing" in revealed
+        assert "marks locked" in revealed
+        assert page.locator("button.br-label:not([disabled])").count() == 0         # locked
+        assert "What you marked, by the ranking that surfaced it" in revealed
+
+        # reloading restores the revealed state from the server, with the same reasons
+        page.reload(wait_until="networkidle")
+        page.evaluate("startBlindReview(%s)" % opts)
+        page.wait_for_selector("#blind-review-body .br-reveal .obs-item")
+        assert "Surfaced by:" in page.inner_text("#blind-review-body")
+        assert page.page_errors == []

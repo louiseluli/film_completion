@@ -98,6 +98,9 @@
 </head>
 <body>
 <h1>Film Completion -- Recommendation Pilot</h1>
+<div class="banner" id="blind-banner">
+  <a href="#blind-review" style="color:var(--accent)" id="blind-banner-link">A short blind ranking review is ready: three anchors, mark the matches you'd actually consider -- open it</a>
+</div>
 <div class="banner" id="identity-banner" style="display:none">
   <a href="#identity-queue" id="identity-banner-link" style="color:var(--accent)"></a>
 </div>
@@ -115,6 +118,13 @@
   </div>
   <div id="media-counts" class="meta" style="margin-top:6px"></div>
   <div id="tv-leads"></div>
+</div>
+
+<div class="section" id="blind-review">
+  <h2>Blind ranking review</h2>
+  <div class="pool-note">A short review for three anchors (<em>Camille</em>, <em>Night Creatures</em>, <em>Another Round</em>). Each anchor shows a shuffled mix of films that two different rankings put forward -- the live ranking and a content-focused one -- <strong>without saying which is which</strong>. Mark each film <strong>Good match / Maybe / Poor match / Not sure</strong> for that anchor. When every film of an anchor is marked, you can reveal the reasons and which ranking surfaced each; after that its marks are locked. Your marks are saved as you go and are only used to decide whether a scoring change is worth proposing -- nothing is changed automatically.</div>
+  <button class="secondary" id="blind-start-btn">Start / continue the blind review</button>
+  <div id="blind-review-body" style="margin-top:10px"></div>
 </div>
 
 <div class="section">
@@ -2326,6 +2336,123 @@ document.getElementById('identity-queue-results').addEventListener('click', (ev)
   if (btn) iqHandleAction(btn);
 });
 
+
+
+// ── Blind ranking review ──────────────────────────────────────────────
+// What is shown here carries NO ranking information; the server only releases ranks, scores and
+// reasons through the reveal endpoint, after every title of an anchor is marked.
+const BR = { opts: {}, data: null, reveals: {}, outcomes: null };
+
+function brQs() { return BR.opts.review_set ? `?review_set=${encodeURIComponent(BR.opts.review_set)}` : ''; }
+
+async function startBlindReview(opts) {
+  BR.opts = opts || {};
+  const body = document.getElementById('blind-review-body');
+  body.innerHTML = '<div class="loading">Preparing the review...</div>';
+  try {
+    BR.data = await fetchJson('/api/review/blind/start', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(BR.opts),
+    });
+  } catch (e) {
+    body.innerHTML = `<div class="death-box">Could not start the review: ${escHtml(e.message)} <button class="secondary" onclick="startBlindReview(BR.opts)">Retry</button></div>`;
+    return;
+  }
+  await renderBlindReview();
+}
+
+function brItemHtml(it, labels) {
+  const meta = [it.title_type_label !== 'Film' ? it.title_type_label : null, (it.imdb_genres || []).join(', ') || null,
+                (it.directors || []).length ? 'Directed by ' + it.directors.join(', ') : null, it.runtime_minutes ? it.runtime_minutes + ' min' : null].filter(Boolean);
+  return `<div class="rec-card br-item" data-item="${it.item_id}">`
+    + `<div class="rec-head"><strong>${escHtml(it.primary_title)} (${it.start_year || '?'})</strong></div>`
+    + `<div class="meta">${escHtml(meta.join(' -- '))}</div>`
+    + `<div class="meta">${it.overview ? escHtml(it.overview) : '(no plot text on record)'}</div>`
+    + `<div class="br-labels" role="radiogroup" aria-label="Is this a match for the anchor?">`
+    + labels.map(l => `<button class="${it.label === l.value ? 'rxn-btn active' : 'rxn-btn'} br-label" data-item="${it.item_id}" data-label="${l.value}"${it.locked ? ' disabled' : ''}>${escHtml(l.text)}</button>`).join(' ')
+    + `</div><div class="br-reveal" id="br-reveal-${it.item_id}"></div></div>`;
+}
+
+async function renderBlindReview() {
+  const body = document.getElementById('blind-review-body');
+  const d = BR.data;
+  if (!d || !d.started) { body.innerHTML = ''; return; }
+  body.innerHTML = d.anchors.map(a => {
+    const an = a.anchor;
+    const anchorMeta = [an.title_type_label, (an.imdb_genres || []).join(', '), (an.directors || []).length ? 'Directed by ' + an.directors.join(', ') : null].filter(Boolean).join(' -- ');
+    return `<div class="obs-item br-anchor" data-anchor="${escHtml(an.tconst)}">`
+      + `<h3>Anchor: ${escHtml(an.primary_title)} (${an.start_year || '?'})</h3>`
+      + `<div class="meta">${escHtml(anchorMeta)}</div><div class="meta">${an.overview ? escHtml(an.overview) : '(no plot text on record)'}</div>`
+      + `<div class="pool-note">For this anchor: which of these would you consider a match?</div>`
+      + a.items.map(it => brItemHtml(it, d.labels)).join('')
+      + `<div class="meta br-progress">${a.rated} of ${a.total} marked${a.revealed ? ' -- revealed, marks locked' : ''}</div>`
+      + (a.revealed ? '' : `<button class="br-reveal-btn" data-anchor="${escHtml(an.tconst)}"${a.all_rated ? '' : ' disabled'}>Reveal reasons and rankings</button>`)
+      + `</div>`;
+  }).join('') + '<div id="br-outcomes"></div>';
+  for (const a of d.anchors) if (a.revealed) await brShowReveal(a.anchor.tconst);
+  await brShowOutcomes();
+}
+
+function brFmtSignal(v) { return v === null || v === undefined ? '<em>missing</em>' : (v <= 0 ? `${v.toFixed(2)} (no overlap)` : v.toFixed(2)); }
+
+async function brShowReveal(anchor) {
+  let r = BR.reveals[anchor];
+  if (!r) {
+    try { r = BR.reveals[anchor] = await fetchJson(`/api/review/blind/${encodeURIComponent(anchor)}/reveal${brQs()}`, {method: 'POST'}); }
+    catch (e) { const el = document.querySelector(`.br-anchor[data-anchor="${anchor}"] .br-progress`); if (el) el.textContent = e.message; return; }
+  }
+  for (const x of r.items) {
+    const s = x.snapshot, el = document.getElementById(`br-reveal-${x.item_id}`);
+    if (!el) continue;
+    const live = s.live_rank_all
+      ? `Live ranking: #${s.live_rank_all} of the eligible films (score ${s.live_score.toFixed(2)}, ${s.live_components_used} components); ${(s.live_reasons || []).map(l => `${escHtml(l.label)} (${Math.round(100 * l.share)}%)`).join('; ') || 'no single dominant reason'}.`
+      : 'Live ranking: not in the live top five.';
+    const content = s.qualifies
+      ? `Content-focused ranking: #${s.content_rank_among_qualifying} among films with enough evidence (score ${s.content_score === null ? '--' : s.content_score.toFixed(2)} from ${s.content_families_used} of 4 families).`
+      : `Content-focused ranking: not eligible -- ${escHtml(s.fails_rule_because || 'fails the minimum evidence rule')}.`;
+    el.innerHTML = `<div class="obs-item" style="margin-top:6px"><strong>Surfaced by: ${escHtml(x.surfaced_by_text)}</strong> -- you marked it <strong>${escHtml(x.label_text)}</strong>`
+      + `<div class="meta">${live}</div><div class="meta">${content}</div>`
+      + `<div class="meta">Content evidence: plot ${brFmtSignal(s.signal_values.plot)}; IMDb genres ${brFmtSignal(s.genre_by_source.imdb)}; TMDB/Wikidata genres ${brFmtSignal(s.genre_by_source.tmdb_wikidata)}; keywords ${brFmtSignal(s.signal_values.keywords)}; themes ${brFmtSignal(s.signal_values.themes)}.</div></div>`;
+  }
+}
+
+async function brShowOutcomes() {
+  const el = document.getElementById('br-outcomes');
+  if (!el || !BR.data.anchors.some(a => a.revealed)) { if (el) el.innerHTML = ''; return; }
+  try { BR.outcomes = await fetchJson('/api/review/blind/outcomes' + brQs()); } catch (e) { el.innerHTML = ''; return; }
+  const g = BR.outcomes.by_surfacing_ranking, names = {live_only: 'Live ranking only', content_only: 'Content-focused only', both: 'Both'};
+  const rate = (x) => x.good_match_rate_excluding_not_sure === null ? '--' : Math.round(100 * x.good_match_rate_excluding_not_sure) + '%';
+  el.innerHTML = `<h3 style="margin-top:12px">What you marked, by the ranking that surfaced it</h3>`
+    + `<table class="contrib"><tr><th>Surfaced by</th><th>Good</th><th>Maybe</th><th>Poor</th><th>Not sure</th><th>Good-match rate (not-sure excluded)</th></tr>`
+    + Object.keys(names).map(k => `<tr><td>${names[k]}</td><td>${g[k].good_match}</td><td>${g[k].maybe}</td><td>${g[k].poor_match}</td><td>${g[k].not_sure}</td><td>${rate(g[k])}</td></tr>`).join('')
+    + `</table><div class="meta">${escHtml(BR.outcomes.caution)} ${BR.outcomes.revealed_labelled_titles} marked titles so far (revealed anchors only).</div>`;
+}
+
+document.getElementById('blind-review-body').addEventListener('click', async (ev) => {
+  const lab = ev.target.closest('button.br-label');
+  if (lab && !lab.disabled) {
+    const item = Number(lab.dataset.item);
+    try {
+      await fetchJson(`/api/review/blind/items/${item}/label`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({label: lab.dataset.label})});
+    } catch (e) { alert(e.message); return; }
+    BR.data = await fetchJson('/api/review/blind' + brQs());      // server state is the source of truth
+    await renderBlindReview();
+    return;
+  }
+  const rev = ev.target.closest('button.br-reveal-btn');
+  if (rev && !rev.disabled) {
+    await brShowRevealFor(rev.dataset.anchor);
+  }
+});
+
+async function brShowRevealFor(anchor) {
+  delete BR.reveals[anchor];
+  await brShowReveal(anchor);                                     // the reveal call also locks the anchor server-side
+  BR.data = await fetchJson('/api/review/blind' + brQs());
+  await renderBlindReview();
+}
+
+document.getElementById('blind-start-btn').addEventListener('click', () => startBlindReview(BR.opts));
+if (location.hash === '#blind-review') startBlindReview();
 
 // ── Media view (Films / TV) ───────────────────────────────────────────
 function renderMediaCounts() {

@@ -149,3 +149,89 @@ class TestMinimumEvidenceRule:
                             "enrichment_keyword_vector": None, "theme_vector": None})
         # genres present, nothing else: only ONE family is available, so plot-less rule cannot be met by genres twice
         assert sum(1 for x in v.values() if x is not None) == 1
+
+
+# ---------------------------------------------------------------------------------------------
+# Blind review
+# ---------------------------------------------------------------------------------------------
+from pilot import blind_review as br  # noqa: E402
+
+SET = "pytest-blind"
+
+
+@pytest.fixture
+def blind_set(seeded_build, pg_conn):
+    cur = seeded_build
+    br.ensure_set(cur, SET, (ANCHOR,))
+    pg_conn.commit()
+    yield cur
+    pg_conn.rollback()
+    cur.execute("DELETE FROM personal.ranking_review_labels WHERE item_id IN "
+                "(SELECT item_id FROM personal.ranking_review_items WHERE review_set=%s)", (SET,))
+    cur.execute("DELETE FROM personal.ranking_review_items WHERE review_set=%s", (SET,))
+    pg_conn.commit()
+
+
+@requires_pg
+class TestBlindReview:
+    def test_the_set_is_frozen_idempotent_and_mixes_both_rankings(self, blind_set, pg_conn):
+        cur = blind_set
+        assert br.ensure_set(cur, SET, (ANCHOR,)) is False                      # second call creates nothing
+        cur.execute("SELECT candidate_tconst, surfaced_by FROM personal.ranking_review_items WHERE review_set=%s", (SET,))
+        rows = dict(cur.fetchall())
+        assert set(rows) == {FULL, NO_KEYWORDS, GENRES_ONLY}
+        assert "live" in rows[GENRES_ONLY] and "content" not in rows[GENRES_ONLY]   # fails the rule: only the live list has it
+        assert "content" in rows[FULL]
+
+    def test_what_the_reviewer_sees_carries_no_ranking_information(self, blind_set):
+        payload = br.blind_payload(blind_set, SET)
+        assert payload["started"] and len(payload["anchors"]) == 1
+        text = repr(payload).lower()
+        for leaked in ("surfaced", "live_rank", "content_rank", "score", "ranking_drivers", "snapshot", "reasons"):
+            assert leaked not in text
+        item = payload["anchors"][0]["items"][0]
+        assert {"item_id", "primary_title", "start_year", "title_type_label", "imdb_genres"} <= set(item)
+
+    def test_order_is_shuffled_not_grouped_by_ranking_and_is_deterministic(self, blind_set):
+        a = [i["tconst"] for i in br.blind_payload(blind_set, SET)["anchors"][0]["items"]]
+        b = [i["tconst"] for i in br.blind_payload(blind_set, SET)["anchors"][0]["items"]]
+        assert a == b and sorted(a) == sorted([FULL, NO_KEYWORDS, GENRES_ONLY])
+
+    def test_reveal_requires_every_title_marked_and_then_locks_the_labels(self, blind_set, pg_conn):
+        cur = blind_set
+        items = br.blind_payload(cur, SET)["anchors"][0]["items"]
+        br.save_label(cur, items[0]["item_id"], "good_match")
+        with pytest.raises(br.BlindReviewError):
+            br.reveal(cur, SET, ANCHOR)                                         # two titles still unmarked
+        for it in items[1:]:
+            br.save_label(cur, it["item_id"], "poor_match", note="not for me")
+        br.save_label(cur, items[0]["item_id"], "maybe")                        # changing your mind before reveal is allowed
+        pg_conn.commit()
+        revealed = br.reveal(cur, SET, ANCHOR)
+        by = {x["candidate"]["tconst"]: x for x in revealed["items"]}
+        assert by[GENRES_ONLY]["surfaced_by_text"] == "live ranking only"
+        assert all(x["snapshot"]["live_reasons"] is not None for x in revealed["items"])
+        assert next(x for x in revealed["items"] if x["item_id"] == items[0]["item_id"])["label"] == "maybe"   # latest label wins
+        with pytest.raises(br.BlindReviewError):
+            br.save_label(cur, items[0]["item_id"], "good_match")               # locked after reveal
+        assert br.blind_payload(cur, SET)["anchors"][0]["revealed"] is True
+
+    def test_outcomes_group_labels_by_the_ranking_that_surfaced_each_title(self, blind_set, pg_conn):
+        cur = blind_set
+        assert br.outcomes(cur, SET)["revealed_labelled_titles"] == 0           # nothing counted before a reveal
+        for it in br.blind_payload(cur, SET)["anchors"][0]["items"]:
+            br.save_label(cur, it["item_id"], "good_match" if it["tconst"] == FULL else "poor_match")
+        pg_conn.commit()
+        br.reveal(cur, SET, ANCHOR)
+        pg_conn.commit()
+        out = br.outcomes(cur, SET)
+        assert out["revealed_labelled_titles"] == 3
+        g = out["by_surfacing_ranking"]
+        assert g["live_only"]["poor_match"] == 1 and g["live_only"]["good_match_rate_excluding_not_sure"] == 0.0
+        assert sum(x["labelled"] for x in g.values()) == 3 and "caution" in out
+
+    def test_bad_label_and_unknown_item(self, blind_set):
+        with pytest.raises(br.BlindReviewError):
+            br.save_label(blind_set, br.blind_payload(blind_set, SET)["anchors"][0]["items"][0]["item_id"], "love_it")
+        with pytest.raises(LookupError):
+            br.save_label(blind_set, -1, "maybe")
