@@ -201,7 +201,7 @@
 
 <div class="section">
   <h2>Shortlist (choose up to ~6 anchors)</h2>
-  <div class="pool-note">12 watched titles spanning decade, genre, director, and enrichment coverage. Six are preselected below using a fixed, deterministic rule (first items in diversity order) -- this is not a guess at preference.</div>
+  <div class="pool-note">12 watched titles. The six <strong>suggested review anchors</strong> come first and are preselected: five films with the richest descriptive data, spread across decades, genres and directors, plus one deliberately sparse title so you can see how missing data changes an explanation. They are picked from coverage and spread only -- never from a rating or a guess at preference. Tick or untick any of them.</div>
   <div id="shortlist" class="cards"><div class="loading">Loading shortlist...</div></div>
   <div class="pool-note" id="shortlist-msg" style="margin-top:8px"></div>
   <div style="margin-top: 12px;">
@@ -233,6 +233,7 @@
 
 <script>
 const MAX_ANCHORS = 6;
+let REC_TOP_N = 5;       // a few recommendations per anchor, so a review fits one sitting
 const state = { shortlist: null, selected: new Set(), reactions: {}, poolStatus: 'unwatched', includeUnreleased: false };
 
 // Every piece of text below that came from the database or an API
@@ -356,9 +357,25 @@ function renderShortlist() {
       updateSelectionCountUI();
     });
     tpl.querySelector('.t').textContent = film.primary_title;
-    tpl.querySelector('.y').textContent = (film.start_year || '?') + (film.directors.length ? ' -- ' + film.directors.join(', ') : '');
+    const dirs = film.directors.length > 3 ? film.directors.slice(0, 3).join(', ') + ` and ${film.directors.length - 3} more` : film.directors.join(', ');
+    tpl.querySelector('.y').textContent = (film.start_year || '?') + (dirs ? ' -- ' + dirs : '');
     tpl.querySelector('.genres').innerHTML = film.genres.map(g => `<span class="tag">${escHtml(g)}</span>`).join('');
-    tpl.querySelector('.cov').textContent = 'enrichment coverage: ' + film.coverage_level;
+    tpl.querySelector('.cov').textContent = 'enrichment coverage: ' + film.coverage_level
+      + ` (${film.n_components_available} of ${film.n_components_total} feature components)`;
+    if (film.review_role) {
+      const note = document.createElement('div');
+      note.className = 'meta review-role';
+      if (film.review_role === 'rich') {
+        note.innerHTML = '<span class="tag">Suggested anchor -- rich data</span> Most descriptive signals are present, so its recommendations can lean on many reasons.';
+      } else {
+        note.innerHTML = '<span class="badge conflict">Suggested anchor -- sparse data</span> Included on purpose to show how missing data shapes an explanation. '
+          + 'Missing for this title: ' + escHtml((film.missing_components || []).join(', ') || 'none') + '. '
+          + (film.tmdb_detail_exists_but_unused_by_frozen_build
+              ? 'TMDB detail now exists for it, but the frozen feature build predates that enrichment, so scoring cannot use it yet.' : '')
+          + ' The "Strongest reasons" below are then drawn from only the few signals that exist.';
+      }
+      tpl.querySelector('.cov').after(note);
+    }
     el.appendChild(tpl);
   }
   updateSelectionCountUI();
@@ -1214,6 +1231,30 @@ function wireReactionBlock(container, tconst) {
   });
 }
 
+// The reasons that actually moved this candidate's score: the three largest real
+// contributions, each with its share of the total score.
+const CONTENT_COMPONENTS = new Set(['imdb_genre_vector', 'extended_genre_vector', 'theme_vector',
+  'enrichment_keyword_vector', 'combined_text_embedding', 'mood_content_vector']);
+function renderTopReasons(r) {
+  const positive = (r.ranking_drivers || []).filter(x => x.contribution > 0);
+  const top = positive.slice(0, 3);
+  if (!top.length) return '';
+  const total = r.score > 0 ? r.score : positive.reduce((a, x) => a + x.contribution, 0);
+  const pct = (x) => Math.round(100 * x.contribution / total);
+  let html = `<div class="top-reasons"><strong>Strongest reasons</strong><ol style="margin:2px 0 4px 18px;padding:0">`
+    + top.map(x => `<li>${escHtml(x.label)} <span class="meta">(${pct(x)}% of the score)</span></li>`).join('') + `</ol>`;
+  // Language, country, decade and runtime are shared by many candidates; when they crowd the
+  // top, also name the strongest reasons about what the film is actually like.
+  const content = positive.filter(x => CONTENT_COMPONENTS.has(x.component)).slice(0, 2);
+  if (content.length && !content.every(c => top.includes(c))) {
+    html += `<div class="meta"><strong>Strongest content reasons:</strong> `
+      + content.map(x => `${escHtml(x.label)} (${pct(x)}%)`).join('; ') + `</div>`;
+  } else if (!content.length) {
+    html += `<div class="meta"><strong>No content-based reason</strong> (genre, theme, keywords, plot text) contributed for this pair -- the match rests on the signals above.</div>`;
+  }
+  return html + `<div class="meta">${r.n_components_used} of ${(r.component_breakdown || []).length} components had data for this pair.</div></div>`;
+}
+
 async function renderAnchor(tconst, myGen) {
   const container = document.getElementById('anchors');
   const block = document.createElement('div');
@@ -1230,7 +1271,7 @@ async function renderAnchor(tconst, myGen) {
   let data;
   try {
     data = await fetchJson(
-      `/api/recommendations/${encodeURIComponent(tconst)}?top_n=10&status=${encodeURIComponent(state.poolStatus)}&include_unreleased=${state.includeUnreleased}`,
+      `/api/recommendations/${encodeURIComponent(tconst)}?top_n=${REC_TOP_N}&status=${encodeURIComponent(state.poolStatus)}&include_unreleased=${state.includeUnreleased}`,
     );
   } catch (e) {
     if (stale()) return;
@@ -1270,6 +1311,7 @@ async function renderAnchor(tconst, myGen) {
     html += `<div class="rec-card">`;
     html += `<div class="rec-head"><strong>${escHtml(d.primary_title)} (${d.start_year || '?'})${unreleasedBadge(d)}</strong><span class="score">score ${r.score.toFixed(3)} (${r.n_components_used} components)</span></div>`;
     html += `<div class="meta">IMDb genres: ${escHtml(d.imdb_genres.join(', ')) || 'none'} -- Directors: ${escHtml(d.directors.map(x=>x.name).join(', ')) || 'unknown'}</div>`;
+    html += renderTopReasons(r);
     html += `<div class="explain">${escHtml(r.explanation)}</div>`;
     html += renderCinemorgue(r.tconst, d.cinemorgue, slot);
     html += `<details><summary>Component contributions &amp; coverage</summary>${renderContribTable(r.component_breakdown)}</details>`;
@@ -1636,6 +1678,7 @@ async function runCharacteristicSearch(overrides) {
   params.set('status', status);
 
   const el = document.getElementById('cs-results');
+  csHasRun = true;
   el.innerHTML = '<div class="loading">Searching...</div>';
   let data;
   try {
@@ -1666,8 +1709,8 @@ async function runCharacteristicSearch(overrides) {
       : '<div class="meta">None.</div>';
   }
   if ('unresolved_possibilities' in data) {
-    html += `<h3 style="margin-top:16px">Unresolved possibilities (${data.unresolved_possibilities_total} total)</h3>`;
-    html += `<div class="pool-note">These matched every other filter but the survival evidence is incomplete, missing, stale, or disputed -- not a confirmed match, and not a confirmed non-match either.</div>`;
+    html += `<h3 style="margin-top:16px">Endings not yet assessed -- possibilities, not matches (${data.unresolved_possibilities_total} total)</h3>`;
+    html += `<div class="pool-note">These matched every other filter but the survival evidence is incomplete, missing, stale, or disputed -- not a confirmed match, and not a confirmed non-match either. Unresolved possibilities, listed apart from the confirmed matches above.</div>`;
     html += data.unresolved_possibilities.length
       ? data.unresolved_possibilities.map(renderCard).join('')
       : '<div class="meta">None.</div>';
@@ -1695,26 +1738,41 @@ document.getElementById('cs-preset-screwball-lombard').addEventListener('click',
     sel.innerHTML = data.results.map(p => `<option value="${escHtml(p.nconst)}">${escHtml(p.primary_name)}${p.birth_year ? ' (b. ' + p.birth_year + ')' : ''}</option>`).join('');
     sel.value = lombard.nconst;
   }
-  document.querySelectorAll('.cs-subtype-box').forEach(b => { b.checked = (b.value === 'screwball_comedy'); });
-  Array.from(document.getElementById('cs-person-roles').options).forEach(o => { o.selected = (o.value === 'actress'); });
-  await runCharacteristicSearch({
-    personNconst: lombard ? lombard.nconst : null, personRoles: ['actress'],
-    sourcedSubtypes: ['screwball_comedy'], status: 'all',
-  });
+  csSetForm({personNconst: lombard ? lombard.nconst : '', roles: ['actress'], genres: '', subtypes: ['screwball_comedy'], endingSurvives: false});
+  await runCharacteristicSearch();
 });
 
 document.getElementById('cs-preset-time-travel').addEventListener('click', async () => {
-  document.querySelectorAll('.cs-subtype-box').forEach(b => { b.checked = (b.value === 'time_travel'); });
-  await runCharacteristicSearch({ sourcedSubtypes: ['time_travel'], personNconst: '', personRoles: [], imdbGenres: [], status: 'all' });
+  csSetForm({personNconst: '', roles: [], genres: '', subtypes: ['time_travel'], endingSurvives: false});
+  await runCharacteristicSearch();
 });
 
 document.getElementById('cs-preset-horror-survives').addEventListener('click', async () => {
-  document.getElementById('cs-genre-input').value = 'Horror';
-  document.getElementById('cs-ending-survives-box').checked = true;
-  document.querySelectorAll('.cs-subtype-box').forEach(b => { b.checked = false; });
-  await runCharacteristicSearch({
-    imdbGenres: ['Horror'], endingSurvives: true, sourcedSubtypes: [], personNconst: '', personRoles: [], status: 'all',
-  });
+  csSetForm({personNconst: '', roles: [], genres: 'Horror', subtypes: [], endingSurvives: true});
+  await runCharacteristicSearch();
+});
+
+// A preset fills in EVERY filter (clearing the ones it doesn't use) and then searches from the
+// form, with whatever pool the Watched/Unwatched/All control currently says -- so the visible form
+// always equals the search that ran, Retry repeats it, and changing the pool re-runs it.
+function csSetForm({personNconst, roles, genres, subtypes, endingSurvives}) {
+  const sel = document.getElementById('cs-person-select');
+  if (!personNconst) sel.value = '';
+  else if (!Array.from(sel.options).some(o => o.value === personNconst)) {
+    sel.innerHTML += `<option value="${escHtml(personNconst)}">${escHtml(personNconst)}</option>`;
+  }
+  if (personNconst) sel.value = personNconst;
+  Array.from(document.getElementById('cs-person-roles').options).forEach(o => { o.selected = roles.includes(o.value); });
+  document.getElementById('cs-genre-input').value = genres;
+  document.getElementById('cs-decade-input').value = '';
+  document.getElementById('cs-language-input').value = '';
+  document.querySelectorAll('.cs-subtype-box').forEach(b => { b.checked = subtypes.includes(b.value); });
+  document.getElementById('cs-ending-survives-box').checked = endingSurvives;
+}
+
+let csHasRun = false;
+document.querySelectorAll('input[name="cs-status"]').forEach(el => {
+  el.addEventListener('change', () => { if (csHasRun) runCharacteristicSearch(); });
 });
 
 async function runRecommendations() {

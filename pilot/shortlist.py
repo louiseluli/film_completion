@@ -35,7 +35,7 @@ def build_candidate_pool(cur, build_id: str) -> list[dict]:
 
     watched = get_watched_tconsts(cur)
     cur.execute(
-        "SELECT t.tconst, t.primary_title, t.start_year "
+        "SELECT t.tconst, t.primary_title, t.start_year, t.title_type "
         "FROM core.titles t "
         "JOIN features.coverage_masks g ON g.tconst = t.tconst AND g.build_id = %s "
         "  AND g.component = 'imdb_genre_vector' AND g.available = true "
@@ -71,10 +71,10 @@ def build_candidate_pool(cur, build_id: str) -> list[dict]:
     coverage_by_t = {t: (n_avail, n_total) for t, n_avail, n_total in cur.fetchall()}
 
     pool = []
-    for tconst, primary_title, start_year in rows:
+    for tconst, primary_title, start_year, title_type in rows:
         n_avail, n_total = coverage_by_t.get(tconst, (0, 1))
         pool.append({
-            "tconst": tconst, "primary_title": primary_title, "start_year": start_year,
+            "tconst": tconst, "primary_title": primary_title, "start_year": start_year, "title_type": title_type,
             "decade": _decade(start_year), "genres": sorted(genres_by_t.get(tconst, [])),
             "directors": sorted(directors_by_t.get(tconst, [])),
             "coverage_level": _coverage_level(n_avail, n_total),
@@ -139,4 +139,95 @@ def select_shortlist(cur, build_id: str, n: int = 12, n_preselect: int = 6) -> d
         "shortlist": shortlist,
         "preselected_tconsts": selected[:n_preselect],
         "preselection_method": "first n_preselect items in deterministic diversity order; no preference signal used",
+    }
+
+
+def pick_review_anchors(pool: list[dict], n_rich: int = 5, n_sparse: int = 1) -> list[dict]:
+    """The suggested anchors for one recommendation-review sitting: `n_rich`
+    watched films with the richest descriptive coverage, spread across
+    decades and primary genres with distinct directors, plus `n_sparse`
+    deliberately data-poor title so the review shows how missing data changes
+    an explanation. Deterministic and preference-blind: coverage, decade,
+    genre and director are the only inputs -- never a rating or a guess at
+    taste -- and ties break on tconst, so the same pool gives the same six.
+
+    Rich picks must be feature films (title_type 'movie'); decades are chosen
+    evenly across the span the rich titles actually cover, then within a decade
+    the title with the most available components that adds a new genre and
+    director wins."""
+    rich = [p for p in pool if p["coverage_level"] == "rich" and p.get("title_type") == "movie" and p["genres"]]
+    decades = sorted({p["decade"] for p in rich if p["decade"] is not None})
+    if not decades:
+        chosen_decades: list[int] = []
+    elif len(decades) <= n_rich:
+        chosen_decades = decades
+    else:
+        chosen_decades = [decades[round(i * (len(decades) - 1) / (n_rich - 1))] for i in range(n_rich)]
+
+    picked: list[dict] = []
+    used_genres: set[str] = set()
+    used_directors: set[str] = set()
+    for decade in chosen_decades:
+        options = sorted(
+            (p for p in rich if p["decade"] == decade),
+            key=lambda p: (
+                p["genres"][0] in used_genres, bool(set(p["directors"]) & used_directors),
+                -p["n_components_available"], p["tconst"],
+            ),
+        )
+        if options:
+            choice = dict(options[0], review_role="rich")
+            picked.append(choice)
+            used_genres.add(choice["genres"][0])
+            used_directors |= set(choice["directors"])
+
+    used_decades = {p["decade"] for p in picked}
+    sparse = sorted(
+        (p for p in pool if p["coverage_level"] == "sparse" and p["genres"]),
+        key=lambda p: (
+            p["decade"] in used_decades, p["genres"][0] in used_genres, -p["n_components_available"], p["tconst"],
+        ),
+    )
+    picked.extend(dict(p, review_role="sparse") for p in sparse[:n_sparse])
+    return sorted(picked, key=lambda p: (p["start_year"] or 0, p["tconst"]))
+
+
+def build_review_shortlist(cur, build_id: str, n: int = 12) -> dict:
+    """The pilot's shortlist for a review sitting: the suggested review anchors
+    first (preselected), then the usual diversity-ordered watched titles up to
+    `n`. Each review anchor carries its coverage and which similarity components
+    are missing for it, so the page can say how that affects its explanation."""
+    from pilot.similarity import COMPONENT_LABELS, SIMILARITY_COMPONENTS
+
+    base = select_shortlist(cur, build_id, n=n, n_preselect=0)
+    pool = build_candidate_pool(cur, build_id)
+    review = pick_review_anchors(pool)
+    review_tconsts = [p["tconst"] for p in review]
+
+    cur.execute(
+        "SELECT tconst, component FROM features.coverage_masks WHERE build_id=%s AND tconst = ANY(%s) "
+        "AND component = ANY(%s) AND NOT available", (build_id, review_tconsts, list(SIMILARITY_COMPONENTS)),
+    )
+    missing: dict[str, list[str]] = {}
+    for tconst, component in cur.fetchall():
+        missing.setdefault(tconst, []).append(COMPONENT_LABELS.get(component, component))
+    cur.execute("SELECT tconst FROM enrichment.tmdb_detail WHERE tconst = ANY(%s)", (review_tconsts,))
+    has_tmdb = {r[0] for r in cur.fetchall()}
+    for p in review:
+        p["missing_components"] = sorted(missing.get(p["tconst"], []))
+        p["n_similarity_components"] = len(SIMILARITY_COMPONENTS)
+        # TMDB detail exists now but a frozen build that predates it cannot use it
+        p["tmdb_detail_exists_but_unused_by_frozen_build"] = bool(
+            p["tconst"] in has_tmdb and any(c.startswith("TMDB") or "plot" in c for c in p["missing_components"])
+        )
+
+    rest = [s for s in base["shortlist"] if s["tconst"] not in set(review_tconsts)]
+    shortlist = review + rest[: max(0, n - len(review))]
+    return {
+        "shortlist": shortlist, "preselected_tconsts": review_tconsts,
+        "preselection_method": (
+            "suggested review set: five films with the richest descriptive coverage spread across decades, genres "
+            "and directors, plus one deliberately sparse title; chosen from coverage and spread only -- no rating or "
+            "preference signal"
+        ),
     }

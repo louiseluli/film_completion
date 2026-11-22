@@ -57,7 +57,7 @@ from pilot.manual_enrichment import (
 )
 from pilot.reactions import LABEL_TO_FEELING, PILOT_USER_ID, get_reaction, save_reaction
 from pilot.recommendation_service import get_recommendations
-from pilot.shortlist import select_shortlist
+from pilot.shortlist import build_review_shortlist
 from pilot.watch_entry import InvalidImdbReferenceError, TitleNotYetAcquiredError, add_watched_title, resolve_watch_entry_input
 from pilot.enrichment_field_matrix import title_field_detail
 from pilot.watched_cohort_progress import build_watched_cohort_progress
@@ -194,8 +194,7 @@ def api_shortlist():
     with get_conn() as conn:
         cur = conn.cursor()
         build_id = latest_build_id(cur)
-        result = select_shortlist(cur, build_id, n=12, n_preselect=6)
-        return result
+        return build_review_shortlist(cur, build_id, n=12)
 
 
 @app.get("/api/title/{tconst}")

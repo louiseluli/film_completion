@@ -190,6 +190,9 @@ def page(browser_pilot):
     page_errors = []
     pg.on("pageerror", lambda exc: page_errors.append(str(exc)))
     pg.goto(base_url + "/", wait_until="networkidle")
+    # The product shows a few (5) recommendations per anchor; these pool/membership
+    # checks need every fixture candidate visible, so widen the page's list size.
+    pg.evaluate("REC_TOP_N = 10")
     pg.page_errors = page_errors  # type: ignore[attr-defined]
     yield pg
     pg.close()
@@ -673,9 +676,10 @@ class TestIdentityQueue:
             conn.commit()
             assert self._claims(cur) == 1                       # reconciliation really derived the claim
             # both open views were re-rendered (the stale marker is gone) and are still open exactly once
+            pg.wait_for_selector("#standalone-films [data-view='film:%s'][data-stale]" % FILM, state="detached")
+            pg.wait_for_selector("#standalone-films [data-view='actor:%s']" % PERSON)
             assert pg.locator("#standalone-films [data-view='film:%s']" % FILM).count() == 1
             assert pg.locator("#standalone-films [data-view='actor:%s']" % PERSON).count() == 1
-            assert pg.locator("#standalone-films [data-view='film:%s'][data-stale]" % FILM).count() == 0
 
             # Undo withdraws the identity AND reconciles: the derived claim is gone again
             pg.locator(".iq-case", has_text=NAME).get_by_role("button", name="Undo").click()
@@ -720,3 +724,44 @@ class TestIdentityQueue:
             conn.rollback()
             cleanup_queue_case(conn, ids)
             conn.close()
+
+
+@requires_browser
+class TestReviewSet:
+    def test_strongest_reasons_use_real_contributions_and_surface_content_reasons(self, page):
+        html = page.evaluate("""() => renderTopReasons({
+            score: 0.5, n_components_used: 6, component_breakdown: [1,2,3,4,5,6,7],
+            ranking_drivers: [
+              {label: 'Same original language (en)', contribution: 0.12, component: 'language_vector'},
+              {label: 'From the same decade (1970s)', contribution: 0.11, component: 'era_vector'},
+              {label: 'Same origin country (US)', contribution: 0.10, component: 'country_vector'},
+              {label: 'Shares the genre(s) Horror', contribution: 0.08, component: 'imdb_genre_vector'},
+              {label: 'Some overlap in plot/overview text', contribution: 0.05, component: 'combined_text_embedding'},
+              {label: 'ignored, zero contribution', contribution: 0, component: 'theme_vector'}]})""")
+        page.set_content("<div id='x'>" + html + "</div>")
+        text = page.inner_text("#x")
+        assert text.count("% of the score") == 3                      # top three overall, each with its share
+        assert "24% of the score" in text                             # 0.12 / 0.5
+        assert "Strongest content reasons" in text                    # metadata crowded the top three
+        assert "Shares the genre(s) Horror (16%)" in text and "plot/overview text (10%)" in text
+        assert "ignored, zero contribution" not in text
+        assert "6 of 7 components had data for this pair" in text
+        none = page.evaluate("""() => renderTopReasons({score: 0.3, n_components_used: 2, component_breakdown: [1,2],
+            ranking_drivers: [{label: 'From the same decade (1970s)', contribution: 0.3, component: 'era_vector'}]})""")
+        page.set_content("<div id='y'>" + none + "</div>")
+        assert "No content-based reason" in page.inner_text("#y")
+
+    def test_discovery_presets_use_the_chosen_pool_and_rerun_when_it_changes(self, page):
+        page.click('input[name="cs-status"][value="watched"]')
+        page.click("#cs-preset-horror-survives")
+        page.wait_for_function("document.querySelector('#cs-results').innerText.includes('pool: watched')")
+        # the visible form equals the search that ran
+        assert page.input_value("#cs-genre-input") == "Horror"
+        assert page.is_checked("#cs-ending-survives-box")
+        # changing the pool re-runs the same search without another click on Search
+        page.click('input[name="cs-status"][value="unwatched"]')
+        page.wait_for_function("document.querySelector('#cs-results').innerText.includes('pool: unwatched')")
+        # endings not yet assessed are listed apart from confirmed matches
+        text = page.inner_text("#cs-results")
+        assert "Endings not yet assessed" in text and "possibilities, not matches" in text
+        assert page.page_errors == []

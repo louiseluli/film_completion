@@ -193,7 +193,7 @@ def build_explanation(cur, anchor_tconst: str, candidate_tconst: str, component_
         })
         text = _driver_text(component, score, shared)
         if text:
-            drivers.append((contribution, score, text))
+            drivers.append((contribution, score, text, component))
     drivers.sort(key=lambda x: x[0], reverse=True)
 
     supporting_context = []
@@ -201,7 +201,7 @@ def build_explanation(cur, anchor_tconst: str, candidate_tconst: str, component_
         supporting_context.append(f"Also directed by {', '.join(shared['shared_directors'])}")
 
     if drivers:
-        explanation = "Ranked highly because: " + "; ".join(text for _c, _s, text in drivers[:4]) + "."
+        explanation = "Ranked highly because: " + "; ".join(d[2] for d in drivers[:4]) + "."
     else:
         explanation = "No single component drove this ranking strongly -- an overall profile match."
     if supporting_context:
@@ -231,8 +231,8 @@ def build_explanation(cur, anchor_tconst: str, candidate_tconst: str, component_
     return {
         "explanation": explanation,
         "ranking_drivers": [
-            {"label": text, "raw_similarity": round(s, 4), "contribution": round(c, 4)}
-            for c, s, text in drivers
+            {"label": text, "raw_similarity": round(s, 4), "contribution": round(c, 4), "component": comp}
+            for c, s, text, comp in drivers
         ],
         "supporting_context": supporting_context,
         "component_breakdown": breakdown,
