@@ -46,6 +46,7 @@
   .cinemorgue { margin-top: 6px; font-size: 0.78rem; }
   .cinemorgue .reveal-btn { font-size: 0.72rem; padding: 3px 8px; margin-left: 6px; }
   /* room below the panels so scrolling a panel to the top of the window is always possible */
+  #media-counts { min-height: 2.6em; }
   #standalone-films:not(:empty) { min-height: 92vh; }
   .flash-panel { outline: 2px solid var(--accent); outline-offset: 3px; transition: outline-color 1.5s; }
   .death-box { background: #26161a; border: 1px solid var(--bad); border-radius: 6px; padding: 6px 10px;
@@ -2229,24 +2230,32 @@ async function loadIdentityQueue() {
   d.cases.forEach(c => iqCases.set(c.mention_id, c));
   const chips = Object.entries(d.summary.counts_by_tier)
     .map(([t, n]) => `<span class="tag">${escHtml(IQ_TIER_LABELS[t] || t)}: ${n}</span>`).join(' ');
-  el.innerHTML = `<div id="iq-decisions"></div><div class="pool-note"><strong>${d.summary.total} unresolved mentions</strong> in the watched cohort, all classified.</div>`
+  el.innerHTML = `<div class="pool-note"><strong>${d.summary.total} unresolved mentions</strong> in the watched cohort, all classified. <a href="#iq-decisions-heading" style="color:var(--accent)">Jump to your decisions</a> (listed below the cases).</div>`
     + `<div style="margin-bottom:8px">${chips}</div>`
     + `<div class="pool-note"><strong>${d.corroborated_total} corroborated cases come first</strong> -- Wikidata's cast list for the film names the same IMDb person. `
     + `Showing ${d.cases.length} actionable cases (at most one per film).</div>`
-    + `<div class="obs-list" id="iq-cases">${d.cases.map(renderIqCase).join('') || '<div class="meta">No actionable cases.</div>'}</div>`;
+    + `<div class="obs-list" id="iq-cases">${d.cases.map(renderIqCase).join('') || '<div class="meta">No actionable cases.</div>'}</div>`
+    + `<div id="iq-decisions"></div>`;
   loadIqDecisions();
 }
 
 // Decisions that currently stand. A confirmed case leaves the unresolved queue once its film is
 // reconciled, so this is where it can still be reopened (film, actor page) or undone.
+let iqDecisionLimit = 100;
 async function loadIqDecisions() {
   const el = document.getElementById('iq-decisions');
   if (!el) return;
   let d;
-  try { d = await fetchJson('/api/identity-review/decisions?limit=100'); }
+  try { d = await fetchJson(`/api/identity-review/decisions?limit=${iqDecisionLimit}`); }
   catch (e) { el.innerHTML = `<div class="death-box">Could not load your decisions: ${escHtml(e.message)}</div>`; return; }
   const items = d.decisions;
-  el.innerHTML = `<h3 style="margin-top:6px">Your decisions (${d.total > items.length ? `newest ${items.length} of ${d.total}` : items.length})</h3>`
+  const L = d.ledger;
+  el.innerHTML = `<h3 style="margin-top:18px" id="iq-decisions-heading">Your decisions (${d.total > items.length ? `showing the newest ${items.length} of ${d.total}` : d.total})</h3>`
+    + `<div class="meta">${d.total} decisions currently stand${L ? ` (${L.confirmed} confirmed, ${L.deferred} deferred)` : ''}. `
+    + (L ? `The decision ledger holds ${L.ledger_rows} rows because it is append-only: every create, edit and undo is kept, so besides the ${L.standing_decisions} standing decisions it also holds ${L.superseded_rows} superseded earlier versions and ${L.undo_markers} undo marker${L.undo_markers === 1 ? '' : 's'}. `
+      + `Nothing is deleted; these are two different counts, not a mismatch.` : '')
+    + `</div>`
+    + (d.total > items.length ? `<button class="secondary iq-show-all-decisions">Show all ${d.total}</button>` : '')
     + (items.length ? `<div class="obs-list">` + items.map(x => `<div class="obs-item iq-decision-row" data-tconst="${escHtml(x.tconst)}" data-correction="${x.correction_id}" data-nconst="${escHtml(x.person ? x.person.nconst : '')}">`
       + `<div class="obs-head"><span><strong>${escHtml(x.primary_title)}</strong>${x.start_year ? ' (' + x.start_year + ')' : ''}${typeBadge(x.title_type, x.title_type_label)} &mdash; ${escHtml(x.mentioned_name)}</span>`
       + `<span class="tag">${x.resolution === 'confirmed' ? 'confirmed' : 'deferred'}</span></div>`
@@ -2279,6 +2288,7 @@ async function iqDecisionAction(btn) {
 document.getElementById('identity-queue-results').addEventListener('click', (ev) => {
   const b = ev.target.closest('button.iq-dec');
   if (b) iqDecisionAction(b);
+  if (ev.target.closest('button.iq-show-all-decisions')) { iqDecisionLimit = 1000; loadIqDecisions(); }
 });
 
 async function iqRefreshCase(mentionId) {
@@ -2446,7 +2456,8 @@ function brItemHtml(it, labels) {
     + `<div class="meta">${escHtml(meta.join(' -- '))}</div>`
     + `<div class="meta">${it.overview ? escHtml(it.overview) : '(no plot text on record)'}</div>`
     + `<div class="br-labels" role="radiogroup" aria-label="Is this a match for the anchor?">`
-    + labels.map(l => `<button class="${it.label === l.value ? 'rxn-btn active' : 'rxn-btn'} br-label" data-item="${it.item_id}" data-label="${l.value}"${it.locked ? ' disabled' : ''}>${escHtml(l.text)}</button>`).join(' ')
+    + labels.map(l => `<button class="${it.label === l.value ? 'rxn-btn active' : 'rxn-btn'} br-label" data-item="${it.item_id}" data-label="${l.value}" aria-pressed="${it.label === l.value}"${it.locked ? ' disabled' : ''}>${escHtml(l.text)}</button>`).join(' ')
+    + (it.locked ? ' <span class="meta">(locked after reveal)</span>' : '')
     + `</div><div class="br-reveal" id="br-reveal-${it.item_id}"></div></div>`;
 }
 
@@ -2462,8 +2473,9 @@ async function renderBlindReview() {
       + `<div class="meta">${escHtml(anchorMeta)}</div><div class="meta">${an.overview ? escHtml(an.overview) : '(no plot text on record)'}</div>`
       + `<div class="pool-note">For this anchor: which of these would you consider a match?</div>`
       + a.items.map(it => brItemHtml(it, d.labels)).join('')
-      + `<div class="meta br-progress">${a.rated} of ${a.total} marked${a.revealed ? ' -- revealed, marks locked' : ''}</div>`
-      + (a.revealed ? '' : `<button class="br-reveal-btn" data-anchor="${escHtml(an.tconst)}"${a.all_rated ? '' : ' disabled'}>Reveal reasons and rankings</button>`)
+      + `<div class="meta br-progress" role="status" aria-live="polite">${a.rated} of ${a.total} marked${a.revealed ? ' -- revealed, marks locked' : ''}</div>`
+      + (a.revealed ? '' : `<button class="br-reveal-btn" data-anchor="${escHtml(an.tconst)}"${a.all_rated ? '' : ' disabled aria-disabled="true"'}>Reveal reasons and rankings</button>`
+        + (a.all_rated ? '' : ` <span class="meta br-reveal-hint">Greyed out on purpose: mark all ${a.total} titles above (${a.total - a.rated} left) to enable it.</span>`))
       + `</div>`;
   }).join('') + '<div id="br-outcomes"></div>';
   for (const a of d.anchors) if (a.revealed) await brShowReveal(a.anchor.tconst);
@@ -2514,6 +2526,9 @@ document.getElementById('blind-review-body').addEventListener('click', async (ev
     } catch (e) { alert(e.message); return; }
     BR.data = await fetchJson('/api/review/blind' + brQs());      // server state is the source of truth
     await renderBlindReview();
+    // the whole review re-renders; put keyboard focus back on the button that was just used
+    const again = document.querySelector(`button.br-label[data-item="${item}"][data-label="${lab.dataset.label}"]`);
+    if (again) again.focus({ preventScroll: true });
     return;
   }
   const rev = ev.target.closest('button.br-reveal-btn');
@@ -2527,6 +2542,8 @@ async function brShowRevealFor(anchor) {
   await brShowReveal(anchor);                                     // the reveal call also locks the anchor server-side
   BR.data = await fetchJson('/api/review/blind' + brQs());
   await renderBlindReview();
+  const status = document.querySelector(`.br-anchor[data-anchor="${CSS.escape(anchor)}"] .br-progress`);
+  if (status) { status.tabIndex = -1; status.focus({ preventScroll: true }); }   // focus lands on "revealed" status, not <body>
 }
 
 document.getElementById('blind-start-btn').addEventListener('click', () => startBlindReview({}));

@@ -4,7 +4,7 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-11-23. **§24 is the CURRENT checkpoint** (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
+Last updated: 2026-11-23. **§25 is the CURRENT checkpoint** (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
 comparison, blind ranking review); §22 (pool/copy clarity, first comparison) and §21 (Films/TV view, expand-all, closed) and §20 (audit completion, identity review, review set) and §19 remain accurate where §21
 doesn't say otherwise. Sections
 §3, §4 and §9 below are frozen August snapshots and are stale wherever they
@@ -4865,3 +4865,30 @@ anchors and would unblind them. No document has been written for Review 2's anch
 
 Marks for Review 1 and 2; then `GET /api/review/blind/outcomes?review_set=…` for each. No scoring change is recommended
 before labels exist.
+
+---
+
+## 25. Identity-count reconciliation and click/keyboard QA — 2026-11-23 (CURRENT)
+
+Live scoring, feature build and all decisions/marks untouched. Read-only against the pilot's database (`film_completion_v2`).
+
+### 25.1 Identity counts
+`personal.identity_corrections` is an append-only ledger. **264 rows = 229 standing decisions (211 confirmed, 18 deferred)
++ 34 superseded earlier versions + 1 undo marker.** An independent recount from the ledger gives the same 229 pairs the API
+lists; all 10 of Louise's confirmations are present (Krabbe, Kosugi, Estevez, Auberjonois, Zellweger, Raekwon, Blades,
+Kelly, Gerard, Jasmin) with the expected nconsts. Not a bug and no drift: "264" counted ledger rows, "229" counts decisions,
+"100" was the display limit. The UI now says so ("showing the newest 100 of 229", a ledger note, **Show all 229**).
+Unresolved mentions: 1,207 → 1,197 after the 10 confirmations.
+
+### 25.2 Clicks and keyboard
+Reveal and Find → Search replayed with ordinary pointer clicks and the keyboard on the disposable instance: all pass; buttons
+are stable and uncovered; no idle DOM churn. Real defects fixed: a disabled **Reveal** gave no explanation (now does), keyboard
+focus fell to `<body>` after each mark (now stays), a 40 px load-time layout jump (now 0), the decisions list could push cases
+down while loading (now below the cases). The reported Search timeout is **not reproduced** and unexplained (a paused
+animation-frame loop in an occluded embedded browser is a hypothesis, unconfirmed). Tests: `TestBlindReviewUI` (pointer click,
+disabled-Reveal hint, keyboard-only review, no idle mutation), `TestFindAndLoadMoreByPointerAndKeyboard`, ledger stats.
+Resolution notes added to `docs/qa/BUGS.md`.
+
+### 25.3 State of the blind reviews (read-only observation)
+At the time of this check Review 2 had marks on 2 titles (4 label rows) and nothing revealed; Review 1 had no marks. Both sets
+are intact.

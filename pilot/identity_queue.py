@@ -312,3 +312,19 @@ def list_current_decisions(cur, limit: int = 100, *, with_total: bool = False):
             "resolution": r["resolution"], "person": person, "note": r["note"], "decided_at": str(r["created_at"]),
         })
     return (out, len(all_current)) if with_total else out
+
+
+def decision_ledger_stats(cur) -> dict:
+    """What the two different numbers on the page count. personal.identity_corrections is an append-only
+    LEDGER: every create/edit/undo is a row and nothing is deleted, so ledger rows > standing decisions.
+    ledger_rows = standing + superseded edits + undo markers (+ rows whose pair was later re-decided)."""
+    cur.execute(f"SELECT {', '.join(_CORRECTION_COLUMNS)} FROM personal.identity_corrections ORDER BY correction_id")
+    rows = [dict(zip(_CORRECTION_COLUMNS, r, strict=True)) for r in cur.fetchall()]
+    standing = _reduce_to_current(rows)
+    superseded = {r["supersedes_correction_id"] for r in rows if r["supersedes_correction_id"]}
+    return {
+        "ledger_rows": len(rows), "standing_decisions": len(standing),
+        "confirmed": sum(1 for r in standing if r["resolution"] == "confirmed"),
+        "deferred": sum(1 for r in standing if r["resolution"] == "left_unresolved"),
+        "superseded_rows": len(superseded), "undo_markers": sum(1 for r in rows if r["action"] == "undo"),
+    }

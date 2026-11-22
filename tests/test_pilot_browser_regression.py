@@ -1181,6 +1181,63 @@ class TestBlindReviewUI:
         assert page.evaluate("BLIND_SET_2") == "blind-2026-11-b"
         assert page.evaluate("BR.opts.review_set") == self.SET
 
+    # -- ordinary pointer clicks and keyboard, never element.click(): the dead-button report must be tested the way a person clicks --
+
+    def _open_two_item_review(self, page):
+        opts = '{review_set: "%s", anchors: ["%s"]}' % (self.SET, self.ANCHOR_T)
+        page.evaluate("startBlindReview(%s)" % opts)
+        page.wait_for_selector("#blind-review-body .br-item")
+
+    def test_a_disabled_reveal_explains_itself_and_a_pointer_click_works_once_everything_is_marked(self, page, blind_build):
+        self._open_two_item_review(page)
+        reveal = page.locator(".br-reveal-btn")
+        assert reveal.is_disabled()
+        hint = page.inner_text(".br-reveal-hint")
+        assert "on purpose" in hint and "mark all 2 titles" in hint and "2 left" in hint
+        page.locator(".br-item").nth(0).get_by_role("button", name="Good match").click()
+        page.wait_for_function("document.querySelector('.br-progress').innerText.startsWith('1 of 2')")
+        assert "1 left" in page.inner_text(".br-reveal-hint")
+        page.locator(".br-item").nth(1).get_by_role("button", name="Poor match").click()
+        page.wait_for_function("document.querySelector('.br-progress').innerText.startsWith('2 of 2')")
+        assert page.locator(".br-reveal-hint").count() == 0
+        # nothing covers the button, and nothing keeps moving it (Playwright's own actionability checks are strict)
+        box = reveal.bounding_box()
+        at_centre = page.evaluate("([x, y]) => document.elementFromPoint(x, y).className",
+                                  [box["x"] + box["width"] / 2, box["y"] + box["height"] / 2])
+        assert "br-reveal-btn" in at_centre
+        reveal.click(timeout=5000)                                           # ordinary pointer click
+        page.wait_for_function("document.querySelector('#blind-review-body').innerText.includes('marks locked')")
+        assert "(locked after reveal)" in page.inner_text("#blind-review-body")
+
+    def test_the_whole_review_can_be_done_from_the_keyboard_and_focus_is_not_lost(self, page, blind_build):
+        self._open_two_item_review(page)
+        active = "() => { const a = document.activeElement; return a && a.dataset ? [a.tagName, a.dataset.item, a.dataset.label] : [a && a.tagName] }"
+        maybe = page.locator(".br-item").nth(0).locator("button.br-label").nth(1)
+        maybe.focus()
+        page.keyboard.press("Space")
+        page.wait_for_function("document.querySelector('.br-progress').innerText.startsWith('1 of 2')")
+        tag, item, label = page.evaluate(active)
+        assert (tag, label) == ("BUTTON", "maybe")                            # focus stayed on the button just used, not <body>
+        assert page.locator("button.br-label[data-label='maybe'][aria-pressed='true']").count() == 1
+        second = page.locator(".br-item").nth(1).locator("button.br-label").nth(0)
+        second.focus()
+        page.keyboard.press("Enter")
+        page.wait_for_function("document.querySelector('.br-progress').innerText.startsWith('2 of 2')")
+        assert page.evaluate(active)[0] == "BUTTON"
+        page.locator(".br-reveal-btn").focus()
+        page.keyboard.press("Enter")
+        page.wait_for_function("document.querySelector('#blind-review-body').innerText.includes('marks locked')")
+        page.wait_for_function("document.activeElement && document.activeElement.className.startsWith('meta br-progress')",
+                               timeout=5000)                                  # focus lands on the status, not <body>
+        assert page.page_errors == []
+
+    def test_nothing_keeps_re_rendering_while_idle(self, page, blind_build):
+        self._open_two_item_review(page)
+        page.evaluate("window.__m = 0; new MutationObserver(m => { window.__m += m.length }).observe(document.body, "
+                      "{childList: true, subtree: true, attributes: true, characterData: true})")
+        page.wait_for_timeout(1500)
+        assert page.evaluate("window.__m") == 0
+
 
 def _in_view(pg, selector):
     """True once the first match's top edge is inside the visible window (smooth scroll finished)."""
@@ -1285,6 +1342,8 @@ class TestPanelNavigation:
             pg.reload(wait_until="networkidle")                              # the reconciled case has left the queue...
             pg.wait_for_selector("#iq-decisions .iq-decision-row")
             assert pg.locator(".iq-case", has_text=NAME).count() == 0
+            ledger_note = pg.inner_text("#iq-decisions")
+            assert "decisions currently stand" in ledger_note and "append-only" in ledger_note and "not a mismatch" in ledger_note
             row = pg.locator("#iq-decisions .iq-decision-row", has_text=NAME)  # ...but the decision is still listed
             assert "confirmed" in row.inner_text() and PERSON in row.inner_text()
             row.get_by_role("button", name="Open film").click()
@@ -1316,3 +1375,41 @@ class TestPanelNavigation:
         assert "Fixture Feature Three" in page.inner_text("#standalone-films [data-view='film:tt9000003'] h2")
         assert "documented death" not in page.inner_text("#standalone-films")
         assert page.page_errors == []
+
+
+@requires_browser
+class TestFindAndLoadMoreByPointerAndKeyboard:
+    def test_find_search_works_with_an_ordinary_click_enter_and_space(self, page):
+        page.fill("#find-film-input", "Fixture Feature")
+        box = page.locator("#find-film-btn").bounding_box()
+        assert "find-film-btn" in page.evaluate("([x, y]) => document.elementFromPoint(x, y).id",
+                                                [box["x"] + box["width"] / 2, box["y"] + box["height"] / 2])
+        page.locator("#find-film-btn").click(timeout=5000)                     # ordinary pointer click
+        page.wait_for_selector("#find-film-results .result-row")
+        page.evaluate("document.getElementById('find-film-results').innerHTML = ''")
+        page.focus("#find-film-input")
+        page.keyboard.press("Tab"); page.keyboard.press("Tab")                 # text box -> scope -> Search
+        assert page.evaluate("document.activeElement.id") == "find-film-btn"
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#find-film-results .result-row")
+        page.evaluate("document.getElementById('find-film-results').innerHTML = ''")
+        page.keyboard.press("Space")
+        page.wait_for_selector("#find-film-results .result-row")
+        page.evaluate("document.getElementById('find-film-results').innerHTML = ''")
+        page.focus("#find-film-input")
+        page.keyboard.press("Enter")                                           # Enter inside the text box searches too
+        page.wait_for_selector("#find-film-results .result-row")
+        assert page.page_errors == []
+
+    def test_the_page_does_not_shift_under_the_cursor_after_it_loads(self, browser_pilot):
+        base_url, browser = browser_pilot
+        pg = browser.new_page(viewport={"width": 1280, "height": 800})
+        try:
+            pg.add_init_script("window.__shifts = []; new PerformanceObserver(l => { for (const e of l.getEntries()) "
+                               "window.__shifts.push(e.value) }).observe({type: 'layout-shift', buffered: true});")
+            pg.goto(base_url + "/", wait_until="networkidle")
+            pg.wait_for_timeout(1500)
+            total = pg.evaluate("window.__shifts.reduce((a, b) => a + b, 0)")
+            assert total < 0.01, f"layout shifted after load (CLS {total})"       # was 0.014: the media-count line filled in late
+        finally:
+            pg.close()

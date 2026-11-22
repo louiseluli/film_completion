@@ -250,3 +250,28 @@ class TestCurrentDecisions:
             assert not [d for d in list_current_decisions(cur) if d["mentioned_name"] == NAME]
         finally:
             cleanup_queue_case(pg_conn, ids)
+
+
+@requires_pg
+class TestLedgerStats:
+    def test_ledger_rows_are_explained_as_standing_plus_superseded_plus_undo_markers(self, pg_conn):
+        from pilot.identity_queue import decision_ledger_stats
+        from pilot.identity_review import confirm_identity, leave_unresolved, undo_correction
+        ids = seed_queue_case(pg_conn)
+        try:
+            cur = pg_conn.cursor()
+            before = decision_ledger_stats(cur)
+            first = leave_unresolved(cur, NAME, FILM, note="unsure")
+            edited = confirm_identity(cur, NAME, FILM, PERSON, supersedes_correction_id=first)     # edit: supersedes the deferral
+            pg_conn.commit()
+            mid = decision_ledger_stats(cur)
+            assert mid["ledger_rows"] == before["ledger_rows"] + 2
+            assert mid["standing_decisions"] == before["standing_decisions"] + 1 and mid["confirmed"] == before["confirmed"] + 1
+            assert mid["superseded_rows"] == before["superseded_rows"] + 1
+            undo_correction(cur, edited)
+            pg_conn.commit()
+            after = decision_ledger_stats(cur)
+            assert after["ledger_rows"] == before["ledger_rows"] + 3 and after["undo_markers"] == before["undo_markers"] + 1
+            assert after["standing_decisions"] == before["standing_decisions"]       # the pair is no longer a standing decision
+        finally:
+            cleanup_queue_case(pg_conn, ids)
