@@ -125,14 +125,37 @@ def _title_card(cur, tconst: str) -> dict:
     cur.execute("SELECT p.primary_name FROM core.title_crew_members c JOIN core.persons p ON p.nconst=c.nconst "
                 "WHERE c.tconst=%s AND c.role='director' ORDER BY p.primary_name", (tconst,))
     directors = [r[0] for r in cur.fetchall()]
-    cur.execute("SELECT overview FROM enrichment.tmdb_detail WHERE tconst=%s", (tconst,))
+    cur.execute("SELECT overview, tagline, original_language, origin_country FROM enrichment.tmdb_detail WHERE tconst=%s", (tconst,))
     row = cur.fetchone()
-    overview = (row[0] or "").strip() if row else ""
+    overview = ((row[0] or "").strip() if row else "")
     if len(overview) > 420:
         overview = overview[:417].rsplit(" ", 1)[0] + "..."
+    tagline = ((row[1] or "").strip() if row else "") or None
+    language = (row[2] or None) if row else None
+    country = None
+    if row and row[3]:
+        raw = row[3]                                   # jsonb arrives already parsed (a list); text would need parsing
+        try:
+            codes = raw if isinstance(raw, list) else json.loads(raw)
+            country = ", ".join(str(c) for c in codes) or None
+        except (TypeError, ValueError):
+            country = None
+    # Plain facts that help someone judge a film they have not seen. IMDb is canonical for the cast;
+    # keywords, tagline, language and country are TMDB and are labelled as such on the page. Deliberately NOT
+    # included: ratings/popularity (they would bias a "would I like it" mark, and feed the live score) and
+    # anything about how a ranking treated the film.
+    cur.execute(
+        "SELECT p.primary_name FROM core.title_principals tp JOIN core.persons p ON p.nconst = tp.nconst "
+        "WHERE tp.tconst=%s AND tp.category IN ('actor', 'actress') ORDER BY tp.ordering LIMIT 4", (tconst,),
+    )
+    cast = [r[0] for r in cur.fetchall()]
+    cur.execute("SELECT keyword FROM enrichment.tmdb_keywords WHERE tconst=%s ORDER BY keyword LIMIT 10", (tconst,))
+    keywords = [r[0] for r in cur.fetchall()]
     return {"tconst": tconst, "primary_title": title, "start_year": year, "title_type": ttype,
             "title_type_label": type_label(ttype), "runtime_minutes": runtime, "imdb_genres": genres,
-            "directors": directors[:3], "overview": overview or None}
+            "directors": directors[:3], "overview": overview or None, "cast": cast, "tagline": tagline,
+            "tmdb_keywords": keywords, "original_language": language, "origin_country": country,
+            "imdb_url": f"https://www.imdb.com/title/{tconst}/"}
 
 
 def _latest_labels(cur, item_ids: list[int]) -> dict[int, dict]:

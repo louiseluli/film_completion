@@ -2448,6 +2448,20 @@ async function startBlindReview(opts) {
   await renderBlindReview();
 }
 
+// Everything that helps judge a film you have not seen. IMDb: cast and the link. TMDB (labelled): tagline,
+// keywords, language, country. No ratings and nothing about the rankings.
+function brFactsHtml(it) {
+  const link = safeHref(it.imdb_url);
+  const rows = [];
+  if ((it.cast || []).length) rows.push(`<div class="meta"><strong>Starring</strong> (IMDb): ${it.cast.map(escHtml).join(', ')}</div>`);
+  if (it.tagline) rows.push(`<div class="meta"><strong>Tagline</strong> ${sourceTag('tmdb')}: &ldquo;${escHtml(it.tagline)}&rdquo;</div>`);
+  if ((it.tmdb_keywords || []).length) rows.push(`<div class="meta"><strong>Keywords</strong> ${sourceTag('tmdb')}: ${it.tmdb_keywords.map(escHtml).join(', ')}</div>`);
+  const lc = [it.original_language ? 'language: ' + it.original_language : null, it.origin_country ? 'country: ' + it.origin_country : null].filter(Boolean);
+  if (lc.length) rows.push(`<div class="meta">${escHtml(lc.join(' -- '))} ${sourceTag('tmdb')}</div>`);
+  if (link) rows.push(`<div class="meta"><a href="${escHtml(link)}" target="_blank" rel="noopener" style="color:var(--accent)">See its IMDb page (poster, trailer, reviews)</a></div>`);
+  return rows.join('');
+}
+
 function brItemHtml(it, labels) {
   const meta = [it.title_type_label !== 'Film' ? it.title_type_label : null, (it.imdb_genres || []).join(', ') || null,
                 (it.directors || []).length ? 'Directed by ' + it.directors.join(', ') : null, it.runtime_minutes ? it.runtime_minutes + ' min' : null].filter(Boolean);
@@ -2455,6 +2469,7 @@ function brItemHtml(it, labels) {
     + `<div class="rec-head"><strong>${escHtml(it.primary_title)} (${it.start_year || '?'})</strong></div>`
     + `<div class="meta">${escHtml(meta.join(' -- '))}</div>`
     + `<div class="meta">${it.overview ? escHtml(it.overview) : '(no plot text on record)'}</div>`
+    + brFactsHtml(it)
     + `<div class="br-labels" role="radiogroup" aria-label="Is this a match for the anchor?">`
     + labels.map(l => `<button class="${it.label === l.value ? 'rxn-btn active' : 'rxn-btn'} br-label" data-item="${it.item_id}" data-label="${l.value}" aria-pressed="${it.label === l.value}"${it.locked ? ' disabled' : ''}>${escHtml(l.text)}</button>`).join(' ')
     + (it.locked ? ' <span class="meta">(locked after reveal)</span>' : '')
@@ -2465,13 +2480,20 @@ async function renderBlindReview() {
   const body = document.getElementById('blind-review-body');
   const d = BR.data;
   if (!d || !d.started) { body.innerHTML = ''; return; }
-  body.innerHTML = d.anchors.map(a => {
+  const guide = `<div class="obs-item br-guide"><strong>How to mark these</strong> -- you do not need to know the films.<ul style="margin:4px 0 0 18px;padding:0">`
+    + `<li><strong>Good match</strong>: from what you can see, I would put it on my list because I liked the anchor.</li>`
+    + `<li><strong>Maybe</strong>: it could work, but something about it puts me off or I am unsure it fits.</li>`
+    + `<li><strong>Poor match</strong>: it does not look like something I would want after the anchor.</li>`
+    + `<li><strong>Not sure</strong>: I cannot tell from this. Use it freely -- an honest "not sure" is better than a guess. Marks you make on a film you do know (or have looked up) are the most valuable.</li></ul>`
+    + `<div class="meta">Details come from IMDb (cast) and TMDB (tagline, keywords, language, country; labelled). Ratings are left out on purpose, so you judge fit, not fame. Nothing here says which ranking suggested a film.</div></div>`;
+  body.innerHTML = guide + d.anchors.map(a => {
     const an = a.anchor;
     const anchorMeta = [an.title_type_label, (an.imdb_genres || []).join(', '), (an.directors || []).length ? 'Directed by ' + an.directors.join(', ') : null].filter(Boolean).join(' -- ');
     return `<div class="obs-item br-anchor" data-anchor="${escHtml(an.tconst)}">`
       + `<h3>Anchor: ${escHtml(an.primary_title)} (${an.start_year || '?'})</h3>`
       + `<div class="meta">${escHtml(anchorMeta)}</div><div class="meta">${an.overview ? escHtml(an.overview) : '(no plot text on record)'}</div>`
-      + `<div class="pool-note">For this anchor: which of these would you consider a match?</div>`
+      + brFactsHtml(an)
+      + `<div class="pool-note">For this anchor: <strong>if you liked ${escHtml(an.primary_title)}, would you want to watch this film next?</strong> You have seen the anchor but probably not these -- that is expected, they are suggestions. Judge from what is shown (plot, cast, keywords), or open the IMDb link. A "no" is as useful to us as a "yes".</div>`
       + a.items.map(it => brItemHtml(it, d.labels)).join('')
       + `<div class="meta br-progress" role="status" aria-live="polite">${a.rated} of ${a.total} marked${a.revealed ? ' -- revealed, marks locked' : ''}</div>`
       + (a.revealed ? '' : `<button class="br-reveal-btn" data-anchor="${escHtml(an.tconst)}"${a.all_rated ? '' : ' disabled aria-disabled="true"'}>Reveal reasons and rankings</button>`

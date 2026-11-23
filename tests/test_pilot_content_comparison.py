@@ -295,3 +295,29 @@ class TestSecondSetAndAnchorVerification:
     def test_the_real_second_set_names_the_intended_titles(self):
         assert br.ANCHORS_2 == ("tt0042593", "tt0025478", "tt0090094") and br.SET_ANCHORS[br.REVIEW_SET_2] == br.ANCHORS_2
         assert br.SET_ANCHORS[br.REVIEW_SET_ID] == br.DEFAULT_ANCHORS
+
+
+@requires_pg
+class TestReviewerFacts:
+    def test_cards_carry_cast_and_labelled_tmdb_facts_but_nothing_about_ratings_or_rankings(self, blind_set, pg_conn):
+        cur = blind_set
+        cur.execute("INSERT INTO enrichment.tmdb_detail (tconst, overview, tagline, original_language, origin_country, vote_average, "
+                    "vote_count, popularity) VALUES (%s, 'A plot.', 'A tagline.', 'en', '[\"US\", \"GB\"]', 9.9, 12345, 88.8) "
+                    "ON CONFLICT (tconst) DO UPDATE SET tagline=EXCLUDED.tagline, original_language='en', origin_country='[\"US\", \"GB\"]', "
+                    "vote_average=9.9, vote_count=12345, popularity=88.8", (FULL,))
+        cur.execute("INSERT INTO enrichment.tmdb_keywords (tconst, keyword) VALUES (%s, 'zzkeyword')", (FULL,))
+        pg_conn.commit()
+        try:
+            payload = br.blind_payload(cur, SET)
+            item = next(i for a in payload["anchors"] for i in a["items"] if i["tconst"] == FULL)
+            assert item["tagline"] == "A tagline." and item["tmdb_keywords"] == ["zzkeyword"]
+            assert item["original_language"] == "en" and item["origin_country"] == "US, GB"
+            assert item["imdb_url"] == f"https://www.imdb.com/title/{FULL}/" and isinstance(item["cast"], list)
+            text = repr(payload).lower()
+            for banned in ("9.9", "12345", "88.8", "vote", "popularity", "rating", "surfaced", "live_rank", "content_rank", "snapshot"):
+                assert banned not in text
+        finally:
+            pg_conn.rollback()
+            cur.execute("DELETE FROM enrichment.tmdb_keywords WHERE tconst=%s AND keyword='zzkeyword'", (FULL,))
+            cur.execute("DELETE FROM enrichment.tmdb_detail WHERE tconst=%s", (FULL,))
+            pg_conn.commit()

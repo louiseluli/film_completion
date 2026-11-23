@@ -4892,3 +4892,19 @@ Resolution notes added to `docs/qa/BUGS.md`.
 ### 25.3 State of the blind reviews (read-only observation)
 At the time of this check Review 2 had marks on 2 titles (4 label rows) and nothing revealed; Review 1 had no marks. Both sets
 are intact.
+
+### 25.4 Making the blind review answerable for unfamiliar films (2026-11-23)
+
+Louise: "I don't know most of the movies shown, how am I going to review them?" The anchors are films she has watched; the
+candidates are *unwatched by design* (they are recommendations), so unfamiliarity is inherent. Changes (display only — the
+frozen sets, marks and ranking logic are untouched):
+- A **"How to mark these"** guide and a reworded question: *"if you liked <anchor>, would you want to watch this next?"*;
+  "Not sure" is encouraged; marks on films she knows or has looked up are the most valuable.
+- Each card now also shows: **cast** (IMDb), **tagline**, **keywords**, **language and country** (TMDB, labelled), and a
+  **link to the film's IMDb page** (new tab, `rel=noopener`). **Ratings/popularity are deliberately left out** (they would bias a
+  "would I like it" mark toward fame, and they feed the live score). Real data: all 16 Review-2 titles show cast and
+  language/country, 13 a tagline, 11 keywords. Nothing about the rankings is exposed (payload test + browser test).
+- Bug caught by the tests: TMDB `origin_country` arrives from Postgres already parsed (jsonb → list); it was being dropped.
+- Test stability: the browser suite's fixture titles all tie at the same score, so which fall inside a small top-N varies by
+  run; the shared page fixture now shows all (`REC_TOP_N = 50`). On **real** data the live results are identical under
+  different hash seeds (no top-10 ties), so the live ranking is unaffected.

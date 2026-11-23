@@ -209,9 +209,10 @@ def page(browser_pilot):
     page_errors = []
     pg.on("pageerror", lambda exc: page_errors.append(str(exc)))
     pg.goto(base_url + "/", wait_until="networkidle")
-    # The product shows a few (5) recommendations per anchor; these pool/membership
-    # checks need every fixture candidate visible, so widen the page's list size.
-    pg.evaluate("REC_TOP_N = 10")
+    # The product shows a few (5) recommendations per anchor; these pool/membership checks need EVERY fixture
+    # candidate visible. The fixture titles have identical vectors (all tie at the same score), so which ones fall
+    # inside a small top-N varies between runs -- show them all.
+    pg.evaluate("REC_TOP_N = 50")
     pg.page_errors = page_errors  # type: ignore[attr-defined]
     yield pg
     pg.close()
@@ -1237,6 +1238,32 @@ class TestBlindReviewUI:
                       "{childList: true, subtree: true, attributes: true, characterData: true})")
         page.wait_for_timeout(1500)
         assert page.evaluate("window.__m") == 0
+
+    def test_the_review_explains_how_to_mark_and_shows_facts_that_help_with_unfamiliar_films(self, page, blind_build):
+        conn, cur = blind_build
+        cur.execute("INSERT INTO enrichment.tmdb_detail (tconst, tagline, original_language, origin_country) VALUES ('tt9000008', "
+                    "'Zz tagline here', 'fr', '[\"FR\"]') ON CONFLICT (tconst) DO UPDATE SET tagline='Zz tagline here', "
+                    "original_language='fr', origin_country='[\"FR\"]'")
+        cur.execute("INSERT INTO enrichment.tmdb_keywords (tconst, keyword) VALUES ('tt9000008', 'zzkeyword')")
+        conn.commit()
+        try:
+            self._open_two_item_review(page)
+            body = page.inner_text("#blind-review-body")
+            assert "How to mark these" in body and "you do not need to know the films" in body
+            assert "would you want to watch this film next" in body and "Not sure" in body and "Ratings are left out on purpose" in body
+            card = page.locator(".br-item", has_text="Fixture Feature Eight")
+            text = card.inner_text()
+            assert "Zz tagline here" in text and "zzkeyword" in text and "language: fr" in text and "country: FR" in text
+            link = card.get_by_role("link", name="See its IMDb page (poster, trailer, reviews)")
+            assert link.get_attribute("href") == "https://www.imdb.com/title/tt9000008/"
+            assert link.get_attribute("target") == "_blank" and "noopener" in link.get_attribute("rel")
+            for leaked in ("Surfaced by", "Live ranking", "Content-focused", "rating", "popularity"):
+                assert leaked not in page.inner_text("#blind-review-body")
+        finally:
+            conn.rollback()
+            cur.execute("DELETE FROM enrichment.tmdb_keywords WHERE tconst='tt9000008' AND keyword='zzkeyword'")
+            cur.execute("DELETE FROM enrichment.tmdb_detail WHERE tconst='tt9000008'")
+            conn.commit()
 
 
 def _in_view(pg, selector):
