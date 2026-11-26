@@ -256,6 +256,8 @@ def compare_rankings(
             "full_coverage": "content ranking restricted to candidates that have every content signal the anchor has",
             "read_only": True,
         },
+        "rank_maps": {"live_rank_all": current_rank, "content_rank_among_qualifying": qual_content_rank,
+                      "live_rank_among_qualifying": live_qualifying_rank},
         "signal_coverage": coverage, "current_top": current_top, "content_top": content_top,
         "content_top_full_coverage": full_top,
         "overlap": {"current_vs_content": len(cur_set & con_set), "content_vs_full_coverage": len(con_set & full_set),

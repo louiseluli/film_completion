@@ -4,7 +4,7 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-11-23. **§25 is the CURRENT checkpoint** (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
+Last updated: 2026-11-26. **§26 is the CURRENT checkpoint** (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
 comparison, blind ranking review); §22 (pool/copy clarity, first comparison) and §21 (Films/TV view, expand-all, closed) and §20 (audit completion, identity review, review set) and §19 remain accurate where §21
 doesn't say otherwise. Sections
 §3, §4 and §9 below are frozen August snapshots and are stale wherever they
@@ -4926,3 +4926,36 @@ reached the console. Added, so a click can never be silently "nothing":
 - the shortlist query builds its candidate pool once instead of twice.
 Not found and not claimed fixed: the original cause. If it recurs, the bar/note will say why, or — if neither appears — the
 exact button, browser and page position are what's needed. Tests: `TestNeverSilent`.
+
+---
+
+## 26. Review 2 complete and the read-only ranking diagnostic — 2026-11-26 (CURRENT)
+
+Live scoring, the feature build and both reviews untouched. Review 2: all 16 marks given (Louise answered in chat; the executor
+recorded them through the same API the buttons use), all three anchors revealed and locked. **Review 1: 18 items, 0 revealed.**
+
+### 26.1 Diagnostic (`pilot/ranking_diagnostic.py` → `docs/RANKING_DIAGNOSTIC_REVIEW2.md`; regenerate with `python -m pilot.ranking_diagnostic`)
+Question: can shared language, country and decade outweigh weak evidence someone would want to watch one film after another?
+Same 231 eligible films; variants re-average the live engine's own component scores with some left out (live rule kept). The
+`live` variant reproduces every frozen live rank exactly. **A guard refuses any anchor that is not fully revealed**, so Review 1's
+candidates/rankings cannot appear (verified: all three Review 1 anchors are refused; the report contains no Review 1 names).
+- *In a Lonely Place* (language/country/decade left out): *I Confess* (Good) 1→1; *Account Rendered* (Good) 25→36;
+  *Alias Jesse James* (Poor) 3→23; *No Name on the Bullet* (Poor) 2→16. One component at a time: the Westerns' rank is carried by
+  **decade** (3→19, 2→15); *Account Rendered* is held down by **country** (25→5) and **ratings/popularity** (25→7), while decade helps it
+  (omit → 91). Also leaving out runtime/format and ratings: 3, 2, 65, 29 (extra comparison).
+- *Masquerade in Vienna* counterexample: the same change displaces none of its three Good picks (ranks 1, 2, 3 unchanged).
+- *The Stuff*: 22 eligible films have a **documented** horror-comedy / satire-parody / body-horror connection (sources: IMDb genres,
+  Wikidata genres/themes, TMDB genres/keywords), 178 have enough metadata to say they do not, **31 have too little to tell**
+  (incl. live #1 *Modern Problems* and #3 *Not for Publication*: no TMDB keywords). The documented films are ranked low live (best
+  22, median 152; 0 in the top 10) but several rank high in the content ranking (e.g. *Pen huo mei ren yu* #2, *Shaun of the Dead* #7).
+- *A Countess from Hong Kong*: the 68% / 59% / 19% are shares of the **net** score 0.185; positives add to 0.269, negatives to −0.084
+  (runtime/format −0.079, ratings −0.005), so the three positive reasons total 146%. Offsetting, not an error.
+- Pooled marks: a hint only (16 films, not a random sample — chosen by the rankings under test).
+
+### 26.2 Page change (display only)
+Recommendation cards and the blind-review reveal now say when shares exceed 100% because a component subtracts (naming it and its
+size). The reveal payload gained `live_breakdown` (computed fresh, read-only; failure never blocks a reveal).
+
+### 26.3 Not concluded
+No scoring change is recommended. The diagnostic suggests decade/language/country can prop up weak fits for some anchors and that
+metadata gaps hide the true fit of top picks; testing any blend belongs on **Review 1 (still blind)**, not tuned on these 16 marks.

@@ -1443,6 +1443,31 @@ class TestFindAndLoadMoreByPointerAndKeyboard:
 
 
 @requires_browser
+class TestOffsetExplanation:
+    def test_shares_over_100_percent_are_explained_when_a_component_subtracts(self, page):
+        html = page.evaluate("""() => renderTopReasons({
+            score: 0.185, n_components_used: 8,
+            component_breakdown: [
+              {label: 'IMDb genres', contribution: 0.125}, {label: 'TMDB/Wikidata genres', contribution: 0.1083},
+              {label: 'plot/overview text', contribution: 0.0359}, {label: 'original language', contribution: 0},
+              {label: 'ratings/popularity', contribution: -0.0051}, {label: 'runtime/title type', contribution: -0.0791}],
+            ranking_drivers: [
+              {label: 'Shares the genre(s) Comedy, Romance', contribution: 0.125, component: 'imdb_genre_vector'},
+              {label: 'Shares the extended classification(s) Comedy', contribution: 0.1083, component: 'extended_genre_vector'},
+              {label: 'Some overlap in plot/overview text', contribution: 0.0359, component: 'combined_text_embedding'}]})""")
+        page.set_content("<div id='x'>" + html + "</div>")
+        text = page.inner_text("#x")
+        assert "68% of the score" in text and "59% of the score" in text and "19% of the score" in text   # the real Countess figures
+        assert "of the net score" in text and "can exceed 100%" in text
+        assert "runtime/title type subtracts 43%" in text and "ratings/popularity subtracts 3%" in text
+        ok = page.evaluate("""() => renderTopReasons({score: 0.5, n_components_used: 3,
+            component_breakdown: [{label: 'a', contribution: 0.3}, {label: 'b', contribution: 0.2}],
+            ranking_drivers: [{label: 'x', contribution: 0.3, component: 'era_vector'}, {label: 'y', contribution: 0.2, component: 'language_vector'}]})""")
+        page.set_content("<div id='y'>" + ok + "</div>")
+        assert "net score" not in page.inner_text("#y")                                                      # no note when nothing subtracts
+
+
+@requires_browser
 class TestNeverSilent:
     """'When I click, nothing happens' must always have a visible reason: slow, failed, or superseded."""
 

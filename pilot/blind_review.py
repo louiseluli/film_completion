@@ -222,9 +222,25 @@ def reveal(cur, review_set: str, anchor: str) -> dict:
         raise BlindReviewError("Mark every title for this anchor (Good match / Maybe / Poor match / Not sure) before revealing.")
     cur.execute("UPDATE personal.ranking_review_items SET revealed_at = COALESCE(revealed_at, now()) "
                 "WHERE review_set=%s AND anchor_tconst=%s", (review_set, anchor))
+    # How the displayed shares arise, computed fresh (read-only, same frozen build): the percentages are shares of the
+    # NET score, so when a component subtracts, the positive reasons add to more than 100%. Never lets a failure here
+    # block a reveal.
+    breakdowns: dict[str, dict] = {}
+    try:
+        from pilot.ranking_diagnostic import Scored, component_breakdown
+        scored = Scored(cur, anchor, guard=False)
+        for _id, cand, *_rest in items:
+            if any(r["tconst"] == cand for r in scored.raw):
+                b = component_breakdown(cur, scored, cand)
+                breakdowns[cand] = {
+                    "score": b["score"], "sum_positive": b["sum_positive"], "sum_negative": b["sum_negative"],
+                    "negatives": [{"label": c["label"], "contribution": c["contribution"]} for c in b["components"] if c["contribution"] < 0],
+                }
+    except Exception:                                                              # diagnostics only
+        breakdowns = {}
     out = []
     for item_id, cand, surfaced, snapshot, _ in items:
-        out.append({
+        out.append({"live_breakdown": breakdowns.get(cand),
             "item_id": item_id, "candidate": _title_card(cur, cand), "surfaced_by": surfaced,
             "surfaced_by_text": "both rankings" if len(surfaced) == 2 else ("live ranking only" if surfaced == ["live"] else "content-focused ranking only"),
             "label": labels[item_id]["label"], "label_text": LABEL_TEXT[labels[item_id]["label"]], "snapshot": snapshot,

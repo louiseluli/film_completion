@@ -321,3 +321,82 @@ class TestReviewerFacts:
             cur.execute("DELETE FROM enrichment.tmdb_keywords WHERE tconst=%s AND keyword='zzkeyword'", (FULL,))
             cur.execute("DELETE FROM enrichment.tmdb_detail WHERE tconst=%s", (FULL,))
             pg_conn.commit()
+
+
+# ---------------------------------------------------------------------------------------------
+# Read-only ranking diagnostic
+# ---------------------------------------------------------------------------------------------
+from pilot import ranking_diagnostic as rd  # noqa: E402
+
+
+class TestShareOverflow:
+    def test_positive_reasons_exceed_the_net_whenever_anything_subtracts(self):
+        o = rd.share_overflow([0.1250, 0.1083, 0.0359, 0.0, -0.0051, -0.0791])          # the real Countess components
+        assert o["net"] == pytest.approx(0.185, abs=1e-3) and o["offset_by_negatives"]
+        assert o["positive_as_share_of_net"] == pytest.approx(1.455, abs=0.01)
+
+    def test_no_offset_when_nothing_subtracts(self):
+        o = rd.share_overflow([0.2, 0.1, 0.0])
+        assert not o["offset_by_negatives"] and o["positive_as_share_of_net"] == pytest.approx(1.0)
+
+
+@requires_pg
+class TestDiagnosticGuardAndArithmetic:
+    def test_an_anchor_that_is_not_fully_revealed_is_refused_so_an_unrevealed_review_cannot_leak(self, blind_set):
+        with pytest.raises(rd.DiagnosticError):
+            rd.Scored(blind_set, ANCHOR)                                              # SET exists but is not revealed
+        with pytest.raises(rd.DiagnosticError):
+            rd.require_revealed(blind_set, "tt0028683")                               # an anchor in no review at all
+
+    def _reveal(self, cur, pg_conn):
+        for it in br.blind_payload(cur, SET)["anchors"][0]["items"]:
+            br.save_label(cur, it["item_id"], "good_match")
+        br.reveal(cur, SET, ANCHOR)
+        pg_conn.commit()
+
+    def test_after_reveal_the_live_variant_reproduces_the_live_ranks_and_omitting_changes_n_used(self, blind_set, pg_conn):
+        cur = blind_set
+        self._reveal(cur, pg_conn)
+        sc = rd.Scored(cur, ANCHOR)
+        live = {r["tconst"]: r["rank"] for r in sc.ranking(())}
+        assert live == compare_rankings(cur, ANCHOR, top_n=50)["rank_maps"]["live_rank_all"]
+        full = {r["tconst"]: r["n_used"] for r in sc.ranking(())}
+        less = {r["tconst"]: r["n_used"] for r in sc.ranking(("combined_text_embedding",))}
+        assert all(less[t] <= full[t] for t in less) and any(less[t] < full[t] for t in less)
+
+    def test_the_component_breakdown_adds_up_and_the_reveal_carries_it(self, blind_set, pg_conn):
+        cur = blind_set
+        self._reveal(cur, pg_conn)
+        sc = rd.Scored(cur, ANCHOR)
+        b = rd.component_breakdown(cur, sc, FULL)
+        assert b["sum_positive"] + b["sum_negative"] == pytest.approx(b["net_score"], abs=2e-4) and b["net_score"] == pytest.approx(b["score"], abs=2e-4)
+        revealed = br.reveal(cur, SET, ANCHOR)                                         # idempotent re-read
+        item = next(i for i in revealed["items"] if i["candidate"]["tconst"] == FULL)
+        assert item["live_breakdown"]["score"] == pytest.approx(b["score"], abs=1e-3)
+        assert set(item["live_breakdown"]) == {"score", "sum_positive", "sum_negative", "negatives"}
+
+
+@requires_pg
+class TestDocumentedConnections:
+    def test_connected_vs_no_documented_connection_vs_insufficient_metadata(self, blind_set, pg_conn):
+        cur = blind_set
+        TestDiagnosticGuardAndArithmetic()._reveal(cur, pg_conn)
+        cur.execute("INSERT INTO enrichment.tmdb_keywords (tconst, keyword) VALUES (%s, 'satire'), (%s, 'plain drama')", (FULL, NO_KEYWORDS))
+        cur.execute("INSERT INTO enrichment.wikidata_genres (tconst, genre_qid, genre_label) VALUES (%s, 'Q1', 'drama film'), (%s, 'Q2', 'satirical film')",
+                    (NO_KEYWORDS, FULL))
+        pg_conn.commit()
+        try:
+            sc = rd.Scored(cur, ANCHOR)
+            res = rd.horror_comedy_connections(cur, sc, {})
+            by = {e["tconst"]: kind for kind, lst in res.items() for e in lst}
+            assert by[FULL] == "connected"                                             # TMDB keyword + Wikidata genre both say satire
+            fam = next(e for e in res["connected"] if e["tconst"] == FULL)["connections"]
+            assert ("satire / parody", "TMDB keyword: satire") in fam and ("satire / parody", "Wikidata genre: satirical film") in fam
+            assert by[NO_KEYWORDS] == "no_documented_connection"                       # has keywords + genres, none match
+            assert by[GENRES_ONLY] == "insufficient_metadata"                          # no keywords, no Wikidata: cannot tell
+            assert "TMDB keywords" in next(e for e in res["insufficient_metadata"] if e["tconst"] == GENRES_ONLY)["missing"]
+        finally:
+            pg_conn.rollback()
+            cur.execute("DELETE FROM enrichment.tmdb_keywords WHERE tconst = ANY(%s)", ([FULL, NO_KEYWORDS],))
+            cur.execute("DELETE FROM enrichment.wikidata_genres WHERE tconst = ANY(%s)", ([FULL, NO_KEYWORDS],))
+            pg_conn.commit()

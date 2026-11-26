@@ -1457,6 +1457,16 @@ function renderTopReasons(r) {
   } else if (!content.length) {
     html += `<div class="meta"><strong>No content-based reason</strong> (genre, theme, keywords, plot text) contributed for this pair -- the match rests on the signals above.</div>`;
   }
+  // The shares are shares of the NET score. When a component subtracts (e.g. a film whose runtime/format is
+  // unlike the anchor's), the positive reasons add up to more than 100% -- say so instead of leaving a puzzle.
+  const comps = r.component_breakdown || [];
+  const posSum = comps.filter(c => c.contribution > 0).reduce((a, c) => a + c.contribution, 0);
+  const negs = comps.filter(c => c.contribution < -0.0005);
+  if (negs.length && total > 0 && posSum / total > 1.01) {
+    html += `<div class="meta offset-note">These shares are of the <strong>net</strong> score, so together they can exceed 100%: `
+      + negs.map(c => `${escHtml(c.label)} subtracts ${Math.round(100 * Math.abs(c.contribution) / total)}%`).join('; ')
+      + ` (its similarity to the anchor is below zero), which offsets part of what the reasons above add.</div>`;
+  }
   return html + `<div class="meta">${r.n_components_used} of ${(r.component_breakdown || []).length} components had data for this pair.</div></div>`;
 }
 
@@ -2597,11 +2607,17 @@ async function brShowReveal(anchor) {
     const live = s.live_rank_all
       ? `Live ranking: #${s.live_rank_all} of the eligible films (score ${s.live_score.toFixed(2)}, ${s.live_components_used} components); ${(s.live_reasons || []).map(l => `${escHtml(l.label)} (${Math.round(100 * l.share)}%)`).join('; ') || 'no single dominant reason'}.`
       : 'Live ranking: not in the live top five.';
+    const shareSum = (s.live_reasons || []).reduce((a, l) => a + l.share, 0);
+    const lb = x.live_breakdown;
+    const offset = (lb && shareSum > 1.005 && (lb.negatives || []).length)
+      ? `<div class="meta">These shares are of the <strong>net</strong> score (${lb.score.toFixed(3)}) and add to ${Math.round(100 * shareSum)}% because `
+        + lb.negatives.map(n => `${escHtml(n.label)} subtracts ${Math.abs(n.contribution).toFixed(3)}`).join(' and ')
+        + ` (positives add to ${lb.sum_positive.toFixed(3)}); that is offsetting, not an error.</div>` : '';
     const content = s.qualifies
       ? `Content-focused ranking: #${s.content_rank_among_qualifying} among films with enough evidence (score ${s.content_score === null ? '--' : s.content_score.toFixed(2)} from ${s.content_families_used} of 4 families).`
       : `Content-focused ranking: not eligible -- ${escHtml(s.fails_rule_because || 'fails the minimum evidence rule')}.`;
     el.innerHTML = `<div class="obs-item" style="margin-top:6px"><strong>Surfaced by: ${escHtml(x.surfaced_by_text)}</strong> -- you marked it <strong>${escHtml(x.label_text)}</strong>`
-      + `<div class="meta">${live}</div><div class="meta">${content}</div>`
+      + `<div class="meta">${live}</div>${offset}<div class="meta">${content}</div>`
       + `<div class="meta">Content evidence: plot ${brFmtSignal(s.signal_values.plot)}; IMDb genres ${brFmtSignal(s.genre_by_source.imdb)}; TMDB/Wikidata genres ${brFmtSignal(s.genre_by_source.tmdb_wikidata)}; keywords ${brFmtSignal(s.signal_values.keywords)}; themes ${brFmtSignal(s.signal_values.themes)}.</div></div>`;
   }
 }
