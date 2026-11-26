@@ -4908,3 +4908,21 @@ frozen sets, marks and ranking logic are untouched):
 - Test stability: the browser suite's fixture titles all tie at the same score, so which fall inside a small top-N varies by
   run; the shared page fixture now shows all (`REC_TOP_N = 50`). On **real** data the live results are identical under
   different hash seeds (no top-10 ties), so the live ranking is unaffected.
+
+### 25.5 "When I click, nothing happens" (2026-11-25)
+
+Louise reported the symptom again without naming a button. Checked first: pilot up, API 200, her most recent mark had saved
+(`POST …/label 200`). A real-click census of every read-only control on the real page found **no dead button** (the only
+non-responding clicks were an already-selected radio and the Expand/Collapse buttons, which are hidden until results exist);
+no script errors; no syntax newer than Safari 14/15. What the page *did* lack was any signal when something is slow or fails:
+real endpoints take up to 3.6 s (shortlist) and ~1.2 s (a recommendation set); 6 at once ≈ 5.5 s; errors in click handlers only
+reached the console. Added, so a click can never be silently "nothing":
+- instant press feedback (`:active`, focus outline, busy cursor);
+- a "Working… / Still working (Ns) on /api/… — the server is busy; the page is not frozen" note for any slow request;
+- a red bar for any uncaught script error or rejected promise ("Something went wrong, so a click may have done nothing"),
+  with **Copy details** (page, browser, recent errors) and Dismiss; deliberate request cancellations are not errors;
+- superseded recommendation runs now cancel their in-flight request (measured on real data: no meaningful speed change, ≈4 s
+  either way — a robustness gain only, not the cure);
+- the shortlist query builds its candidate pool once instead of twice.
+Not found and not claimed fixed: the original cause. If it recurs, the bar/note will say why, or — if neither appears — the
+exact button, browser and page position are what's needed. Tests: `TestNeverSilent`.

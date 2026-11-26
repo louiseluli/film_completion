@@ -100,7 +100,7 @@ def build_candidate_pool(cur, build_id: str, media: str = FILMS) -> list[dict]:
     return pool
 
 
-def select_shortlist(cur, build_id: str, n: int = 12, n_preselect: int = 6, media: str = FILMS) -> dict:
+def select_shortlist(cur, build_id: str, n: int = 12, n_preselect: int = 6, media: str = FILMS, pool: list[dict] | None = None) -> dict:
     """Greedy round-robin diversity pick across decade, primary genre,
     director, and coverage level -- deterministic (sorted by tconst
     within each bucket), so the same inputs always produce the same
@@ -110,7 +110,8 @@ def select_shortlist(cur, build_id: str, n: int = 12, n_preselect: int = 6, medi
     list in selection order -- not a top-rated or most-similar
     subset -- precisely so the preselection carries no implied
     endorsement."""
-    pool = build_candidate_pool(cur, build_id, media)
+    if pool is None:
+        pool = build_candidate_pool(cur, build_id, media)
     pool_by_tconst = {p["tconst"]: p for p in pool}
 
     # Decade is the OUTER round-robin key, genre/coverage only break
@@ -256,7 +257,7 @@ def build_review_shortlist(cur, build_id: str, n: int = 12, media: str = FILMS) 
             "preselection_method": "no preselection in the TV view -- pick up to six TV titles as anchors",
         }
 
-    base = select_shortlist(cur, build_id, n=n, n_preselect=0, media=media)
+    base = select_shortlist(cur, build_id, n=n, n_preselect=0, media=media, pool=pool)
     review = pick_review_anchors(pool, lower_coverage_tconst=LOWER_COVERAGE_REVIEW_FILM)
     review_tconsts = [p["tconst"] for p in review]
 

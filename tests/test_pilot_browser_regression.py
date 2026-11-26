@@ -1440,3 +1440,64 @@ class TestFindAndLoadMoreByPointerAndKeyboard:
             assert total < 0.01, f"layout shifted after load (CLS {total})"       # was 0.014: the media-count line filled in late
         finally:
             pg.close()
+
+
+@requires_browser
+class TestNeverSilent:
+    """'When I click, nothing happens' must always have a visible reason: slow, failed, or superseded."""
+
+    def test_an_uncaught_script_error_or_rejected_promise_shows_a_visible_bar_with_details(self, page):
+        assert page.locator("#error-bar").is_hidden()
+        page.evaluate("setTimeout(() => { throw new Error('qa script boom') }, 0)")
+        page.wait_for_selector("#error-bar", state="visible")
+        bar = page.inner_text("#error-bar")
+        assert "a click may have done nothing" in bar and "qa script boom" in bar
+        assert "Copy details" in bar and "Dismiss" in bar and "Browser:" in bar and "Page:" in bar
+        page.click("#error-dismiss")
+        assert page.locator("#error-bar").is_hidden()
+        page.evaluate("setTimeout(() => { Promise.reject(new Error('qa rejected promise')) }, 0)")
+        page.wait_for_function("document.querySelector('#error-bar').innerText.includes('qa rejected promise')")
+        # a request cancelled on purpose is NOT an error
+        page.click("#error-dismiss")
+        page.evaluate("setTimeout(() => { Promise.reject(new DOMException('cancelled', 'AbortError')) }, 0)")
+        page.wait_for_timeout(400)
+        assert page.locator("#error-bar").is_hidden()
+
+    def test_a_slow_request_shows_a_working_note_that_names_it_and_then_goes_away(self, page):
+        held = []
+        page.route("**/api/search/titles*", lambda route: held.append(route))     # hold the request: the server is "slow"
+        page.fill("#find-film-input", "Fixture")
+        page.click("#find-film-btn")
+        page.wait_for_function("document.querySelector('#busy-pill').style.display === 'block'", timeout=3000)
+        assert "Working" in page.inner_text("#busy-pill")
+        page.wait_for_function("document.querySelector('#busy-pill').innerText.includes('Still working')", timeout=9000)
+        assert "/api/search/titles" in page.inner_text("#busy-pill") and "not frozen" in page.inner_text("#busy-pill")
+        held[0].continue_()                                                          # the server finally answers
+        page.wait_for_selector("#find-film-results .result-row", timeout=8000)
+        page.wait_for_function("document.querySelector('#busy-pill').style.display === 'none'", timeout=3000)
+
+    def test_superseded_recommendation_runs_are_cancelled_so_the_latest_click_wins(self, page):
+        failed, held = [], []
+        page.on("requestfailed", lambda r: failed.append(r.url) if "/api/recommendations/" in r.url else None)
+        page.route("**/api/recommendations/*", lambda route: held.append(route))    # every recommendation request hangs
+        for cb in page.query_selector_all("#shortlist input[type=checkbox]"):
+            if cb.is_checked():
+                cb.click()
+        page.locator("#shortlist .card").nth(0).locator("input[type=checkbox]").check()
+        page.click("#show-recs")
+        page.wait_for_timeout(400)
+        page.click('input[name="pool-status"][value="watched"]')
+        page.wait_for_timeout(400)
+        page.click('input[name="pool-status"][value="all"]')
+        page.wait_for_timeout(600)
+        assert len(failed) >= 2                                                      # the two superseded runs were cancelled on the wire
+        for route in held[-1:]:                                                     # only the latest run's request is still wanted
+            try:
+                route.continue_()
+            except Exception:
+                pass
+        page.wait_for_function("document.querySelector('#anchors').innerText.includes('Pool: all')", timeout=15000)
+        text = page.inner_text("#anchors")
+        assert "Pool: watched" not in text and "Pool: unwatched" not in text
+        assert page.locator("#anchors .anchor-block").count() == 1                  # no stale duplicates
+        assert page.locator("#error-bar").is_hidden()

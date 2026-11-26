@@ -47,6 +47,15 @@
   .cinemorgue .reveal-btn { font-size: 0.72rem; padding: 3px 8px; margin-left: 6px; }
   /* room below the panels so scrolling a panel to the top of the window is always possible */
   #media-counts { min-height: 2.6em; }
+  /* instant feedback that a click registered, even when the answer takes seconds */
+  button:not(:disabled):active { transform: translateY(1px); filter: brightness(1.25); }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent2, #7aa2ff); outline-offset: 2px; }
+  button[aria-busy="true"] { opacity: 0.7; cursor: progress; }
+  #busy-pill { position: fixed; right: 14px; bottom: 14px; z-index: 50; max-width: 430px; background: #1d2540; color: #dfe6ff;
+    border: 1px solid #4a63c9; border-radius: 10px; padding: 8px 12px; font-size: 0.82rem; box-shadow: 0 4px 18px rgba(0,0,0,.5); display: none; }
+  #error-bar { position: fixed; left: 50%; transform: translateX(-50%); top: 10px; z-index: 60; width: min(760px, 94vw); background: #3a1f24; color: #ffd7dc;
+    border: 1px solid var(--bad, #ff6b6b); border-radius: 10px; padding: 10px 14px; font-size: 0.85rem; box-shadow: 0 6px 24px rgba(0,0,0,.6); display: none; }
+  #error-bar pre { white-space: pre-wrap; margin: 6px 0 0; font-size: 0.74rem; max-height: 160px; overflow: auto; }
   #standalone-films:not(:empty) { min-height: 92vh; }
   .flash-panel { outline: 2px solid var(--accent); outline-offset: 3px; transition: outline-color 1.5s; }
   .death-box { background: #26161a; border: 1px solid var(--bad); border-radius: 6px; padding: 6px 10px;
@@ -101,6 +110,8 @@
 </style>
 </head>
 <body>
+<div id="error-bar" role="alert"></div>
+<div id="busy-pill" role="status" aria-live="polite"></div>
 <h1>Film Completion -- Recommendation Pilot</h1>
 <div class="banner" id="blind-banner">
   <a href="#blind-review" style="color:var(--accent)" id="blind-banner-link">Blind ranking review 1 is ready: three anchors, mark the matches you'd actually consider -- open it</a>
@@ -306,24 +317,88 @@ function safeHref(url) {
 // makes overlapping runs (a second click, or a pool-control change,
 // before the first finishes) safe instead of racing or crashing.
 let runGeneration = 0;
+let runAbort = null;
+
+// ---- Never silent ------------------------------------------------------------------------------
+// 1) every request is tracked: if something takes more than a moment a "Working..." note names it, and
+//    after a few seconds says it is still waiting (this catalog's pages can take several seconds);
+// 2) anything that fails without being handled shows a visible red bar (with a Copy details button)
+//    instead of only writing to the browser console.
+const net = { inflight: new Map(), nextId: 0, timer: null };
+function netPillUpdate() {
+  const pill = document.getElementById('busy-pill');
+  if (!pill) return;
+  const now = performance.now();
+  const open = Array.from(net.inflight.values());
+  const slow = open.filter(r => now - r.start > 400);
+  if (!slow.length) { pill.style.display = 'none'; return; }
+  const oldest = slow.reduce((a, b) => (a.start < b.start ? a : b));
+  const secs = Math.round((now - oldest.start) / 1000);
+  const path = oldest.url.split('?')[0].replace(/^https?:\/\/[^/]+/, '');
+  pill.textContent = secs >= 4
+    ? `Still working (${secs}s) on ${path} -- the server is busy; the page is not frozen. ${open.length} request${open.length === 1 ? '' : 's'} open.`
+    : `Working... ${open.length} request${open.length === 1 ? '' : 's'} open.`;
+  pill.style.display = 'block';
+}
+function netTick() {
+  netPillUpdate();
+  if (net.inflight.size && !net.timer) net.timer = setInterval(netPillUpdate, 400);
+  if (!net.inflight.size && net.timer) { clearInterval(net.timer); net.timer = null; netPillUpdate(); }
+}
+
+window.__pilotErrors = [];
+function reportProblem(message, detail) {
+  window.__pilotErrors.push({ at: new Date().toISOString(), message, detail });
+  const bar = document.getElementById('error-bar');
+  if (!bar) return;
+  const recent = window.__pilotErrors.slice(-5).map(e => `${e.at}  ${e.message}${e.detail ? '\n    ' + e.detail : ''}`).join('\n');
+  bar.innerHTML = `<strong>Something went wrong, so a click may have done nothing.</strong> ${escHtml(message)} `
+    + `<button class="secondary" id="error-copy">Copy details</button> <button class="secondary" id="error-dismiss">Dismiss</button>`
+    + `<pre>${escHtml(recent)}\nPage: ${escHtml(location.href)}\nBrowser: ${escHtml(navigator.userAgent)}</pre>`;
+  bar.style.display = 'block';
+  document.getElementById('error-dismiss').onclick = () => { bar.style.display = 'none'; };
+  document.getElementById('error-copy').onclick = () => {
+    const text = bar.querySelector('pre').innerText;
+    if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => window.prompt('Copy these details:', text));
+    else window.prompt('Copy these details:', text);
+  };
+}
+window.addEventListener('error', (ev) => {
+  if (ev.target && ev.target !== window) return;                       // resource load errors are not script failures
+  reportProblem(ev.message || 'A script error occurred', `${ev.filename || ''}:${ev.lineno || ''}:${ev.colno || ''}`);
+});
+window.addEventListener('unhandledrejection', (ev) => {
+  const r = ev.reason;
+  if (r && r.name === 'AbortError') return;                           // a superseded request cancelled on purpose
+  reportProblem((r && r.message) || String(r), r && r.stack ? String(r.stack).split('\n').slice(0, 3).join(' | ') : '');
+});
 
 async function fetchJson(url, options) {
   // Thin wrapper every fetch in this page goes through: non-2xx and
   // non-JSON responses become a thrown Error with a readable message
   // instead of silently producing `undefined` fields that crash a
   // `.map`/`.join` deeper in a render function.
-  let res;
+  const id = ++net.nextId;
+  net.inflight.set(id, { url, start: performance.now() });
+  netTick();
   try {
-    res = await fetch(url, options);
-  } catch (e) {
-    throw new Error('Network error -- could not reach the server.');
+    let res;
+    try {
+      res = await fetch(url, options);
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw e;                       // cancelled on purpose: callers ignore it
+      throw new Error('Network error -- could not reach the server.');
+    }
+    let data = null;
+    try { data = await res.json(); } catch { /* non-JSON body, data stays null */ }
+    if (!res.ok) {
+      throw new Error((data && data.detail) ? data.detail : `Request failed (${res.status})`);
+    }
+    return data;
+  } finally {
+    net.inflight.delete(id);
+    netTick();
   }
-  let data = null;
-  try { data = await res.json(); } catch { /* non-JSON body, data stays null */ }
-  if (!res.ok) {
-    throw new Error((data && data.detail) ? data.detail : `Request failed (${res.status})`);
-  }
-  return data;
 }
 
 document.getElementById('include-unreleased-box').addEventListener('change', (e) => {
@@ -355,7 +430,7 @@ document.querySelectorAll('input[name="pool-status"]').forEach(el => {
 
 async function loadShortlist() {
   const el = document.getElementById('shortlist');
-  el.innerHTML = '<div class="loading">Loading shortlist...</div>';
+  el.innerHTML = '<div class="loading">Loading shortlist... (a few seconds on a catalog this size)</div>';
   let data;
   try {
     data = await fetchJson(`/api/shortlist?media=${state.media}`);
@@ -1418,6 +1493,7 @@ async function renderAnchor(tconst, myGen) {
   try {
     data = await fetchJson(
       `/api/recommendations/${encodeURIComponent(tconst)}?top_n=${REC_TOP_N}&status=${encodeURIComponent(state.poolStatus)}&include_unreleased=${state.includeUnreleased}&media=${state.media}`,
+      (myGen === runGeneration && runAbort) ? { signal: runAbort.signal } : undefined,
     );
   } catch (e) {
     if (stale()) return;
@@ -2020,6 +2096,9 @@ async function runRecommendations() {
   // run that started before this one as superseded and stop touching
   // the page.
   const myGen = ++runGeneration;
+  // cancel what the superseded run still has on the wire, so this click is not queued behind it
+  if (runAbort) runAbort.abort();
+  runAbort = new AbortController();
   const anchorsEl = document.getElementById('anchors');
   anchorsEl.innerHTML = '';
   if (state.selected.size === 0) {
@@ -2617,6 +2696,7 @@ async function setMedia(media) {
   if (media === state.media) return;
   state.media = media;
   ++runGeneration;                                         // abandon any in-flight recommendation run
+  if (runAbort) runAbort.abort();
   document.getElementById('anchors').innerHTML = '';       // results belong to the previous view
   document.getElementById('find-film-results').innerHTML = '';
   const view = media === 'films' ? 'Films' : 'TV';
