@@ -4,7 +4,7 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-11-26. **§26 is the CURRENT checkpoint** (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
+Last updated: 2026-11-30. **§27 is the CURRENT checkpoint** (live-vs-without-decade comparison fixed and verified; proposal only); §26 (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
 comparison, blind ranking review); §22 (pool/copy clarity, first comparison) and §21 (Films/TV view, expand-all, closed) and §20 (audit completion, identity review, review set) and §19 remain accurate where §21
 doesn't say otherwise. Sections
 §3, §4 and §9 below are frozen August snapshots and are stale wherever they
@@ -4959,3 +4959,17 @@ size). The reveal payload gained `live_breakdown` (computed fresh, read-only; fa
 ### 26.3 Not concluded
 No scoring change is recommended. The diagnostic suggests decade/language/country can prop up weak fits for some anchors and that
 metadata gaps hide the true fit of top picks; testing any blend belongs on **Review 1 (still blind)**, not tuned on these 16 marks.
+
+---
+
+## 27. Live vs. live-without-decade: variant fixed, setup verified — 2026-11-30 (CURRENT)
+
+Read-only. No scoring, feature build, review set, production row or push; Review 1 (18 items, 0 revealed) and Review 2 (16/16 revealed, 23 label rows) untouched.
+Code: `pilot/decade_comparison.py`; report: `docs/DECADE_COMPARISON_SETUP.md` (regenerate: `python -m pilot.decade_comparison`); it names no candidate film.
+
+- **Variant fixed before any new marks** (`live-minus-decade@1`, fingerprint in the report): the live equal-weight mean with only `era_vector` omitted; same pool, build, de-duplication; tie rule score-desc then tconst-asc for both runs; list length 5.
+- **Verified on the three revealed Review 2 anchors** (a guard refuses every other anchor): same frozen build (`pg_watched_v12_ddd_mood_fix_20261003`, the one the review froze), same 231 eligible films equal to `candidate_pool()`, same 231 scored candidates in both runs; the baseline reproduces the live endpoint's first 100 positions exactly (score difference 0) and all frozen review ranks; every candidate has a decade score and is scored on exactly one fewer component; no exact score ties in the first 100 of either run (the live engine's own sort would order an exact tie arbitrarily — noted).
+- **Agreement of the two rankings** (counts only): top 5 shared 2/5, 4/5, 3/5 for the three anchors — there is something to judge in each. In Review 2 the decade-only omission moved the Poor Westerns from #2/#3 to #15/#19 but also a Good film from #25 to #91 (and another Good from #39 to #16): not one-sided.
+- **Proposed future blind round** (nothing built): three new anchors chosen by a coverage rule, top 5 of each ranking, shared picks shown once, per-anchor Good/Maybe/Poor/Not sure reported separately for shared / live-only / no-decade-only picks, a 2-of-3-anchor reading rule, no pooled percentage. Needs migration 051 (`surfaced_by` currently allows only `live`/`content`) and a variant-aware set builder — not done.
+- Tests: 2,428 passed (new: variant fixed/fingerprint, tie detection, guard, baseline reproduction, only-decade-differs, no candidate named).
+

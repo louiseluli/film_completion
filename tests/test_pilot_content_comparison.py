@@ -400,3 +400,75 @@ class TestDocumentedConnections:
             cur.execute("DELETE FROM enrichment.tmdb_keywords WHERE tconst = ANY(%s)", ([FULL, NO_KEYWORDS],))
             cur.execute("DELETE FROM enrichment.wikidata_genres WHERE tconst = ANY(%s)", ([FULL, NO_KEYWORDS],))
             pg_conn.commit()
+
+
+from pilot import decade_comparison as dc  # noqa: E402
+
+
+class TestDecadeVariantIsFixed:
+    def test_the_variant_omits_exactly_the_decade_component_and_nothing_else(self):
+        assert dc.OMIT == ("era_vector",) and list(dc.OMIT) == dc.SPEC["omitted_components"]
+        assert "era_vector" in SIMILARITY_COMPONENTS and len(dc.OMIT) == 1
+        assert "no weight" in dc.SPEC["reweighting"] or "none" in dc.SPEC["reweighting"]
+
+    def test_the_declared_fingerprint_changes_if_anything_in_the_specification_changes(self):
+        base = dc.spec_fingerprint()
+        assert base == dc.spec_fingerprint()
+        dc.SPEC["list_length_per_ranking"] = 6
+        try:
+            assert dc.spec_fingerprint() != base
+        finally:
+            dc.SPEC["list_length_per_ranking"] = dc.TOP_N
+        assert dc.spec_fingerprint() == base
+
+    def test_ties_are_detected_and_a_tie_across_the_list_cut_is_flagged(self):
+        rows = [{"score": s} for s in (0.9, 0.8, 0.7, 0.6, 0.5, 0.5, 0.4)]
+        t = dc._ties(rows, 7)
+        assert t["tied_groups_in_first_7"] == 1 and t["tie_straddles_top_5_cut"] and t["tie_groups_touch_top_5"]
+        assert not dc._ties([{"score": s} for s in (0.9, 0.8, 0.7, 0.6, 0.5, 0.4)], 6)["tie_groups_touch_top_5"]
+
+
+@requires_pg
+class TestDecadeComparisonVerification:
+    def _reveal(self, cur, pg_conn):
+        for it in br.blind_payload(cur, SET)["anchors"][0]["items"]:
+            br.save_label(cur, it["item_id"], "good_match")
+        br.reveal(cur, SET, ANCHOR)
+        pg_conn.commit()
+
+    def _give_decade(self, cur, tconsts):
+        for t in tconsts:
+            cur.execute("UPDATE features.coverage_masks SET available=true WHERE build_id=%s AND tconst=%s AND component='era_vector'", (BUILD, t))
+            cur.execute("INSERT INTO features.title_vectors (build_id, tconst, component, vector) VALUES (%s,%s,'era_vector',%s)", (BUILD, t, [1.0, 0.0]))
+
+    def test_an_unrevealed_anchor_is_refused_so_review_one_cannot_leak(self, blind_set):
+        with pytest.raises(rd.DiagnosticError):
+            dc.verify_anchor(blind_set, ANCHOR)
+
+    def test_baseline_reproduces_live_and_decade_is_the_only_difference(self, blind_set, pg_conn):
+        cur = blind_set
+        self._give_decade(cur, [ANCHOR, FULL, NO_KEYWORDS])          # GENRES_ONLY keeps no decade score
+        pg_conn.commit()
+        self._reveal(cur, pg_conn)
+        v = dc.verify_anchor(cur, ANCHOR)
+        assert v["same_inputs"]["eligible_equals_candidate_pool"] and v["same_inputs"]["same_candidate_set_in_both_runs"]
+        assert v["same_inputs"]["build_is_the_one_the_review_froze"]
+        b = v["baseline_reproduces_live"]
+        assert b["same_order_as_the_live_endpoint"] and b["largest_score_difference"] < 1e-9
+        assert b["frozen_review_ranks_reproduced"] == b["frozen_review_ranks_checked"] > 0
+        d = v["only_decade_differs"]
+        assert d["candidates_with_a_decade_score"] == 2 and d["candidates_without_one"] == 1     # FULL and NO_KEYWORDS vs GENRES_ONLY
+        assert d["scored_on_exactly_one_fewer_component"] and d["unchanged_score_when_no_decade_score_exists"]
+
+    def test_the_rendered_report_names_no_candidate(self, blind_set, pg_conn):
+        cur = blind_set
+        self._give_decade(cur, [ANCHOR, FULL])
+        pg_conn.commit()
+        self._reveal(cur, pg_conn)
+        v = dc.verify_anchor(cur, ANCHOR)
+        cur.execute("SELECT primary_title FROM core.titles WHERE tconst = ANY(%s)", ([FULL, GENRES_ONLY, NO_KEYWORDS],))
+        titles = [r[0] for r in cur.fetchall()]
+        rep = {"spec": dc.SPEC, "fingerprint": dc.spec_fingerprint(), "label_rows_at_time_of_declaration": {}, "review_sets": {}, "anchors": {"Fixture anchor": v}}
+        text = dc.render_markdown(rep)
+        assert "Fixture anchor" in text and "PASS" in text
+        assert not any(t and t in text for t in titles) and not any(c in text for c in (FULL, GENRES_ONLY, NO_KEYWORDS))
