@@ -4,7 +4,7 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-11-30. **§28 is the CURRENT checkpoint** (the `live-minus-decade@1` blind round built and tested in the test database; not frozen anywhere real); §27 (variant fixed and verified); §26 (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
+Last updated: 2026-11-30. **§29 is the CURRENT checkpoint** (decade round closed unrun; 31-film audit; first decade enrichment batch in an isolated copy); §28 (the `live-minus-decade@1` blind round built and tested in the test database; not frozen anywhere real); §27 (variant fixed and verified); §26 (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
 comparison, blind ranking review); §22 (pool/copy clarity, first comparison) and §21 (Films/TV view, expand-all, closed) and §20 (audit completion, identity review, review set) and §19 remain accurate where §21
 doesn't say otherwise. Sections
 §3, §4 and §9 below are frozen August snapshots and are stale wherever they
@@ -4987,4 +4987,15 @@ Code: `pilot/decade_round.py`, migration `051_ranking_review_round.sql` (applied
 - **Read-only dry run on production data** (`python -m pilot.decade_round preview`) chose the anchors *Thir13en Ghosts* (2001), *My Favorite Wife* (1940), *The Wicker Man* (1973); all checks pass, no tie at any cutoff. Lists: 2 shared/3 live-only/3 without-decade-only; 4/1/1; 4/1/1. **Power is low**: on the last two anchors each side has one exclusive pick, so a win there needs variant Good vs live Poor exactly. Reported, anchors kept per the rule.
 - Disclosure: the first preview printed each film's group in the frozen display order (a way to infer the group from page position). The shuffle seed was changed (`order-v2`) and the preview now lists groups separately from the reviewer view, so nothing inferred from that first output carries over.
 - Tests: 2,448 passed.
+
+---
+
+## 29. Decade round closed; 31-film audit; decade enrichment batch 1 — 2026-11-30 (CURRENT)
+
+Production, both blind reviews, watch history, live scoring and the feature builds unchanged (verified before/after). Batch 13 paused. Not pushed.
+
+- **Decade round (§28): closed as tested locally, not run.** Commits and the original anchor rule kept; migration 051 stays off production; nothing frozen.
+- **31 unclassifiable films (The Stuff)** — `docs/STUFF_UNCLASSIFIED_AUDIT.md`, read-only, no names: 28 have full TMDB detail but TMDB lists no keywords, 2 have no TMDB match; 24 have Wikidata genres in the build, 6 have no Wikidata link via TMDB, 1 has an item with no genre claims. Nothing stored is missing from Postgres or the frozen build. Smallest fixes: resolve Wikidata by IMDb id (P345) for the 6; or let either specific source make a film classifiable (leaves 6).
+- **Decade enrichment batch 1** — `pipeline/postgres/decade_batch.py`, `docs/DECADE_BATCH1_CHECKPOINT.md`, `pipeline/postgres/decade_batch1/{manifest,report}.json`. Isolated Postgres copy `film_completion_v2_decade1` (pg_dump with PostgreSQL 16 tools; writes refused for any other name) + APFS clone of the acquisition SQLite in the scratchpad; both kept for inspection. Earliest non-empty feature decade = **1890s, 18 titles** (all processed); anchors = three earliest watched features (1913–14). Enrichment matched 3 to TMDB (1 usable plot); Wikidata P345 lookup found no items for the other 15. Scoreable 18/18, content-ready 0→1. **No 1890s film enters any anchor's top five** before or after; best #50. Adding films reshuffles existing top fives (pool-wide standardisation); better descriptions moved ranks both ways (thin IMDb-only data overstated two fight films' fit for one anchor). TMDB labels three silent films `en` while listing "No Language" — recorded as disputed, nothing inferred. *Miss Jerry* is a **lost film** (TMDB keyword): watchability is a missing signal. Suggested next batch (not run): the 1910s (12,944 unwatched features; the anchors' own decade).
+- Tests: `tests/test_decade_batch.py` (grouping, fixed order, short decade, isolation guard).
 

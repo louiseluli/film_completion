@@ -1,0 +1,152 @@
+{
+ "salt": "decade-enrich-1",
+ "group": "feature",
+ "decade": 1890,
+ "available_in_decade": 18,
+ "selected": 18,
+ "titles": [
+  {
+   "tconst": "tt0138724",
+   "title": "A Prociss\u00e3o da Semana Santa",
+   "year": 1899,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0138349",
+   "title": "O Carnaval em Lisboa",
+   "year": 1898,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0236940",
+   "title": "69th Regiment Passing in Review",
+   "year": 1898,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt2210499",
+   "title": "Birmingham",
+   "year": 1896,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0138568",
+   "title": "O Lan\u00e7amento ao Tejo do Cruzador 'Rainha D. Am\u00e9lia'",
+   "year": 1899,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0138342",
+   "title": "O Campo Grande",
+   "year": 1898,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0235357",
+   "title": "Dressing Paper Dolls",
+   "year": 1898,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0138759",
+   "title": "A Rua Augusta em Dia de Festa",
+   "year": 1898,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0138774",
+   "title": "Sa\u00edda dos Oper\u00e1rios do Arsenal da Marinha",
+   "year": 1898,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0229676",
+   "title": "Reproduction of the Corbett and Fitzsimmons Fight",
+   "year": 1897,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0000009",
+   "title": "Miss Jerry",
+   "year": 1894,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0138382",
+   "title": "O Cortejo da Prociss\u00e3o da Senhora da Sa\u00fade",
+   "year": 1899,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0230765",
+   "title": "Sharkey-McCoy Fight Reproduced in 10 Rounds",
+   "year": 1899,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0257347",
+   "title": "2nd Company Governor's Footguards, Conn.",
+   "year": 1899,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0230366",
+   "title": "Jeffries-Sharkey Contest",
+   "year": 1899,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0000147",
+   "title": "The Corbett-Fitzsimmons Fight",
+   "year": 1897,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0254716",
+   "title": "Professor Billy Opperman's Swimming School",
+   "year": 1899,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0246629",
+   "title": "A Football Tackle",
+   "year": 1899,
+   "title_type": "movie",
+   "status": "available_to_import"
+  }
+ ],
+ "anchors": [
+  {
+   "tconst": "tt0003565",
+   "title": "Where Is Coletti?",
+   "year": 1913
+  },
+  {
+   "tconst": "tt0004457",
+   "title": "The Patchwork Girl of Oz",
+   "year": 1914
+  },
+  {
+   "tconst": "tt0004707",
+   "title": "Tillie's Punctured Romance",
+   "year": 1914
+  }
+ ]
+}

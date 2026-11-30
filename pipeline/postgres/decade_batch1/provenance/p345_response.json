@@ -1,0 +1,15 @@
+{
+ "fetched_at": "2026-11-30T19:52:37.063804+00:00",
+ "endpoint": "https://query.wikidata.org/sparql",
+ "response": {
+  "head": {
+   "vars": [
+    "item",
+    "imdb"
+   ]
+  },
+  "results": {
+   "bindings": []
+  }
+ }
+}
