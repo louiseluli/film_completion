@@ -1526,3 +1526,90 @@ class TestNeverSilent:
         assert "Pool: watched" not in text and "Pool: unwatched" not in text
         assert page.locator("#anchors .anchor-block").count() == 1                  # no stale duplicates
         assert page.locator("#error-bar").is_hidden()
+
+
+@requires_browser
+class TestDecadeRoundUI:
+    """The live-vs-without-decade round: invisible until built, never created from the page, blind until reveal."""
+
+    BUILD = "pytest-decade-ui"
+    ANCHOR_T = "tt9000800"
+    CANDS = [f"tt90008{n:02d}" for n in range(1, 10)]          # own titles: the shared browser fixture marks most tt9000xxx as watched
+
+    @pytest.fixture
+    def decade_build(self):
+        import math
+
+        from pilot import decade_round as dr
+        from pilot.similarity import SIMILARITY_COMPONENTS
+        conn = psycopg2.connect(os.environ[TEST_DATABASE_ENV_VAR])
+        cur = conn.cursor()
+        cur.executemany("INSERT INTO core.titles (tconst, title_type, primary_title, original_title, is_adult, start_year, snapshot_id) "
+                        "VALUES (%s, 'movie', %s, %s, false, %s, 'fixture-snapshot') ON CONFLICT DO NOTHING",
+                        [(t, f"Decade Fixture {t[-3:]}", f"Decade Fixture {t[-3:]}", 1950 + i) for i, t in enumerate([self.ANCHOR_T, *self.CANDS])])
+        cur.execute("INSERT INTO features.feature_builds (build_id, status, builder_contract_id, completed_at, manifest) "
+                    "VALUES (%s, 'complete', 'decade-ui-fixture', now() + interval '6 days', '{}')", (self.BUILD,))
+        unit = lambda d: [math.cos(math.radians(d)), math.sin(math.radians(d))]
+        genre = {self.ANCHOR_T: unit(0), **{t: unit(i * 8) for i, t in enumerate(self.CANDS)}}
+        era = {self.ANCHOR_T: unit(0), **{t: unit((len(self.CANDS) - 1 - i) * 7) for i, t in enumerate(self.CANDS)}}
+        for comp in SIMILARITY_COMPONENTS:
+            for t in [self.ANCHOR_T, *self.CANDS]:
+                vec = {"imdb_genre_vector": genre, "era_vector": era}.get(comp, {}).get(t)
+                cur.execute("INSERT INTO features.coverage_masks (build_id, tconst, component, available) VALUES (%s,%s,%s,%s)", (self.BUILD, t, comp, vec is not None))
+                if vec is not None:
+                    cur.execute("INSERT INTO features.title_vectors (build_id, tconst, component, vector) VALUES (%s,%s,%s,%s)", (self.BUILD, t, comp, vec))
+        conn.commit()
+        yield conn, cur, dr
+        conn.rollback()
+        cur.execute("DELETE FROM personal.ranking_review_labels WHERE item_id IN (SELECT item_id FROM personal.ranking_review_items WHERE review_set=%s)", (dr.ROUND_SET,))
+        cur.execute("DELETE FROM personal.ranking_review_items WHERE review_set=%s", (dr.ROUND_SET,))
+        cur.execute("DELETE FROM personal.ranking_review_rounds WHERE review_set=%s", (dr.ROUND_SET,))
+        cur.execute("DELETE FROM features.title_vectors WHERE build_id=%s", (self.BUILD,))
+        cur.execute("DELETE FROM features.coverage_masks WHERE build_id=%s", (self.BUILD,))
+        cur.execute("DELETE FROM features.feature_builds WHERE build_id=%s", (self.BUILD,))
+        cur.execute("DELETE FROM core.titles WHERE tconst = ANY(%s)", ([self.ANCHOR_T, *self.CANDS],))
+        conn.commit()
+        conn.close()
+
+    def test_the_round_is_hidden_until_built_is_never_created_by_the_page_and_stays_blind_until_reveal(self, page, decade_build):
+        conn, cur, dr = decade_build
+        # not built: no button, no banner; opening the link does not create anything
+        assert page.locator("#blind-start-btn-3").is_hidden() and page.locator("#blind-banner-3").is_hidden()
+        page.evaluate("startBlindReview({review_set: 'decade-2026-11'})")
+        page.wait_for_function("document.querySelector('#blind-review-body').innerText.includes('has not been built')")
+        cur.execute("SELECT count(*) FROM personal.ranking_review_items WHERE review_set=%s", (dr.ROUND_SET,))
+        conn.commit()
+        assert cur.fetchone()[0] == 0
+
+        assert dr.build_round(cur, dr.ROUND_SET, [self.ANCHOR_T], check_watched=False)
+        conn.commit()
+        page.reload(wait_until="networkidle")
+        page.wait_for_function("document.querySelector('#blind-start-btn-3').style.display !== 'none'")
+        assert page.locator("#blind-banner-3").is_visible()
+        page.click("#blind-start-btn-3")
+        page.wait_for_selector("#blind-review-body .br-item")
+        assert "Showing Round 3" in page.inner_text("#blind-which")
+        before = page.inner_text("#blind-review-body")
+        for leaked in ("Surfaced by", "ranking only", "both rankings", "Live ranking:", "Without decade:", "rank #", "score", "live-minus-decade"):
+            assert leaked not in before, leaked
+        n = page.locator(".br-item").count()
+        assert 5 <= n <= 10                                            # shared picks are shown once, never twice
+        titles = page.locator(".br-item .rec-head strong").all_inner_texts()
+        assert len(titles) == len(set(titles))
+        assert page.locator(".br-reveal-btn").is_disabled()
+
+        for i in range(n):
+            page.locator(".br-item").nth(i).get_by_role("button", name="Maybe").click()
+            page.wait_for_function("(k) => document.querySelector('.br-progress').innerText.startsWith(k + ' of')", arg=i + 1)
+        assert page.locator(".br-reveal-btn").is_enabled()
+        page.click(".br-reveal-btn")
+        page.wait_for_function("document.querySelector('#blind-review-body').innerText.includes('marks locked') "
+                               "&& document.querySelectorAll('#blind-review-body .br-reveal .obs-item').length === %d" % n)
+        page.wait_for_function("document.querySelector('#br-outcomes') && document.querySelector('#br-outcomes').innerText.includes('Picked by')")
+        revealed = page.inner_text("#blind-review-body")
+        assert "Surfaced by:" in revealed and "Live ranking:" in revealed and "Without decade:" in revealed
+        assert "Decade similarity to the anchor" in revealed
+        assert "no round verdict yet" in revealed                     # one anchor of three: the rule is not applied early
+        assert "never a scoring change" in revealed
+        assert page.locator("button.br-label:not([disabled])").count() == 0
+        assert page.page_errors == []

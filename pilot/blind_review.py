@@ -81,6 +81,9 @@ def ensure_set(cur, review_set: str = REVIEW_SET_ID, anchors: tuple[str, ...] | 
     cur.execute("SELECT count(*) FROM personal.ranking_review_items WHERE review_set=%s", (review_set,))
     if cur.fetchone()[0]:
         return False
+    from pilot.decade_round import ROUND_SET
+    if review_set == ROUND_SET:
+        return False             # the decade round is frozen only by an explicit build (decade_round.build_round), never by a page click
     anchors = tuple(anchors or SET_ANCHORS.get(review_set, DEFAULT_ANCHORS))
     verify_anchors(cur, anchors)
     for anchor in anchors:
@@ -242,16 +245,26 @@ def reveal(cur, review_set: str, anchor: str) -> dict:
     for item_id, cand, surfaced, snapshot, _ in items:
         out.append({"live_breakdown": breakdowns.get(cand),
             "item_id": item_id, "candidate": _title_card(cur, cand), "surfaced_by": surfaced,
-            "surfaced_by_text": "both rankings" if len(surfaced) == 2 else ("live ranking only" if surfaced == ["live"] else "content-focused ranking only"),
+            "surfaced_by_text": _surfaced_text(surfaced),
             "label": labels[item_id]["label"], "label_text": LABEL_TEXT[labels[item_id]["label"]], "snapshot": snapshot,
         })
     return {"anchor": _title_card(cur, anchor), "items": out}
+
+
+def _surfaced_text(surfaced: list[str]) -> str:
+    if len(surfaced) == 2:
+        return "both rankings"
+    return {"live": "live ranking only", "content": "content-focused ranking only",
+            "no_decade": "the ranking without decade only"}.get(surfaced[0], surfaced[0])
 
 
 def outcomes(cur, review_set: str = REVIEW_SET_ID) -> dict:
     """Labels grouped by which ranking surfaced each title -- revealed anchors only. 'Not sure' is kept
     but excluded from the good-match rate. No scoring recommendation is made here: with few labels any
     difference is a hint, not a result, and the numbers say how many there are."""
+    from pilot.decade_round import ROUND_SET, round_outcomes
+    if review_set == ROUND_SET:
+        return round_outcomes(cur, review_set)
     cur.execute(
         "SELECT i.item_id, i.anchor_tconst, i.surfaced_by FROM personal.ranking_review_items i "
         "WHERE i.review_set=%s AND i.revealed_at IS NOT NULL", (review_set,),

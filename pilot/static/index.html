@@ -119,6 +119,9 @@
 <div class="banner" id="blind-banner-2">
   <a href="#blind-review-2" style="color:var(--accent)" id="blind-banner-link-2">New: blind ranking review 2 (In a Lonely Place, Maskerade, The Stuff) -- open it</a>
 </div>
+<div class="banner" id="blind-banner-3" style="display:none">
+  <a href="#blind-review-3" style="color:var(--accent)" id="blind-banner-link-3">Blind round 3 (live ranking vs the same ranking without decade) is ready -- open it</a>
+</div>
 <div class="banner" id="identity-banner" style="display:none">
   <a href="#identity-queue" id="identity-banner-link" style="color:var(--accent)"></a>
 </div>
@@ -139,11 +142,12 @@
 </div>
 
 <div class="section" id="blind-review">
-  <span id="blind-review-2"></span>
+  <span id="blind-review-2"></span><span id="blind-review-3"></span>
   <h2>Blind ranking review</h2>
   <div class="pool-note">Two short reviews, each for three anchors: <strong>Review 1</strong> (<em>Camille</em>, <em>Night Creatures</em>, <em>Another Round</em>) and <strong>Review 2</strong> (<em>In a Lonely Place</em>, <em>Maskerade</em> -- the 1934 film listed on IMDb as <em>Masquerade in Vienna</em> -- and <em>The Stuff</em>). They are separate: marks in one never touch the other. Each anchor shows a shuffled mix of films that two different rankings put forward -- the live ranking and a content-focused one -- <strong>without saying which is which</strong>. Mark each film <strong>Good match / Maybe / Poor match / Not sure</strong> for that anchor. When every film of an anchor is marked, you can reveal the reasons and which ranking surfaced each; after that its marks are locked. Your marks are saved as you go and are only used to decide whether a scoring change is worth proposing -- nothing is changed automatically.</div>
   <button class="secondary" id="blind-start-btn">Start / continue Review 1</button>
   <button class="secondary" id="blind-start-btn-2">Start / continue Review 2</button>
+  <button class="secondary" id="blind-start-btn-3" style="display:none">Start / continue Round 3 (decade comparison)</button>
   <div class="meta" id="blind-which" style="margin-top:6px"></div>
   <div id="blind-review-body" style="margin-top:10px"></div>
 </div>
@@ -2516,6 +2520,7 @@ document.getElementById('identity-queue-results').addEventListener('click', (ev)
 // reasons through the reveal endpoint, after every title of an anchor is marked.
 const BR = { opts: {}, data: null, reveals: {}, outcomes: null };
 const BLIND_SET_2 = 'blind-2026-11-b';
+const BLIND_SET_3 = 'decade-2026-11';
 
 function brQs() { return BR.opts.review_set ? `?review_set=${encodeURIComponent(BR.opts.review_set)}` : ''; }
 
@@ -2523,7 +2528,7 @@ async function startBlindReview(opts) {
   BR.opts = opts || {};
   BR.reveals = {};                                   // never carry one review's reveals into another
   const which = document.getElementById('blind-which');
-  if (which) which.textContent = BR.opts.review_set === BLIND_SET_2 ? 'Showing Review 2.' : (BR.opts.review_set ? 'Showing a custom review set.' : 'Showing Review 1.');
+  if (which) which.textContent = BR.opts.review_set === BLIND_SET_3 ? 'Showing Round 3 (live ranking vs the same ranking without decade).' : BR.opts.review_set === BLIND_SET_2 ? 'Showing Review 2.' : (BR.opts.review_set ? 'Showing a custom review set.' : 'Showing Review 1.');
   const body = document.getElementById('blind-review-body');
   body.innerHTML = '<div class="loading">Preparing the review...</div>';
   try {
@@ -2568,7 +2573,10 @@ function brItemHtml(it, labels) {
 async function renderBlindReview() {
   const body = document.getElementById('blind-review-body');
   const d = BR.data;
-  if (!d || !d.started) { body.innerHTML = ''; return; }
+  if (!d || !d.started) {
+    body.innerHTML = BR.opts.review_set === BLIND_SET_3 ? '<div class="obs-item">Round 3 has not been built in this database. It is created only by an explicit build step, never by opening this page.</div>' : '';
+    return;
+  }
   const guide = `<div class="obs-item br-guide"><strong>How to mark these</strong> -- you do not need to know the films.<ul style="margin:4px 0 0 18px;padding:0">`
     + `<li><strong>Good match</strong>: from what you can see, I would put it on my list because I liked the anchor.</li>`
     + `<li><strong>Maybe</strong>: it could work, but something about it puts me off or I am unsure it fits.</li>`
@@ -2604,6 +2612,14 @@ async function brShowReveal(anchor) {
   for (const x of r.items) {
     const s = x.snapshot, el = document.getElementById(`br-reveal-${x.item_id}`);
     if (!el) continue;
+    if (s.variant) {                                   // the decade round: live vs the same ranking without decade
+      const fmt = (rank, score, n, reasons) => `#${rank} of the eligible films (score ${score.toFixed(2)}, ${n} components); ${(reasons || []).map(l => `${escHtml(l.label)} (${Math.round(100 * l.share)}%)`).join('; ') || 'no single dominant reason'}`;
+      el.innerHTML = `<div class="obs-item" style="margin-top:6px"><strong>Surfaced by: ${escHtml(x.surfaced_by_text)}</strong> -- you marked it <strong>${escHtml(x.label_text)}</strong>`
+        + `<div class="meta">Live ranking: ${fmt(s.live_rank, s.live_score, s.live_components_used, s.live_reasons)}.</div>`
+        + `<div class="meta">Without decade: ${fmt(s.variant_rank, s.variant_score, s.variant_components_used, s.variant_reasons)}.</div>`
+        + `<div class="meta">Decade similarity to the anchor: ${s.decade_similarity === null ? '<em>missing</em>' : s.decade_similarity.toFixed(2)}.</div></div>`;
+      continue;
+    }
     const live = s.live_rank_all
       ? `Live ranking: #${s.live_rank_all} of the eligible films (score ${s.live_score.toFixed(2)}, ${s.live_components_used} components); ${(s.live_reasons || []).map(l => `${escHtml(l.label)} (${Math.round(100 * l.share)}%)`).join('; ') || 'no single dominant reason'}.`
       : 'Live ranking: not in the live top five.';
@@ -2622,10 +2638,27 @@ async function brShowReveal(anchor) {
   }
 }
 
+function brRoundOutcomesHtml(o) {
+  const names = {shared: 'Shared picks (shown once)', live_only: 'Live ranking only', variant_only: 'Without-decade ranking only'};
+  const rows = (g) => `<td>${g.good_match}</td><td>${g.maybe}</td><td>${g.poor_match}</td><td>${g.not_sure}</td>`;
+  const anchors = Object.entries(o.by_anchor).filter(([, a]) => a.revealed).map(([t, a]) => {
+    const title = (BR.data.anchors.find(x => x.anchor.tconst === t) || {anchor: {primary_title: t}}).anchor.primary_title;
+    const v = a.verdict, text = {variant_wins: 'the version without decade wins this anchor', live_wins: 'the live ranking wins this anchor',
+      no_winner: 'no winner (needs more Good and fewer Poor among exclusive picks)', no_difference_to_judge: 'the two lists were identical -- nothing to judge'}[v.result];
+    return `<h4 style="margin:10px 0 2px">${escHtml(title)}</h4><table class="contrib"><tr><th>Picked by</th><th>Good</th><th>Maybe</th><th>Poor</th><th>Not sure</th></tr>`
+      + Object.keys(names).map(k => `<tr><td>${names[k]}</td>${rows(a.groups[k])}</tr>`).join('') + `</table>`
+      + `<div class="meta">${escHtml(text)}${v.fragile ? ' -- <strong>fragile</strong>: Not sure marks could erase this advantage' : ''}.</div>`;
+  }).join('');
+  return `<h3 style="margin-top:12px">What you marked, by which ranking picked it</h3>` + anchors
+    + `<div class="obs-item" style="margin-top:10px"><strong>${escHtml(o.round_verdict.text)}</strong> ${escHtml(o.round_verdict.consequence)}</div>`
+    + `<div class="meta">${escHtml(o.caution)} Good, Maybe, Poor and Not sure are kept separate; there is no pooled score.</div>`;
+}
+
 async function brShowOutcomes() {
   const el = document.getElementById('br-outcomes');
   if (!el || !BR.data.anchors.some(a => a.revealed)) { if (el) el.innerHTML = ''; return; }
   try { BR.outcomes = await fetchJson('/api/review/blind/outcomes' + brQs()); } catch (e) { el.innerHTML = ''; return; }
+  if (BR.outcomes.round) { el.innerHTML = brRoundOutcomesHtml(BR.outcomes); return; }
   const g = BR.outcomes.by_surfacing_ranking, names = {live_only: 'Live ranking only', content_only: 'Content-focused only', both: 'Both'};
   const rate = (x) => x.good_match_rate_excluding_not_sure === null ? '--' : Math.round(100 * x.good_match_rate_excluding_not_sure) + '%';
   el.innerHTML = `<h3 style="margin-top:12px">What you marked, by the ranking that surfaced it</h3>`
@@ -2665,9 +2698,15 @@ async function brShowRevealFor(anchor) {
 
 document.getElementById('blind-start-btn').addEventListener('click', () => startBlindReview({}));
 document.getElementById('blind-start-btn-2').addEventListener('click', () => startBlindReview({ review_set: BLIND_SET_2 }));
+document.getElementById('blind-start-btn-3').addEventListener('click', () => startBlindReview({ review_set: BLIND_SET_3 }));
+// Round 3 is shown only where it has been built (it is never created from the page).
+fetchJson('/api/review/blind?review_set=' + BLIND_SET_3).then(d => {
+  if (d && d.started) { document.getElementById('blind-start-btn-3').style.display = ''; document.getElementById('blind-banner-3').style.display = ''; }
+}).catch(() => {});
 function blindFromHash() {
   if (location.hash === '#blind-review') startBlindReview({});
   else if (location.hash === '#blind-review-2') startBlindReview({ review_set: BLIND_SET_2 });
+  else if (location.hash === '#blind-review-3') startBlindReview({ review_set: BLIND_SET_3 });
 }
 blindFromHash();
 window.addEventListener('hashchange', blindFromHash);

@@ -4,7 +4,7 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-11-30. **§27 is the CURRENT checkpoint** (live-vs-without-decade comparison fixed and verified; proposal only); §26 (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
+Last updated: 2026-11-30. **§28 is the CURRENT checkpoint** (the `live-minus-decade@1` blind round built and tested in the test database; not frozen anywhere real); §27 (variant fixed and verified); §26 (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
 comparison, blind ranking review); §22 (pool/copy clarity, first comparison) and §21 (Films/TV view, expand-all, closed) and §20 (audit completion, identity review, review set) and §19 remain accurate where §21
 doesn't say otherwise. Sections
 §3, §4 and §9 below are frozen August snapshots and are stale wherever they
@@ -4972,4 +4972,19 @@ Code: `pilot/decade_comparison.py`; report: `docs/DECADE_COMPARISON_SETUP.md` (r
 - **Agreement of the two rankings** (counts only): top 5 shared 2/5, 4/5, 3/5 for the three anchors — there is something to judge in each. In Review 2 the decade-only omission moved the Poor Westerns from #2/#3 to #15/#19 but also a Good film from #25 to #91 (and another Good from #39 to #16): not one-sided.
 - **Proposed future blind round** (nothing built): three new anchors chosen by a coverage rule, top 5 of each ranking, shared picks shown once, per-anchor Good/Maybe/Poor/Not sure reported separately for shared / live-only / no-decade-only picks, a 2-of-3-anchor reading rule, no pooled percentage. Needs migration 051 (`surfaced_by` currently allows only `live`/`content`) and a variant-aware set builder — not done.
 - Tests: 2,428 passed (new: variant fixed/fingerprint, tie detection, guard, baseline reproduction, only-decade-differs, no candidate named).
+
+---
+
+## 28. The `live-minus-decade@1` blind round — built and tested locally — 2026-11-30 (CURRENT)
+
+Test database only. **The real round has not been frozen anywhere** (no production write; Review 1 18 items / 0 revealed, Review 2 16/16 revealed, 23 labels, identity ledger 264 — all unchanged). Live scoring and the feature build untouched. Not pushed.
+Code: `pilot/decade_round.py`, migration `051_ranking_review_round.sql` (applied to `film_completion_v2_test` only; production lacks `personal.ranking_review_rounds`), UI hooks in `pilot/static/index.html`, tests `tests/test_pilot_decade_round.py` + `TestDecadeRoundUI`. Preview: `docs/DECADE_ROUND_PREVIEW.md` (candidate names hidden).
+
+- **Rules fixed before any scoring code** (commit `5b4ab3c`): anchor rule `decade-anchor-rule@1` (watched films, not an anchor of any existing set, decade vector + ≥10 of 11 scored components stored, order by sha256(`decade-2026-11:`+tconst), take 3; never replaced because the lists overlap) and reading rule `decade-reading-rule@1` (variant wins an anchor only with MORE Good and FEWER Poor among **exclusive** picks; ≥2 of 3 anchors for "shows promise"; Maybe and Not sure kept separate; a win is **fragile** if the loser's Not sure counted as Good and the winner's as Poor would erase it; even a promising round earns another test, never a scoring change; no pooled score).
+- **Pinned at freeze** (`personal.ranking_review_rounds`): variant fingerprint, rules fingerprint, exact build id, eligible count + sha256 of the sorted eligible ids, anchors, both rules, per-anchor verification (counts only, no candidate ids).
+- **Verification before anything is frozen** (a failure raises and writes nothing): baseline top five and first ten equal the live endpoint; only `era_vector` omitted (one fewer component where it exists, identical score where it does not); same candidates in both runs; pinned inputs equal what was scored; a tie at the cutoff is reported (a baseline that then differs from the endpoint blocks the freeze).
+- **Reviewer-facing**: shared picks shown once; shuffled; payload carries no rank, score, reason, group or surfacing ranking (tests); reveal shows both ranks/reasons and decade similarity; marks lock after reveal. The page can show the round only if it exists (button/banner hidden otherwise) and **can never create it** (`ensure_set` returns False for this set; creation is `python -m pilot.decade_round build --apply`, which refuses non-`*_test` databases).
+- **Read-only dry run on production data** (`python -m pilot.decade_round preview`) chose the anchors *Thir13en Ghosts* (2001), *My Favorite Wife* (1940), *The Wicker Man* (1973); all checks pass, no tie at any cutoff. Lists: 2 shared/3 live-only/3 without-decade-only; 4/1/1; 4/1/1. **Power is low**: on the last two anchors each side has one exclusive pick, so a win there needs variant Good vs live Poor exactly. Reported, anchors kept per the rule.
+- Disclosure: the first preview printed each film's group in the frozen display order (a way to infer the group from page position). The shuffle seed was changed (`order-v2`) and the preview now lists groups separately from the reviewer view, so nothing inferred from that first output carries over.
+- Tests: 2,448 passed.
 
