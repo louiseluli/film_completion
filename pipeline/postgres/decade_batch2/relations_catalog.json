@@ -1,9 +1,47 @@
 {
- "note": "Relationship facts from film catalogs, used only where Wikidata has no statement. Each carries its source.",
+ "note": "Relationship facts from film catalogs, used only where Wikidata has no statement; qualified readings of raw Wikidata claims (the raw claim is kept and shown); and documented non-relationships (same title, different film). Each carries its source.",
  "facts": [
-  {"tconst": "tt0004099", "kind": "fictional_universe", "target_qid": "Q15912693", "target_label": "Land of Oz",
+  {
+   "tconst": "tt0004099",
+   "kind": "fictional_universe",
+   "target_qid": "Q15912693",
+   "target_label": "Land of Oz",
    "source": "Silent Era PSFL; Wikipedia",
    "source_url": "https://www.silentera.com/PSFL/data/H/HisMajestyTheScarecrow1914.html",
-   "note": "an original screen story by L. Frank Baum set in Oz (later novelised as The Scarecrow of Oz); not based on an earlier book"}
+   "note": "an original screen story by L. Frank Baum set in Oz (later novelised as The Scarecrow of Oz); not based on an earlier book"
+  },
+  {
+   "tconst": "tt0008679",
+   "kind": "follows",
+   "target_qid": "Q2590533",
+   "target_label": "Tillie's Punctured Romance (1914)",
+   "display_type": "same_series",
+   "display_label": "a follow-up: Marie Dressler plays Tillie again (a quasi-sequel; Tillie is now married)",
+   "source": "Wikipedia; AFI Catalog",
+   "source_url": "https://en.wikipedia.org/wiki/Tillie_Wakes_Up",
+   "note": "AFI entry https://catalog.afi.com/Film/16031-TILLIE-WAKES-UP refuses automated access (HTTP 403); the claim was read from Wikipedia and search summaries citing AFI"
+  }
+ ],
+ "qualifications": [
+  {
+   "tconst": "tt0070297",
+   "kind": "based_on",
+   "target_qid": "Q41542",
+   "display_type": "uses_same_characters",
+   "display_label": "uses characters created by Bram Stoker (Dracula); not an adaptation of the novel",
+   "qualifier_source": "The Hammer Graveyard",
+   "qualifier_url": "https://www.hammer-graveyard.org.uk/cinema-releases-1970s/the-legend-of-the-7-golden-vampires/"
+  }
+ ],
+ "title_collisions": [
+  {
+   "tconst": "tt0019478",
+   "kind": "distinct_from",
+   "target_qid": "Q2590533",
+   "target_label": "Tillie's Punctured Romance (1914)",
+   "source": "Wikipedia",
+   "source_url": "https://en.wikipedia.org/wiki/Tillie%27s_Punctured_Romance_(1928_film)",
+   "note": "1928 W. C. Fields circus comedy; shares only the title with the 1914 film"
+  }
  ]
 }

@@ -1613,3 +1613,69 @@ class TestDecadeRoundUI:
         assert "never a scoring change" in revealed
         assert page.locator("button.br-label:not([disabled])").count() == 0
         assert page.page_errors == []
+
+
+@requires_browser
+class TestRelatedFilms:
+    """The Related films section on a film's page: separate from broad similarity, sources shown, viewing access shown on its own,
+    a Watch button only for a verified copy or fragment, the empty message, and no section where there is no relationship data."""
+
+    def _open(self, page, tconst):
+        page.evaluate(f"renderStandaloneFilm('{tconst}')")
+        page.wait_for_selector(f'[data-view="film:{tconst}"] h2')
+
+    def test_empty_state_says_no_documented_links(self, page):
+        t = WATCHED[0]
+        self._open(page, t)
+        page.wait_for_selector(f'[data-view="film:{t}"] .related-films .rel-empty')
+        assert page.inner_text(f'[data-view="film:{t}"] .rel-empty') == "No documented links in this catalog."
+
+    def test_cards_show_relationship_source_and_access_separately_with_watch_only_when_verified(self, page):
+        t = WATCHED[1]
+        payload = {"available": True, "tconst": t, "scope": "unwatched films in this catalog", "empty_message": None,
+                   "anchor_has_relationship_data": True, "note": "Documented links only.",
+                   "related": [
+                       {"tconst": "tt9900001", "title": "Verified Fixture", "year": 1925,
+                        "relationships": [{"type": "shared_fictional_world", "type_label": "Shared fictional world", "detail": "both set in Oz",
+                                           "qualified": False, "raw_claim": None, "sources": [{"name": "Wikidata", "url": "https://www.wikidata.org/wiki/Q1"}]}],
+                        "context": [{"type_label": "Same production company", "detail": "same production company, X"}],
+                        "access": {"state": "verified_copy", "label": "Verified copy", "url": "https://archive.org/details/x", "where": "Internet Archive", "note": "completeness not verified"},
+                        "survival": [{"source": "Silent Era", "claim": "print exists", "url": None}]},
+                       {"tconst": "tt9900002", "title": "No Link Fixture", "year": 1917,
+                        "relationships": [{"type": "same_series", "type_label": "Same series / follow-up", "detail": "a follow-up",
+                                           "qualified": False, "raw_claim": None, "sources": [{"name": "Wikipedia; AFI Catalog", "url": "https://en.wikipedia.org/wiki/T"}]}],
+                        "context": [], "access": {"state": "no_link_found", "label": "No viewing link found", "url": None, "note": "DVD noted"},
+                        "survival": []},
+                       {"tconst": "tt9900003", "title": "Qualified Fixture", "year": 1974,
+                        "relationships": [{"type": "uses_same_characters", "type_label": "Uses the same characters (qualified)",
+                                           "detail": "uses characters created by Bram Stoker", "qualified": True, "raw_claim": "both based on Dracula",
+                                           "sources": [{"name": "The Hammer Graveyard", "url": "https://h.example"}]}],
+                        "context": [], "access": {"state": "not_checked", "label": "Viewing access not checked", "url": None, "note": None},
+                        "survival": []}]}
+        page.route(f"**/api/related/{t}", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(payload)))
+        self._open(page, t)
+        sec = f'[data-view="film:{t}"] .related-films'
+        page.wait_for_selector(f"{sec} .rel-card")
+        cards = page.locator(f"{sec} .rel-card")
+        assert cards.count() == 3
+        first, second, third = cards.nth(0), cards.nth(1), cards.nth(2)
+        assert "Shared fictional world" in first.inner_text() and first.locator("a[href='https://www.wikidata.org/wiki/Q1']").count() == 1
+        assert first.locator("a.rel-watch").count() == 1 and first.locator("a.rel-watch").get_attribute("href") == "https://archive.org/details/x"
+        assert "Verified copy" in first.inner_text() and "context only" in first.inner_text()
+        assert second.locator("a.rel-watch").count() == 0 and "No viewing link found" in second.inner_text()
+        assert third.locator("a.rel-watch").count() == 0 and "raw claim: both based on Dracula" in third.inner_text()
+        assert "Viewing access not checked" in third.inner_text()
+        assert page.page_errors == []
+
+    def test_no_section_where_there_is_no_relationship_data(self, page):
+        t = WATCHED[2]
+        page.route(f"**/api/related/{t}", lambda route: route.fulfill(status=200, content_type="application/json", body='{"available": false}'))
+        self._open(page, t)
+        page.wait_for_function(f"!document.querySelector('[data-view=\"film:{t}\"] .related-films')")
+        assert page.locator(f'[data-view="film:{t}"] .related-films').count() == 0
+
+    def test_a_film_link_opens_from_the_hash(self, page, browser_pilot):
+        base_url, _ = browser_pilot
+        t = WATCHED[0]
+        page.goto(f"{base_url}/#film={t}", wait_until="networkidle")
+        page.wait_for_selector(f'[data-view="film:{t}"] h2')

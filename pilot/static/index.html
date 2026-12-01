@@ -107,6 +107,12 @@
   .unresolved-mentions .mention-row { background: var(--panel2); border-radius: 4px; padding: 4px 8px;
                                         margin-bottom: 3px; cursor: pointer; }
   .unresolved-mentions .mention-row:hover { border: 1px solid var(--accent); }
+.related-films { margin-top: 12px; border-top: 1px solid rgba(139,147,167,.25); padding-top: 8px; }
+.rel-card { border: 1px solid rgba(139,147,167,.3); border-radius: 6px; padding: 8px 10px; margin: 6px 0; }
+.rel-type { display: inline-block; font-size: 12px; padding: 1px 6px; border-radius: 4px; background: rgba(108,140,255,.18); margin-right: 6px; }
+.rel-type.qualified { background: rgba(255,196,0,.18); }
+.rel-access { margin-top: 4px; }
+.rel-access .state { font-weight: 600; }
 </style>
 </head>
 <body>
@@ -1618,14 +1624,55 @@ async function renderStandaloneFilm(tconst, opts) {
   html += `<div class="meta">Extended: ${d.extended_genres.map(g=>`<span class="tag src-${escHtml(g.source)}">${escHtml(g.label)} (${escHtml(g.source)})</span>`).join(' ')} `
         + `${d.themes.map(t=>`<span class="tag src-wikidata">${escHtml(t.label)} (theme)</span>`).join(' ')}</div>`;
   html += renderCinemorgue(tconst, d.cinemorgue, slot);
+  html += `<div class="related-films" data-related="${escHtml(tconst)}" hidden></div>`;
   html += `<div style="margin-top:8px"><strong>Your reaction to this film:</strong></div>`;
   html += renderReactionBlock(tconst, reaction.reaction, d.is_watched);
   html += `<button class="secondary" style="margin-top:10px" onclick="this.closest('.anchor-block').remove()">Close</button>`;
   block.innerHTML = html;
   wireReactionBlock(block, tconst);
+  renderRelatedFilms(block.querySelector('.related-films'), tconst);   // independent of the rest of the panel; never blocks it
   await renderObservationsForSlot(tconst, slot);
   return { ok: true };
 }
+
+// ── Related films (documented links only; separate from broad similarity) ──
+async function renderRelatedFilms(el, tconst) {
+  if (!el) return;
+  let r;
+  try { r = await fetchJson(`/api/related/${encodeURIComponent(tconst)}`); }
+  catch (e) { el.hidden = false; el.innerHTML = `<h3>Related films</h3><div class="meta">Could not load related films: ${escHtml(e.message)}</div>`; return; }
+  if (!r || !r.available) { el.remove(); return; }                  // no relationship data in this database: no section at all
+  el.hidden = false;
+  let html = `<h3>Related films</h3><div class="meta">${escHtml(r.note)}</div>`;
+  if (!r.related.length) {
+    html += `<div class="obs-item rel-empty">${escHtml(r.empty_message)}</div>`;
+  } else {
+    html += r.related.map(c => {
+      const rels = c.relationships.map(x => `<div><span class="rel-type${x.qualified ? ' qualified' : ''}">${escHtml(x.type_label)}</span>${escHtml(x.detail)}`
+        + (x.raw_claim && x.raw_claim !== x.detail ? ` <span class="meta">(raw claim: ${escHtml(x.raw_claim)})</span>` : '')
+        + `<div class="meta">Source: ${x.sources.map(s => { const h = safeHref(s.url); return h ? `<a href="${escHtml(h)}" target="_blank" rel="noopener" style="color:var(--accent)">${escHtml(s.name)}</a>` : escHtml(s.name); }).join('; ')}</div></div>`).join('');
+      const ctx = c.context.length ? `<div class="meta">Also: ${c.context.map(x => escHtml(x.detail)).join('; ')} (context only)</div>` : '';
+      const a = c.access, href = safeHref(a.url);
+      const watch = (a.state === 'verified_copy' || a.state === 'fragment') && href
+        ? ` <a class="rel-watch" href="${escHtml(href)}" target="_blank" rel="noopener"><button class="secondary">${a.state === 'fragment' ? 'Watch fragment' : 'Watch'}</button></a>` : '';
+      const surv = (c.survival || []).length ? `<div class="meta">Survival: ${c.survival.map(s => escHtml(`${s.source}: ${s.claim}`)).join('; ')}</div>` : '';
+      return `<div class="rel-card" data-rel="${escHtml(c.tconst)}"><strong><a href="#" class="rel-open" data-t="${escHtml(c.tconst)}" style="color:var(--accent)">${escHtml(c.title)} (${c.year || '?'})</a></strong>`
+        + rels + ctx
+        + `<div class="rel-access">Viewing: <span class="state" data-state="${escHtml(a.state)}">${escHtml(a.label)}</span>`
+        + (a.where ? ` <span class="meta">${escHtml(a.where)}</span>` : '') + (a.note ? ` <span class="meta">(${escHtml(a.note)})</span>` : '') + watch + `</div>`
+        + surv + `</div>`;
+    }).join('');
+  }
+  el.innerHTML = html;
+  el.querySelectorAll('a.rel-open').forEach(a => a.addEventListener('click', (ev) => { ev.preventDefault(); renderStandaloneFilm(a.dataset.t); }));
+}
+
+function filmFromHash() {
+  const m = location.hash.match(/^#film=(tt\d+)$/);
+  if (m) renderStandaloneFilm(m[1]);
+}
+window.addEventListener('hashchange', filmFromHash);
+setTimeout(filmFromHash, 0);                                       // after the whole script has run
 
 async function renderActorPage(nconst, opts) {
   const scroll = !(opts && opts.scroll === false);

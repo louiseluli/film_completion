@@ -75,7 +75,7 @@ def fetch_wikidata_relations(qids: list[str], provenance_dir: str, batch: int = 
     return rows
 
 
-QUALIFYING = ("same_source_work", "same_series", "shared_fictional_world", "same_franchise")
+QUALIFYING = ("same_source_work", "same_series", "shared_fictional_world", "same_franchise", "uses_same_characters")
 # What a "series" / "franchise" target must BE (Wikidata P31) for the link to count. Lists, bibliographies, brands, characters and
 # single works are rejected: e.g. "BBC's 100 Greatest Films of the 21st Century" is used as P179 but is a list, not a series.
 SERIES_CLASSES = {"Q24856", "Q13593818", "Q277759", "Q1667921", "Q130371093", "Q2656974", "Q7725310", "Q67655225", "Q2617970",
@@ -104,8 +104,18 @@ def relationships(a_qid: str, a: list[dict], b_qid: str, b: list[dict]) -> list[
     out = []
 
     def add(kind, detail, facts):
-        out.append({"type": kind, "detail": detail,
-                    "sources": sorted({(f.get("source") or "Wikidata") + (f" <{f['source_url']}>" if f.get("source_url") else "") for f in facts})})
+        """A fact may carry a QUALIFIED reading (display_type/label, with its own source). The raw claim is kept alongside."""
+        sources = {(f.get("source") or "Wikidata") + (f" <{f['source_url']}>" if f.get("source_url") else "") for f in facts}
+        q = next((f for f in facts if f.get("display_type")), None)
+        if q:
+            if q.get("qualifier_source"):
+                sources.add(q["qualifier_source"] + (f" <{q['qualifier_url']}>" if q.get("qualifier_url") else ""))
+            # a raw claim exists only when a cited source QUALIFIES someone else's statement (e.g. a Wikidata "based on");
+            # a catalog fact that is itself the claim has nothing beneath it to show
+            out.append({"type": q["display_type"], "detail": q.get("display_label") or detail, "qualified": bool(q.get("qualifier_source")),
+                        "raw_claim": detail if q.get("qualifier_source") else None, "labelled": True, "sources": sorted(sources)})
+        else:
+            out.append({"type": kind, "detail": detail, "qualified": False, "sources": sorted(sources)})
 
     a_src, b_src = by("based_on", a), by("based_on", b)
     for q in a_src.keys() & b_src.keys():
@@ -146,7 +156,7 @@ def relationships(a_qid: str, a: list[dict], b_qid: str, b: list[dict]) -> list[
     seen, uniq = set(), []
     for r in out:
         key = (r["type"], r["detail"].replace("the other film directly", "x").replace("directly", "x"))
-        if r["type"] == "same_series" and "follow" in r["detail"]:
+        if r["type"] == "same_series" and "follow" in r["detail"] and not r.get("labelled"):
             key = ("same_series", "direct sequel link")
             r = {**r, "detail": "one film directly follows the other (sequel/prequel)"}
         if key not in seen:
@@ -156,7 +166,12 @@ def relationships(a_qid: str, a: list[dict], b_qid: str, b: list[dict]) -> list[
 
 
 # ---- persistence (isolated copy only) and the preview --------------------------------------------------------------
-def load_facts(iso_conn, rows: list[dict], qid_by_tconst: dict[str, str], classes: dict[str, list], catalog: list[dict]) -> dict:
+def load_facts(iso_conn, rows: list[dict], qid_by_tconst: dict[str, str], classes: dict[str, list], catalog) -> dict:
+    """`catalog` is the relations_catalog.json dict (facts, qualifications, title_collisions) or, for older callers, its facts list."""
+    if isinstance(catalog, dict):
+        cat_facts, quals, collisions = catalog.get("facts", []), catalog.get("qualifications", []), catalog.get("title_collisions", [])
+    else:
+        cat_facts, quals, collisions = catalog, [], []
     from pipeline.postgres.decade_batch import isolated_db_guard
 
     cur = iso_conn.cursor()
@@ -174,24 +189,32 @@ def load_facts(iso_conn, rows: list[dict], qid_by_tconst: dict[str, str], classe
                         (t, r["film_qid"], r["kind"], r["target_qid"], r.get("target_label"), classes.get(r["target_qid"]), r.get("via_qid"),
                          r.get("via_label"), f"https://www.wikidata.org/wiki/{r['film_qid']}"))
             n += 1
-    for f in catalog:
+    for f in cat_facts + collisions:
         cur.execute("INSERT INTO enrichment.title_relation_facts (tconst, film_qid, kind, target_qid, target_label, target_classes, source, "
-                    "source_url, note) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    "source_url, note, display_type, display_label) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                     (f["tconst"], qid_by_tconst.get(f["tconst"]), f["kind"], f.get("target_qid"), f.get("target_label"),
-                     classes.get(f.get("target_qid")), f["source"], f.get("source_url"), f.get("note")))
+                     classes.get(f.get("target_qid")), f["source"], f.get("source_url"), f.get("note"),
+                     f.get("display_type"), f.get("display_label")))
+    qualified = 0
+    for q in quals:                                   # a qualified READING of a raw fact; the raw columns are never rewritten
+        cur.execute("UPDATE enrichment.title_relation_facts SET display_type=%s, display_label=%s, qualifier_source=%s, qualifier_url=%s "
+                    "WHERE tconst=%s AND kind=%s AND target_qid=%s",
+                    (q["display_type"], q["display_label"], q["qualifier_source"], q.get("qualifier_url"), q["tconst"], q["kind"], q["target_qid"]))
+        qualified += cur.rowcount
     iso_conn.commit()
-    return {"wikidata_facts": n, "catalog_facts": len(catalog)}
+    return {"wikidata_facts": n, "catalog_facts": len(cat_facts), "qualified_facts": qualified, "title_collisions": len(collisions)}
 
 
 def facts_from_db(cur) -> tuple[dict[str, list[dict]], dict[str, str]]:
     """Facts keyed by tconst (so catalog facts on films without a QID still count)."""
-    cur.execute("SELECT tconst, film_qid, kind, target_qid, target_label, target_classes, via_qid, via_label, source, source_url "
-                "FROM enrichment.title_relation_facts")
+    cur.execute("SELECT tconst, film_qid, kind, target_qid, target_label, target_classes, via_qid, via_label, source, source_url, "
+                "display_type, display_label, qualifier_source, qualifier_url FROM enrichment.title_relation_facts WHERE kind <> 'distinct_from'")
     by_t: dict[str, list[dict]] = defaultdict(list)
     qid: dict[str, str] = {}
-    for t, fq, kind, tq, tl, tc, vq, vl, src, url in cur.fetchall():
+    for t, fq, kind, tq, tl, tc, vq, vl, src, url, dt, dl, qs, qu in cur.fetchall():
         by_t[t].append({"film_qid": fq, "kind": kind, "target_qid": tq, "target_label": tl, "target_classes": tc or [],
-                        "via_qid": vq, "via_label": vl, "source": src, "source_url": url})
+                        "via_qid": vq, "via_label": vl, "source": src, "source_url": url,
+                        "display_type": dt, "display_label": dl, "qualifier_source": qs, "qualifier_url": qu})
         if fq:
             qid[t] = fq
     return by_t, qid
@@ -225,3 +248,47 @@ def related_preview(cur, anchor: str, candidates: list[str], broad_rank: dict[st
             "candidates_with_no_documented_relationship": none_documented,
             "candidates_unknown_no_relationship_data": unknown,
             "note": "no documented relationship means unknown, not unrelated; shared keywords or genres are never used here"}
+
+
+# ---- targeted staging import (isolated copy only) -------------------------------------------------------------------
+def fetch_classes(target_qids: list[str]) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = defaultdict(list)
+    qs = sorted(set(target_qids))
+    for i in range(0, len(qs), 200):
+        d = _sparql("SELECT ?s ?c WHERE { VALUES ?s { %s } ?s wdt:P31 ?c . }" % " ".join("wd:" + q for q in qs[i:i + 200]))
+        for b in d["results"]["bindings"]:
+            out[b["s"]["value"].rsplit("/", 1)[-1]].append(b["c"]["value"].rsplit("/", 1)[-1])
+    return dict(out)
+
+
+def targeted_import(iso_conn, work_dir: str, tconsts: list[str], provenance_dir: str) -> dict:
+    """Imports exactly these films into the isolated copy (IMDb canonical), enriches them from the copy's SQLite clone (cache
+    first, providers for gaps) and returns their Wikidata ids. Never touches production; refuses watched films."""
+    import sqlite3
+
+    import psycopg2
+
+    from pipeline.postgres.build_candidate_manifest_a2 import PINNED_SNAPSHOT_DIR, PINNED_SNAPSHOT_ID
+    from pipeline.postgres.decade_batch import enrich_clone, field_coverage, isolated_db_guard, sync_to_isolated
+    from pipeline.postgres.import_imdb_candidates import import_candidate_titles
+
+    cur = iso_conn.cursor()
+    cur.execute("SELECT current_database()")
+    isolated_db_guard("x/" + cur.fetchone()[0])
+    prod = psycopg2.connect(os.environ["FILM_COMPLETION_PG_DATABASE_URL"])
+    prod.set_session(readonly=True)
+    pc = prod.cursor()
+    pc.execute("SELECT DISTINCT tconst FROM personal.watch_sessions WHERE tconst = ANY(%s)", (tconsts,))
+    if pc.fetchall():
+        raise RuntimeError("a targeted-import film is watched")
+    prod.close()
+    rep = import_candidate_titles(iso_conn, PINNED_SNAPSHOT_DIR, PINNED_SNAPSHOT_ID, tconsts, datetime.now(timezone.utc).isoformat())
+    iso_conn.commit()
+    sconn = sqlite3.connect(os.path.join(work_dir, "acquisition_clone.db"))
+    enr = enrich_clone(sconn, [{"tconst": t} for t in tconsts], provenance_dir)
+    sync_to_isolated(sconn, iso_conn, tconsts, enr["wikidata_p345"]["qids"])
+    sconn.close()
+    coverage = field_coverage(cur, tconsts)
+    cur.execute("SELECT tconst, wikidata_id FROM enrichment.wikidata_facts WHERE tconst = ANY(%s) AND wikidata_id IS NOT NULL", (tconsts,))
+    qids = dict(cur.fetchall())                     # read BEFORE any other query reuses the cursor
+    return {"imported": rep.tconsts_found_in_basics, "enrichment": enr, "coverage": coverage, "qid_by_tconst": qids}

@@ -1,0 +1,1 @@
+{"fetched_at": "2026-12-01T21:47:28.344467+00:00", "query": "SELECT ?film ?p ?target WHERE { VALUES ?film { wd:Q17033882 wd:Q7802836 } VALUES ?p { wdt:P144 wdt:P179 wdt:P155 wdt:P156 wdt:P1434 wdt:P8345 wdt:P272 } ?film ?p ?target . }", "response": {"head": {"vars": ["film", "p", "target"]}, "results": {"bindings": []}}}

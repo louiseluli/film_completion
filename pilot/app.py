@@ -349,6 +349,19 @@ def api_title(tconst: str):
         return title_display(cur, tconst)
 
 
+@app.get("/api/related/{tconst}")
+def api_related(tconst: str):
+    """Documented relationships (with sources) and viewing access, separately. {"available": false} where the relationship
+    table does not exist (production), so the page hides the section there."""
+    from pilot.related import related_payload
+
+    with get_conn() as conn:
+        try:
+            return related_payload(conn.cursor(), tconst)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+
+
 @app.get("/api/title/{tconst}/deaths")
 def api_title_deaths(tconst: str):
     """Spoiler-gated death/survival detail -- CURRENT Cinemorgue

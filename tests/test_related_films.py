@@ -62,3 +62,35 @@ def test_a_catalog_fact_fills_a_wikidata_gap_and_keeps_its_source():
 
 def test_no_facts_means_no_relationship_claimed():
     assert rf.relationships("QA", [], "QB", [f("based_on", "Q1")]) == []
+
+
+def test_a_qualified_reading_replaces_the_label_but_keeps_the_raw_claim_and_its_source():
+    nosferatu = [f("based_on", "Q41542", "Dracula")]
+    vampires = [{**f("based_on", "Q41542", "Dracula"), "display_type": "uses_same_characters",
+                 "display_label": "uses characters created by Bram Stoker", "qualifier_source": "The Hammer Graveyard", "qualifier_url": "https://h"}]
+    rels = rf.relationships("QA", nosferatu, "QB", vampires)
+    assert [r["type"] for r in rels] == ["uses_same_characters"]
+    assert rels[0]["qualified"] and rels[0]["raw_claim"] == "both based on Dracula"
+    assert any(s.startswith("The Hammer Graveyard") for s in rels[0]["sources"])
+
+
+def test_a_catalog_follow_up_keeps_its_own_label():
+    tillie_1914 = [f("production_company", "QKEY", "Keystone")]
+    wakes_up = [{**f("follows", "QT1914", source="Wikipedia; AFI Catalog", url="https://en.wikipedia.org/wiki/Tillie_Wakes_Up"),
+                 "display_type": "same_series", "display_label": "a follow-up: Marie Dressler plays Tillie again"}]
+    rels = rf.relationships("QT1914", tillie_1914, "QWAKE", wakes_up)
+    assert [r["type"] for r in rels] == ["same_series"] and rels[0]["detail"].startswith("a follow-up")
+    assert rels[0]["raw_claim"] is None and rels[0]["qualified"] is False          # a catalog fact IS the claim
+    assert rf.relationships("QT1914", tillie_1914, "Q1928", [f("production_company", "QPAR", "Paramount")]) == []   # the title collision
+
+
+def test_viewing_access_has_four_states_and_only_verified_copies_or_fragments_get_a_link():
+    from pilot.related import access_state
+    assert access_state(None)["state"] == "not_checked"
+    v = access_state({"access": [{"kind": "verified_copy_completeness_unverified", "url": "https://archive.org/x", "notes": "85-min cut"}]})
+    assert v["state"] == "verified_copy" and v["url"] and "85-min" in v["note"]
+    fr = access_state({"access": [{"kind": "verified_fragment", "url": "https://nfpf/x", "where": "18 min"}]})
+    assert fr["state"] == "fragment" and fr["url"]
+    for kind in ("none_found", "clips_only", "commercial_release_reported"):
+        s = access_state({"access": [{"kind": kind, "url": "https://example/x", "where": "DVD"}]})
+        assert s["state"] == "no_link_found" and s["url"] is None
