@@ -109,3 +109,8 @@ def test_the_rule_text_is_fixed_and_survival_tags_are_not_content():
 def test_a_shared_format_or_survival_keyword_is_period_not_a_specific_connection():
     c = db.classify_shared({"shared_keywords": ["silent film", "magic"], "shared_extended_genres": ["silent film"]})
     assert c["specific"] == ["keyword: magic"] and "silent film" in c["period_format"]
+
+
+def test_historical_is_a_broad_genre_and_production_keywords_are_not_shared_subjects():
+    c = db.classify_shared({"shared_extended_genres": ["historical film"], "shared_keywords": ["woman director", "circus"]})
+    assert c["specific"] == ["keyword: circus"] and "historical film" in c["broad_genres"]

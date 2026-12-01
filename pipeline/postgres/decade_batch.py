@@ -125,6 +125,8 @@ MIN_EVIDENCE_RULE = {
     "short_lists": "if fewer than five films qualify, the list is left short",
 }
 WATCHABILITY_TAGS = {"lost film", "silent film", "black and white", "short film"}
+# keywords that describe how a film was MADE, not what it is about: never a shared subject
+PRODUCTION_TAGS = {"woman director", "independent film", "based on novel or book", "based on play or musical"}
 
 
 def content_families(cur, build_id: str, tconsts: list[str]) -> dict[str, dict]:
@@ -145,7 +147,7 @@ def content_families(cur, build_id: str, tconsts: list[str]) -> dict[str, dict]:
     cur.execute("SELECT tconst, keyword FROM enrichment.tmdb_keywords WHERE tconst = ANY(%s)", (tconsts,))
     kws: dict[str, list] = defaultdict(list)
     for t, k in cur.fetchall():
-        if k in vocab and k.lower() not in WATCHABILITY_TAGS:
+        if k in vocab and k.lower() not in WATCHABILITY_TAGS | PRODUCTION_TAGS:
             kws[t].append(k)
     cur.execute("SELECT DISTINCT tconst FROM enrichment.wikidata_themes WHERE tconst = ANY(%s)", (tconsts,))
     themes = {r[0] for r in cur.fetchall()}
@@ -321,12 +323,13 @@ def classify_shared(shared: dict) -> dict:
         elif key in broad_names or g.lower() in broad_names or key in {"comedy", "drama", "romance", "documentary", "adventure", "family",
                                                                       "fantasy", "horror", "action", "crime", "thriller", "war", "western",
                                                                       "history", "music", "musical", "mystery", "sport", "biography",
-                                                                      "animation", "science fiction", "sci-fi", "short", "news", "fiction"}:
+                                                                      "animation", "science fiction", "sci-fi", "short", "news", "fiction",
+                                                                      "historical"}:
             broad.append(g)
         else:
             specific.append(g)
     period += [k for k in shared.get("shared_keywords", []) if k.lower() in WATCHABILITY_TAGS]
-    specific += [f"keyword: {k}" for k in shared.get("shared_keywords", []) if k.lower() not in WATCHABILITY_TAGS] \
+    specific += [f"keyword: {k}" for k in shared.get("shared_keywords", []) if k.lower() not in WATCHABILITY_TAGS | PRODUCTION_TAGS] \
         + [f"theme: {t}" for t in shared.get("shared_themes", [])]
     if shared.get("same_decade"):
         period.append(f"same decade ({shared.get('decade')}s)")

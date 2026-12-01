@@ -1,0 +1,59 @@
+{
+ "schema": "watchability@1",
+ "rules": [
+  "survival and viewing access recorded separately; each claim keeps its source; conflicts kept",
+  "never used as a similarity signal"
+ ],
+ "films": {
+  "tt0015875": {
+   "title": "The Great Circus Mystery",
+   "year": 1925,
+   "survival": [
+    {
+     "source": "Silent Era PSFL",
+     "claim": "presumed lost",
+     "url": "https://www.silentera.com/PSFL/data/G/GreatCircusMystery1925.html"
+    },
+    {
+     "source": "Wikipedia",
+     "claim": "listed among 1925 lost films",
+     "url": "https://en.wikipedia.org/wiki/The_Great_Circus_Mystery"
+    },
+    {
+     "source": "TMDB keyword",
+     "claim": "lost film",
+     "url": null
+    }
+   ],
+   "access": [
+    {
+     "kind": "none_found",
+     "where": null,
+     "url": null,
+     "verified_on": null,
+     "notes": "only lobby cards and posters are reported to survive"
+    }
+   ]
+  },
+  "tt0333838": {
+   "title": "The Luck of the Navy",
+   "year": 1927,
+   "survival": [
+    {
+     "source": "Silent Era PSFL",
+     "claim": "unknown",
+     "url": "https://silentera.com/PSFL/data/L/LuckOfTheNavy1927.html"
+    }
+   ],
+   "access": [
+    {
+     "kind": "none_found",
+     "where": null,
+     "url": null,
+     "verified_on": null,
+     "notes": "no archive or distributor record found"
+    }
+   ]
+  }
+ }
+}

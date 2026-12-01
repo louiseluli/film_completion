@@ -1,0 +1,46 @@
+{
+ "fetched_at": "2026-12-01T22:22:20.252085+00:00",
+ "endpoint": "https://query.wikidata.org/sparql",
+ "response": {
+  "head": {
+   "vars": [
+    "item",
+    "imdb"
+   ]
+  },
+  "results": {
+   "bindings": [
+    {
+     "imdb": {
+      "type": "literal",
+      "value": "tt0017491"
+     },
+     "item": {
+      "type": "uri",
+      "value": "http://www.wikidata.org/entity/Q17053478"
+     }
+    },
+    {
+     "imdb": {
+      "type": "literal",
+      "value": "tt0020551"
+     },
+     "item": {
+      "type": "uri",
+      "value": "http://www.wikidata.org/entity/Q20543657"
+     }
+    },
+    {
+     "imdb": {
+      "type": "literal",
+      "value": "tt0465106"
+     },
+     "item": {
+      "type": "uri",
+      "value": "http://www.wikidata.org/entity/Q22977281"
+     }
+    }
+   ]
+  }
+ }
+}

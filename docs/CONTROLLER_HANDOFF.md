@@ -4,7 +4,7 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-12-01. **§33 is the CURRENT checkpoint** (Related films in the staging pilot); §32 (Related films preview); §31 (minimum-evidence rule test + check set); §30 (decade enrichment batch 2, 1910s); §29 (decade round closed unrun; 31-film audit; first decade enrichment batch in an isolated copy); §28 (the `live-minus-decade@1` blind round built and tested in the test database; not frozen anywhere real); §27 (variant fixed and verified); §26 (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
+Last updated: 2026-12-01. **§34 is the CURRENT checkpoint** (viewing labels; 1920s batch); §33 (Related films in the staging pilot); §32 (Related films preview); §31 (minimum-evidence rule test + check set); §30 (decade enrichment batch 2, 1910s); §29 (decade round closed unrun; 31-film audit; first decade enrichment batch in an isolated copy); §28 (the `live-minus-decade@1` blind round built and tested in the test database; not frozen anywhere real); §27 (variant fixed and verified); §26 (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
 comparison, blind ranking review); §22 (pool/copy clarity, first comparison) and §21 (Films/TV view, expand-all, closed) and §20 (audit completion, identity review, review set) and §19 remain accurate where §21
 doesn't say otherwise. Sections
 §3, §4 and §9 below are frozen August snapshots and are stale wherever they
@@ -5044,4 +5044,15 @@ Production, both blind reviews, watch history, live scoring and the feature buil
 - **Tillie test**: targeted staging import of *Tillie Wakes Up* (1917) and the 1928 same-titled film. Wikidata has no relation for either; a catalog fact (Wikipedia citing AFI — AFI refuses automated access, 403) makes *Tillie Wakes Up* a follow-up (No link found, no Watch button). The 1928 film is a recorded `distinct_from` collision and never appears.
 - **Oz**: *Scarecrow* and *Wizard of Oz* (1925) with sources and Watch links; *Traffic in Souls* absent. **Empty**: *Where Is Coletti?*.
 - The production pilot on :8100 still runs older code; after a restart on this code it shows no Related section (table absent).
+
+---
+
+## 34. Viewing-label fix and decade batch 3 (1920s) — 2026-12-01 (CURRENT)
+
+`docs/DECADE_BATCH3_CHECKPOINT.md`, `pipeline/postgres/decade_batch3/`. New isolated copy `film_completion_v2_decade3` (052/053 applied there only); 1890s/1910s copies untouched. Production, live scores, watch history, both blind reviews unchanged (checked). Not pushed.
+
+- **Labels** (`7c7ec3c`): completeness per viewing record (complete / cut / fragment / unknown). Cards say "Verified complete copy", "Viewing link verified · completeness unknown", "Viewing link verified · cut version", "Fragment" + "Watch fragment". Staging screenshot updated.
+- **1920s batch**: 25 of 22,071 (fixed hash order). Rebuilt control = frozen live build exactly. TMDB 13, usable plot 7, taglines 0, Wikidata 12 (3 via P345). **Useful descriptions: 0 → 7** pass the minimum-evidence rule; **2** have a specific subject. **Documented relationships: 2 of 25 have any data; 0 link to a watched or any other catalog film.** No thin-record takeover (anchors are 1913–14). *The Street* (1923) enters *Coletti*'s top five on language/country/rating only.
+- **Picks: none qualifies.** The two specific-subject films fail on viewing: *The Great Circus Mystery* presumed lost; *The Luck of the Navy* survival unknown, no link.
+- Classifier: "historical film" is broad; production keywords ("woman director") are not shared subjects. Loader skips facts for films absent from a copy.
 

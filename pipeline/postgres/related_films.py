@@ -177,9 +177,15 @@ def load_facts(iso_conn, rows: list[dict], qid_by_tconst: dict[str, str], classe
     cur = iso_conn.cursor()
     cur.execute("SELECT current_database()")
     isolated_db_guard("x/" + cur.fetchone()[0])
+    cur.execute("SELECT tconst FROM core.titles")
+    present = {r[0] for r in cur.fetchall()}               # facts only for films that exist in THIS copy
     tconst_by_qid: dict[str, list[str]] = defaultdict(list)
     for t, q in qid_by_tconst.items():
-        tconst_by_qid[q].append(t)
+        if t in present:
+            tconst_by_qid[q].append(t)
+    cat_facts = [f for f in cat_facts if f["tconst"] in present]
+    collisions = [f for f in collisions if f["tconst"] in present]
+    quals = [q for q in quals if q["tconst"] in present]
     cur.execute("DELETE FROM enrichment.title_relation_facts")
     n = 0
     for r in rows:
@@ -292,3 +298,28 @@ def targeted_import(iso_conn, work_dir: str, tconsts: list[str], provenance_dir:
     cur.execute("SELECT tconst, wikidata_id FROM enrichment.wikidata_facts WHERE tconst = ANY(%s) AND wikidata_id IS NOT NULL", (tconsts,))
     qids = dict(cur.fetchall())                     # read BEFORE any other query reuses the cursor
     return {"imported": rep.tconsts_found_in_basics, "enrichment": enr, "coverage": coverage, "qid_by_tconst": qids}
+
+
+def batch_relationship_report(cur, batch: list[str]) -> dict:
+    """For each batch film: qualifying relationships to WATCHED films and to other films in the copy, with details."""
+    by_t, qid = facts_from_db(cur)
+    cur.execute("SELECT DISTINCT tconst FROM personal.watch_sessions")
+    watched = {r[0] for r in cur.fetchall()}
+    cur.execute("SELECT tconst, primary_title, start_year FROM core.titles")
+    meta = {t: (n, y) for t, n, y in cur.fetchall()}
+    out = {}
+    for b in batch:
+        if not by_t.get(b):
+            out[b] = {"has_relationship_data": False, "to_watched": [], "to_other": []}
+            continue
+        to_w, to_o = [], []
+        for other, facts in by_t.items():
+            if other == b:
+                continue
+            q = [r for r in relationships(qid.get(b, b), by_t[b], qid.get(other, other), facts) if r["type"] in QUALIFYING]
+            if q:
+                entry = {"tconst": other, "title": meta.get(other, ("?", None))[0], "year": meta.get(other, ("?", None))[1],
+                         "relationships": q}
+                (to_w if other in watched else to_o).append(entry)
+        out[b] = {"has_relationship_data": True, "to_watched": to_w, "to_other": to_o}
+    return out

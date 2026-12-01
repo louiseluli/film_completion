@@ -1,0 +1,1 @@
+SELECT ?item ?imdb WHERE { VALUES ?imdb { "tt0011931" "tt0017491" "tt0020551" "tt0154518" "tt0196769" "tt0270623" "tt0445407" "tt0465106" "tt0906603" "tt0922925" "tt1086867" "tt1104786" "tt1682250" "tt5050768" "tt8758220" "tt9895030" } ?item wdt:P345 ?imdb . } ORDER BY ?imdb ?item

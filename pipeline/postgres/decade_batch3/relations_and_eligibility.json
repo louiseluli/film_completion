@@ -1,0 +1,318 @@
+{
+ "eligibility": {
+  "tt0196024": {
+   "usable_plot": true,
+   "other_families": [
+    "genres"
+   ],
+   "specific": [],
+   "eligible": true
+  },
+  "tt5050768": {
+   "usable_plot": false,
+   "other_families": [],
+   "specific": [],
+   "eligible": false
+  },
+  "tt0014121": {
+   "usable_plot": true,
+   "other_families": [
+    "genres"
+   ],
+   "specific": [],
+   "eligible": true
+  },
+  "tt0017491": {
+   "usable_plot": false,
+   "other_families": [
+    "genres"
+   ],
+   "specific": [],
+   "eligible": false
+  },
+  "tt0196769": {
+   "usable_plot": false,
+   "other_families": [],
+   "specific": [],
+   "eligible": false
+  },
+  "tt8758220": {
+   "usable_plot": false,
+   "other_families": [
+    "genres"
+   ],
+   "specific": [],
+   "eligible": false
+  },
+  "tt0333838": {
+   "usable_plot": false,
+   "other_families": [
+    "genres",
+    "themes"
+   ],
+   "specific": [
+    "themes"
+   ],
+   "eligible": false
+  },
+  "tt0906603": {
+   "usable_plot": false,
+   "other_families": [],
+   "specific": [],
+   "eligible": false
+  },
+  "tt0315928": {
+   "usable_plot": false,
+   "other_families": [
+    "genres"
+   ],
+   "specific": [],
+   "eligible": false
+  },
+  "tt0458030": {
+   "usable_plot": true,
+   "other_families": [
+    "genres"
+   ],
+   "specific": [],
+   "eligible": true
+  },
+  "tt0018562": {
+   "usable_plot": true,
+   "other_families": [
+    "genres"
+   ],
+   "specific": [],
+   "eligible": true
+  },
+  "tt0014516": {
+   "usable_plot": true,
+   "other_families": [
+    "genres"
+   ],
+   "specific": [],
+   "eligible": true
+  },
+  "tt1682250": {
+   "usable_plot": false,
+   "other_families": [],
+   "specific": [],
+   "eligible": false
+  },
+  "tt1104786": {
+   "usable_plot": false,
+   "other_families": [],
+   "specific": [],
+   "eligible": false
+  },
+  "tt0154518": {
+   "usable_plot": false,
+   "other_families": [
+    "genres"
+   ],
+   "specific": [],
+   "eligible": false
+  },
+  "tt0015875": {
+   "usable_plot": true,
+   "other_families": [
+    "genres"
+   ],
+   "specific": [
+    "circus film"
+   ],
+   "eligible": true
+  },
+  "tt0020551": {
+   "usable_plot": false,
+   "other_families": [
+    "genres"
+   ],
+   "specific": [],
+   "eligible": false
+  },
+  "tt0011931": {
+   "usable_plot": false,
+   "other_families": [
+    "genres"
+   ],
+   "specific": [],
+   "eligible": false
+  },
+  "tt9895030": {
+   "usable_plot": false,
+   "other_families": [
+    "genres"
+   ],
+   "specific": [],
+   "eligible": false
+  },
+  "tt0270623": {
+   "usable_plot": false,
+   "other_families": [],
+   "specific": [],
+   "eligible": false
+  },
+  "tt0013624": {
+   "usable_plot": true,
+   "other_families": [
+    "genres"
+   ],
+   "specific": [],
+   "eligible": true
+  },
+  "tt0922925": {
+   "usable_plot": false,
+   "other_families": [
+    "genres"
+   ],
+   "specific": [],
+   "eligible": false
+  },
+  "tt0465106": {
+   "usable_plot": false,
+   "other_families": [],
+   "specific": [],
+   "eligible": false
+  },
+  "tt0445407": {
+   "usable_plot": false,
+   "other_families": [],
+   "specific": [],
+   "eligible": false
+  },
+  "tt1086867": {
+   "usable_plot": false,
+   "other_families": [],
+   "specific": [],
+   "eligible": false
+  }
+ },
+ "relationships": {
+  "tt0196024": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt5050768": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0014121": {
+   "has_relationship_data": true,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0017491": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0196769": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt8758220": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0333838": {
+   "has_relationship_data": true,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0906603": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0315928": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0458030": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0018562": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0014516": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt1682250": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt1104786": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0154518": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0015875": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0020551": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0011931": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt9895030": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0270623": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0013624": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0922925": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0465106": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt0445407": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  },
+  "tt1086867": {
+   "has_relationship_data": false,
+   "to_watched": [],
+   "to_other": []
+  }
+ }
+}

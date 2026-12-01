@@ -1,0 +1,201 @@
+{
+ "salt": "decade-enrich-1",
+ "group": "feature",
+ "decade": 1920,
+ "available_in_decade": 22071,
+ "selected": 25,
+ "titles": [
+  {
+   "tconst": "tt0196024",
+   "title": "I promessi sposi",
+   "year": 1922,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt5050768",
+   "title": "Um\u00ee no higeki",
+   "year": 1924,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0014121",
+   "title": "Hearts Aflame",
+   "year": 1922,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0017491",
+   "title": "The Twin Triggers",
+   "year": 1926,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0196769",
+   "title": "Muchacha de arrabal",
+   "year": 1926,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt8758220",
+   "title": "Onatsu Seij\u00fbr\u00f4",
+   "year": 1929,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0333838",
+   "title": "The Luck of the Navy",
+   "year": 1927,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0906603",
+   "title": "Ir\u00e8ne",
+   "year": 1920,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0315928",
+   "title": "Der gute Ruf",
+   "year": 1926,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0458030",
+   "title": "Das M\u00e4del aus der Provinz",
+   "year": 1929,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0018562",
+   "title": "The Wheel of Destiny",
+   "year": 1927,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0014516",
+   "title": "The Street",
+   "year": 1923,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt1682250",
+   "title": "I milioni della gitana",
+   "year": 1922,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt1104786",
+   "title": "Hanawa no kubikake",
+   "year": 1924,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0154518",
+   "title": "Fulguraci\u00f3n de raza",
+   "year": 1922,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0015875",
+   "title": "The Great Circus Mystery",
+   "year": 1925,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0020551",
+   "title": "Un viaje por Galicia",
+   "year": 1929,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0011931",
+   "title": "Arsene Lupin's Last Adventure",
+   "year": 1921,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt9895030",
+   "title": "Namakemono",
+   "year": 1927,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0270623",
+   "title": "Sansone burlone",
+   "year": 1920,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0013624",
+   "title": "The Song of Love",
+   "year": 1923,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0922925",
+   "title": "La corolla di sangue",
+   "year": 1921,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0465106",
+   "title": "Zwei Br\u00fcder",
+   "year": 1929,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0445407",
+   "title": "Der graue Hund",
+   "year": 1922,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt1086867",
+   "title": "Moyuru uzumaki gobu",
+   "year": 1924,
+   "title_type": "movie",
+   "status": "available_to_import"
+  }
+ ],
+ "anchors": [
+  {
+   "tconst": "tt0003565",
+   "title": "Where Is Coletti?",
+   "year": 1913
+  },
+  {
+   "tconst": "tt0004457",
+   "title": "The Patchwork Girl of Oz",
+   "year": 1914
+  },
+  {
+   "tconst": "tt0004707",
+   "title": "Tillie's Punctured Romance",
+   "year": 1914
+  }
+ ]
+}
