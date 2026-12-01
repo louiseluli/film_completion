@@ -1639,7 +1639,7 @@ class TestRelatedFilms:
                         "relationships": [{"type": "shared_fictional_world", "type_label": "Shared fictional world", "detail": "both set in Oz",
                                            "qualified": False, "raw_claim": None, "sources": [{"name": "Wikidata", "url": "https://www.wikidata.org/wiki/Q1"}]}],
                         "context": [{"type_label": "Same production company", "detail": "same production company, X"}],
-                        "access": {"state": "verified_copy", "label": "Verified copy", "url": "https://archive.org/details/x", "where": "Internet Archive", "note": "completeness not verified"},
+                        "access": {"state": "verified_copy", "completeness": "unknown", "label": "Viewing link verified · completeness unknown", "url": "https://archive.org/details/x", "where": "Internet Archive", "note": "55 min of 59 documented"},
                         "survival": [{"source": "Silent Era", "claim": "print exists", "url": None}]},
                        {"tconst": "tt9900002", "title": "No Link Fixture", "year": 1917,
                         "relationships": [{"type": "same_series", "type_label": "Same series / follow-up", "detail": "a follow-up",
@@ -1651,17 +1651,24 @@ class TestRelatedFilms:
                                            "detail": "uses characters created by Bram Stoker", "qualified": True, "raw_claim": "both based on Dracula",
                                            "sources": [{"name": "The Hammer Graveyard", "url": "https://h.example"}]}],
                         "context": [], "access": {"state": "not_checked", "label": "Viewing access not checked", "url": None, "note": None},
+                        "survival": []},
+                       {"tconst": "tt9900004", "title": "Fragment Fixture", "year": 1917,
+                        "relationships": [{"type": "same_series", "type_label": "Same series / follow-up", "detail": "a follow-up",
+                                           "qualified": False, "raw_claim": None, "sources": [{"name": "Catalog", "url": None}]}],
+                        "context": [], "access": {"state": "fragment", "completeness": "fragment", "label": "Fragment", "url": "https://nfpf.example/f", "where": "18-min reel", "note": None},
                         "survival": []}]}
         page.route(f"**/api/related/{t}", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(payload)))
         self._open(page, t)
         sec = f'[data-view="film:{t}"] .related-films'
         page.wait_for_selector(f"{sec} .rel-card")
         cards = page.locator(f"{sec} .rel-card")
-        assert cards.count() == 3
-        first, second, third = cards.nth(0), cards.nth(1), cards.nth(2)
+        assert cards.count() == 4
+        first, second, third, fourth = cards.nth(0), cards.nth(1), cards.nth(2), cards.nth(3)
         assert "Shared fictional world" in first.inner_text() and first.locator("a[href='https://www.wikidata.org/wiki/Q1']").count() == 1
         assert first.locator("a.rel-watch").count() == 1 and first.locator("a.rel-watch").get_attribute("href") == "https://archive.org/details/x"
-        assert "Verified copy" in first.inner_text() and "context only" in first.inner_text()
+        assert "Viewing link verified · completeness unknown" in first.inner_text() and "context only" in first.inner_text()
+        assert first.locator("a.rel-watch button").inner_text() == "Watch"
+        assert fourth.locator("a.rel-watch button").inner_text() == "Watch fragment" and "Fragment" in fourth.inner_text()
         assert second.locator("a.rel-watch").count() == 0 and "No viewing link found" in second.inner_text()
         assert third.locator("a.rel-watch").count() == 0 and "raw claim: both based on Dracula" in third.inner_text()
         assert "Viewing access not checked" in third.inner_text()

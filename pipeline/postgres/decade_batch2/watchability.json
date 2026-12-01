@@ -4,7 +4,8 @@
   "survival and viewing access are recorded separately",
   "every claim keeps its source; conflicting claims are all kept",
   "access kinds: verified_full_copy | verified_copy_completeness_unverified | verified_fragment | clips_only | commercial_release_reported | none_found",
-  "never used as a similarity signal; the TMDB 'lost film' keyword is a survival claim, not content"
+  "never used as a similarity signal; the TMDB 'lost film' keyword is a survival claim, not content",
+  "each access entry carries completeness: complete | cut | fragment | unknown (+ completeness_note); 'unknown' means the link was verified but not whether the copy is the whole film"
  ],
  "films": {
   "tt0010055": {
@@ -128,7 +129,9 @@
      "where": "NFPF Screening Room (18 min, 1 reel of 10)",
      "url": "https://www.filmpreservation.org/preserved-films/screening-room/a-trip-through-china",
      "verified_on": "2026-12-01",
-     "notes": null
+     "notes": null,
+     "completeness": "fragment",
+     "completeness_note": "18-min reel, 1 of 10"
     }
    ]
   },
@@ -235,10 +238,12 @@
    "access": [
     {
      "kind": "verified_copy_completeness_unverified",
-     "where": "Internet Archive, silent_films/feature_films (85 min, tinted, added soundtrack)",
+     "where": "Internet Archive (silent feature films collection)",
      "url": "https://archive.org/details/OliverHardyTheWizardOfOz1925",
      "verified_on": "2026-12-01",
-     "notes": "length matches the 85-min cut edition"
+     "notes": "length matches the 85-min cut edition",
+     "completeness": "cut",
+     "completeness_note": "85-min cut edition (93 min documented), added soundtrack"
     }
    ]
   },
@@ -260,10 +265,12 @@
    "access": [
     {
      "kind": "verified_copy_completeness_unverified",
-     "where": "Internet Archive, silent_films/feature_films",
+     "where": "Internet Archive (silent feature films collection)",
      "url": "https://archive.org/details/silent-traffic-in-souls",
      "verified_on": "2026-12-01",
-     "notes": "file runs 68.5 min vs 88 min documented: projection speed or a cut; not resolved"
+     "notes": "file runs 68.5 min vs 88 min documented: projection speed or a cut; not resolved",
+     "completeness": "unknown",
+     "completeness_note": "file runs 68.5 min vs 88 documented (projection speed or a cut; not resolved)"
     }
    ]
   },
@@ -285,10 +292,12 @@
    "access": [
     {
      "kind": "verified_copy_completeness_unverified",
-     "where": "Internet Archive, silent_films/feature_films (55 min vs 59 documented)",
+     "where": "Internet Archive (silent feature films collection)",
      "url": "https://archive.org/details/silent-his-majesty-the-scarecrow-of-oz",
      "verified_on": "2026-12-01",
-     "notes": "a 4K-restored version premiered at the CharlOz festival (reported); not verified"
+     "notes": "a 4K-restored version premiered at the CharlOz festival (reported); not verified",
+     "completeness": "unknown",
+     "completeness_note": "55 min of 59 documented; sources disagree on missing footage"
     }
    ]
   }

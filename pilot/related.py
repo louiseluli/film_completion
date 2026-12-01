@@ -27,6 +27,12 @@ ACCESS_LABELS = {                                  # shown after "Viewing:" on e
     "no_link_found": "No link found",
     "not_checked": "Not checked",
 }
+# A verified LINK is not a verified COMPLETE film: the label says which one we actually know.
+COMPLETENESS_LABELS = {
+    "complete": "Verified complete copy",
+    "cut": "Viewing link verified · cut version",
+    "unknown": "Viewing link verified · completeness unknown",
+}
 DEFAULT_WATCHABILITY = os.path.join(os.path.dirname(__file__), "..", "pipeline", "postgres", "decade_batch2", "watchability.json")
 
 
@@ -48,12 +54,16 @@ def access_state(record: dict | None) -> dict:
     for kind in ("verified_full_copy", "verified_copy_completeness_unverified"):
         if kind in by_kind and by_kind[kind].get("url"):
             a = by_kind[kind]
-            note = a.get("notes") if kind == "verified_copy_completeness_unverified" else None
-            return {"state": "verified_copy", "label": ACCESS_LABELS["verified_copy"], "url": a["url"], "where": a.get("where"),
-                    "note": note or ("completeness not verified" if kind == "verified_copy_completeness_unverified" else None)}
+            # only an explicit 'complete' (or the full-copy kind) earns "complete"; anything else is at best a verified link
+            completeness = a.get("completeness") or ("complete" if kind == "verified_full_copy" else "unknown")
+            if completeness not in COMPLETENESS_LABELS:
+                completeness = "unknown"
+            return {"state": "verified_copy", "completeness": completeness, "label": COMPLETENESS_LABELS[completeness],
+                    "url": a["url"], "where": a.get("where"), "note": a.get("completeness_note") or a.get("notes")}
     if "verified_fragment" in by_kind and by_kind["verified_fragment"].get("url"):
         a = by_kind["verified_fragment"]
-        return {"state": "fragment", "label": ACCESS_LABELS["fragment"], "url": a["url"], "where": a.get("where"), "note": a.get("notes")}
+        return {"state": "fragment", "completeness": "fragment", "label": ACCESS_LABELS["fragment"], "url": a["url"],
+                "where": a.get("where"), "note": a.get("completeness_note") or a.get("notes")}
     notes = [a.get("where") or a.get("notes") for a in access if a.get("kind") in ("clips_only", "commercial_release_reported")]
     return {"state": "no_link_found", "label": ACCESS_LABELS["no_link_found"], "url": None,
             "note": "; ".join(n for n in notes if n) or None}

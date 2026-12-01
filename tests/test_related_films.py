@@ -94,3 +94,19 @@ def test_viewing_access_has_four_states_and_only_verified_copies_or_fragments_ge
     for kind in ("none_found", "clips_only", "commercial_release_reported"):
         s = access_state({"access": [{"kind": kind, "url": "https://example/x", "where": "DVD"}]})
         assert s["state"] == "no_link_found" and s["url"] is None
+
+
+def test_a_verified_link_is_not_called_a_complete_copy_unless_completeness_is_known():
+    from pilot.related import access_state
+    unknown = access_state({"access": [{"kind": "verified_copy_completeness_unverified", "url": "https://a/x", "completeness": "unknown",
+                                        "completeness_note": "55 min of 59 documented"}]})
+    assert unknown["label"] == "Viewing link verified · completeness unknown" and unknown["note"] == "55 min of 59 documented"
+    cut = access_state({"access": [{"kind": "verified_copy_completeness_unverified", "url": "https://a/y", "completeness": "cut",
+                                    "completeness_note": "85-min cut edition"}]})
+    assert cut["label"] == "Viewing link verified · cut version" and "85-min" in cut["note"]
+    legacy = access_state({"access": [{"kind": "verified_copy_completeness_unverified", "url": "https://a/z"}]})   # no completeness recorded
+    assert legacy["label"] == "Viewing link verified · completeness unknown"
+    full = access_state({"access": [{"kind": "verified_full_copy", "url": "https://a/w"}]})
+    assert full["label"] == "Verified complete copy"
+    frag = access_state({"access": [{"kind": "verified_fragment", "url": "https://a/f", "completeness_note": "18-min reel"}]})
+    assert frag["state"] == "fragment" and frag["label"] == "Fragment" and frag["note"] == "18-min reel"
