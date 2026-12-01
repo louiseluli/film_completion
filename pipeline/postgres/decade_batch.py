@@ -80,10 +80,12 @@ def decade_inventory(prod_cur) -> dict:
             "counts": {g: {d: dict(c) for d, c in sorted(ds.items())} for g, ds in counts.items()}, "members": members}
 
 
-def select_batch(inventory: dict, group: str = "feature", size: int = BATCH_SIZE) -> dict:
-    """Earliest non-empty decade of the group; up to `size` titles in the fixed hash order."""
+def select_batch(inventory: dict, group: str = "feature", size: int = BATCH_SIZE, decade: int | None = None) -> dict:
+    """Earliest non-empty decade of the group (or the named decade); up to `size` titles in the fixed hash order."""
     decades = sorted(d for d, c in inventory["counts"].get(group, {}).items() if sum(c.values()))
-    decade = decades[0]
+    decade = decades[0] if decade is None else decade
+    if decade not in decades:
+        raise ValueError(f"no {group} titles in the {decade}s")
     pool = inventory["members"][group][decade]
     chosen = sorted(pool, key=lambda m: hash_order(m[0]))[:size]
     return {"group": group, "decade": decade, "available_in_decade": len(pool), "selected": len(chosen),
@@ -102,7 +104,8 @@ from datetime import datetime, timezone  # noqa: E402
 ANCHOR_COUNT = 3
 MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 MODEL_REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"      # the revision the frozen build resolved "main" to
-USABLE_PLOT_CHARS = 80                                            # a usable plot = TMDB overview+tagline of at least ~one sentence
+USABLE_PLOT_CHARS = 80                                            # a usable plot = a TMDB overview (not the tagline) of at least ~one sentence
+SILENT_ERA_LAST_YEAR = 1929                                       # language labels before this are flagged, never taken as spoken language
 CONTENT_COMPONENTS = {
     "plot": "combined_text_embedding",
     "broad_genres": "imdb_genre_vector",                          # IMDb's ~28 broad genres
@@ -188,7 +191,8 @@ def field_coverage(iso_cur, tconsts: list[str]) -> dict:
         "imdb_rating": count("SELECT count(*) FROM core.ratings WHERE tconst = ANY(%s)"),
         "tmdb_matched": count("SELECT count(*) FROM enrichment.tmdb_identity WHERE tconst = ANY(%s) AND tmdb_id IS NOT NULL"),
         "tmdb_plot_any": count("SELECT count(*) FROM enrichment.tmdb_detail WHERE tconst = ANY(%s) AND coalesce(overview,'') <> ''"),
-        "tmdb_plot_usable": count(f"SELECT count(*) FROM enrichment.tmdb_detail WHERE tconst = ANY(%s) AND length(coalesce(overview,'') || coalesce(tagline,'')) >= {USABLE_PLOT_CHARS}"),
+        "tmdb_plot_usable": count(f"SELECT count(*) FROM enrichment.tmdb_detail WHERE tconst = ANY(%s) AND length(coalesce(overview,'')) >= {USABLE_PLOT_CHARS}"),
+        "tmdb_tagline": count("SELECT count(*) FROM enrichment.tmdb_detail WHERE tconst = ANY(%s) AND coalesce(tagline,'') <> ''"),
         "tmdb_genres": count("SELECT count(DISTINCT tconst) FROM enrichment.tmdb_genres WHERE tconst = ANY(%s)"),
         "tmdb_keywords": count("SELECT count(DISTINCT tconst) FROM enrichment.tmdb_keywords WHERE tconst = ANY(%s)"),
         "tmdb_language": count("SELECT count(*) FROM enrichment.tmdb_detail WHERE tconst = ANY(%s) AND original_language IS NOT NULL"),
@@ -210,14 +214,22 @@ def readiness(iso_cur, build_id: str, tconsts: list[str]) -> dict:
     for t, c in iso_cur.fetchall():
         have[t].add(c)
     iso_cur.execute(f"SELECT tconst FROM enrichment.tmdb_detail WHERE tconst = ANY(%s) AND "
-                    f"length(coalesce(overview,'') || coalesce(tagline,'')) >= {USABLE_PLOT_CHARS}", (tconsts,))
+                    f"length(coalesce(overview,'')) >= {USABLE_PLOT_CHARS}", (tconsts,))
     usable_plot = {r[0] for r in iso_cur.fetchall()}
     specific = ("subgenres", "keywords", "themes")
+    # a subgenre counts as specific only if its LABEL is more than a broad genre or a period/format tag ("silent film")
+    iso_cur.execute("SELECT tconst, genre FROM enrichment.tmdb_genres WHERE tconst = ANY(%s) UNION ALL "
+                    "SELECT tconst, coalesce(genre_label, genre_qid) FROM enrichment.wikidata_genres WHERE tconst = ANY(%s)", (tconsts, tconsts))
+    labels: dict[str, list] = defaultdict(list)
+    for t, g in iso_cur.fetchall():
+        labels[t].append(g)
+    specific_sub = {t for t, gs in labels.items() if classify_shared({"shared_extended_genres": gs})["specific"]}
     out = Counter()
     per = {}
     for t in tconsts:
         h = have.get(t, set())
         sig = {k: (CONTENT_COMPONENTS[k] in h) for k in CONTENT_COMPONENTS}
+        sig["subgenres"] = sig["subgenres"] and t in specific_sub
         plot_ok = sig["plot"] and t in usable_plot
         n_specific = sum(sig[k] for k in specific)
         scored = len(h & set(SIMILARITY_COMPONENTS))
@@ -249,6 +261,33 @@ def rank(cur, build_id: str, anchor: str, eligible: list[str]) -> list[dict]:
     return ordered
 
 
+_PERIOD_FORMAT = {"silent film", "black-and-white film", "black and white film", "short film", "feature film"}
+
+
+def classify_shared(shared: dict) -> dict:
+    """Splits what two films share into SPECIFIC subjects (keywords, themes, subgenres that are not just a broad genre),
+    BROAD genres, PERIOD/format (decade, silent, black-and-white) and PRODUCTION facts (language label, country, director)."""
+    broad_names = {g.lower() for g in shared.get("shared_imdb_genres", [])}
+    specific, broad, period = [], list(shared.get("shared_imdb_genres", [])), []
+    for g in shared.get("shared_extended_genres", []):
+        key = g.lower().removesuffix(" film").strip()
+        if g.lower() in _PERIOD_FORMAT:
+            period.append(g)
+        elif key in broad_names or g.lower() in broad_names or key in {"comedy", "drama", "romance", "documentary", "adventure", "family",
+                                                                      "fantasy", "horror", "action", "crime", "thriller", "war", "western",
+                                                                      "history", "music", "musical", "mystery", "sport", "biography",
+                                                                      "animation", "science fiction", "sci-fi", "short", "news", "fiction"}:
+            broad.append(g)
+        else:
+            specific.append(g)
+    specific += [f"keyword: {k}" for k in shared.get("shared_keywords", [])] + [f"theme: {t}" for t in shared.get("shared_themes", [])]
+    if shared.get("same_decade"):
+        period.append(f"same decade ({shared.get('decade')}s)")
+    production = ([f"language label {shared.get('language')}"] if shared.get("same_language") else []) + \
+                 [f"country {c}" for c in shared.get("shared_countries", [])] + [f"director {d}" for d in shared.get("shared_directors", [])]
+    return {"specific": specific, "broad_genres": sorted(set(broad)), "period_format": period, "production": production}
+
+
 def drivers(cur, anchor: str, cand: str, component_scores: dict) -> dict:
     from pilot.explain import build_explanation
 
@@ -256,7 +295,7 @@ def drivers(cur, anchor: str, cand: str, component_scores: dict) -> dict:
     total = sum(d["contribution"] for d in e["ranking_drivers"]) or 1.0
     top = [{"label": d["label"], "share": round(d["contribution"] / total, 2)} for d in e["ranking_drivers"] if d["contribution"] > 0][:3]
     shared = {k: v for k, v in (e.get("shared") or {}).items() if v}
-    return {"top_drivers": top, "shared": shared, "supporting_context": e.get("supporting_context", [])[:3]}
+    return {"top_drivers": top, "shared": shared, "evidence": classify_shared(shared), "supporting_context": e.get("supporting_context", [])[:3]}
 
 
 # ---- enrichment into the SQLite clone ----------------------------------------------------------------------------
@@ -393,6 +432,30 @@ def _snapshot_rankings(cur, build_id: str, anchors: list[dict], eligible: list[s
     return out
 
 
+def control_vs_frozen(cur, frozen: str, control: str, anchors: list[dict], pool: list[str]) -> dict:
+    """The rebuilt control (B0) against the frozen live build, on the same pool and scorer, before any batch change."""
+    cur.execute("SELECT count(*) FROM (SELECT tconst, component, available FROM features.coverage_masks WHERE build_id=%s "
+                "EXCEPT SELECT tconst, component, available FROM features.coverage_masks WHERE build_id=%s) d", (control, frozen))
+    mask_diff = cur.fetchone()[0]
+    cur.execute("SELECT component, count(*) FROM (SELECT tconst, component, available FROM features.coverage_masks WHERE build_id=%s "
+                "EXCEPT SELECT tconst, component, available FROM features.coverage_masks WHERE build_id=%s) d GROUP BY 1 ORDER BY 1", (control, frozen))
+    by_comp = dict(cur.fetchall())
+    out = {"frozen_build": frozen, "control_build": control, "coverage_mask_rows_that_differ": mask_diff, "differing_masks_by_component": by_comp,
+           "anchors": {}}
+    for a in anchors:
+        f = {r["tconst"]: r for r in rank(cur, frozen, a["tconst"], pool)}
+        c = {r["tconst"]: r for r in rank(cur, control, a["tconst"], pool)}
+        common = set(f) & set(c)
+        top = lambda m: [t for t, r in sorted(m.items(), key=lambda kv: kv[1]["rank"])][:5]
+        shifts = [abs(f[t]["rank"] - c[t]["rank"]) for t in common]
+        out["anchors"][a["tconst"]] = {
+            "top5_identical": top(f) == top(c), "top5_same_set": set(top(f)) == set(top(c)),
+            "titles_whose_rank_changed": sum(1 for s in shifts if s), "largest_rank_shift": max(shifts) if shifts else None,
+            "largest_score_difference": round(max((abs(f[t]["score"] - c[t]["score"]) for t in common), default=0.0), 6),
+            "ranked_frozen": len(f), "ranked_control": len(c)}
+    return out
+
+
 def protected_state(prod_cur, sqlite_path: str) -> dict:
     q = {
         "core_titles": "SELECT count(*) FROM core.titles", "watch_sessions": "SELECT count(*) FROM personal.watch_sessions",
@@ -410,7 +473,7 @@ def protected_state(prod_cur, sqlite_path: str) -> dict:
     return out
 
 
-def run(label: str, iso_name: str, work_dir: str, out_dir: str) -> dict:
+def run(label: str, iso_name: str, work_dir: str, out_dir: str, decade: int | None = None) -> dict:
     import psycopg2
 
     from pilot.recommendation_service import candidate_pool
@@ -427,7 +490,7 @@ def run(label: str, iso_name: str, work_dir: str, out_dir: str) -> dict:
 
     inv = decade_inventory(pc)
     rep["inventory"] = {"snapshot": inv["snapshot"], "excluded": inv["excluded"], "counts": inv["counts"]}
-    batch = select_batch(inv, "feature")
+    batch = select_batch(inv, "feature", decade=decade)
     anchors = pick_anchors(pc)
     rep["batch"] = {k: v for k, v in batch.items()}
     rep["anchors"] = anchors
@@ -456,6 +519,9 @@ def run(label: str, iso_name: str, work_dir: str, out_dir: str) -> dict:
     # B0: the copy as it is -- control
     builds["B0_control"] = build(iso, f"{label}_b0_control")
     pool0 = candidate_pool(ic, "films", "unwatched", False)["eligible"]
+    pc.execute("SELECT build_id FROM features.feature_builds WHERE status='complete' ORDER BY completed_at DESC LIMIT 1")
+    frozen = pc.fetchone()[0]
+    rep["control_vs_frozen"] = control_vs_frozen(ic, frozen, builds["B0_control"], anchors, pool0)
     rep["B0"] = {"pool": len(pool0), "readiness_pool": {k: v for k, v in readiness(ic, builds["B0_control"], pool0).items() if k != "per_title"},
                  "rankings": _snapshot_rankings(ic, builds["B0_control"], anchors, pool0, batch_set)}
 
@@ -486,7 +552,12 @@ def run(label: str, iso_name: str, work_dir: str, out_dir: str) -> dict:
                  "readiness_batch": {k: v for k, v in r2.items() if k != "per_title"}, "per_title_batch": r2["per_title"],
                  "rankings": _snapshot_rankings(ic, builds["B2_described"], anchors, pool2, batch_set)}
     ic.execute("SELECT t.tconst, d.original_language, d.spoken_languages FROM core.titles t LEFT JOIN enrichment.tmdb_detail d USING (tconst) WHERE t.tconst = ANY(%s)", (tconsts,))
-    rep["language_as_labelled_by_tmdb"] = {t: {"original_language": ol, "spoken_languages": sl} for t, ol, sl in ic.fetchall()}
+    years = {t["tconst"]: t["year"] for t in batch["titles"]}
+    rep["language_as_labelled_by_tmdb"] = {
+        t: {"original_language": ol, "spoken_languages": sl,
+            "flag": ("silent era: TMDB label is not evidence of spoken language (disputed/unverified)"
+                     if ol and years.get(t, 9999) <= SILENT_ERA_LAST_YEAR else None)}
+        for t, ol, sl in ic.fetchall()}
     rep["builds"] = builds
     iso.close()
 
@@ -502,7 +573,7 @@ if __name__ == "__main__":
     import sys
 
     if len(sys.argv) < 2 or sys.argv[1] not in ("inventory", "run"):
-        print("usage: python -m pipeline.postgres.decade_batch inventory | run <work_dir>")
+        print("usage: python -m pipeline.postgres.decade_batch inventory | run <work_dir> [--batch N] [--decade YYYY]")
         raise SystemExit(1)
     if sys.argv[1] == "inventory":
         import psycopg2
@@ -510,5 +581,7 @@ if __name__ == "__main__":
         inv = decade_inventory(c.cursor())
         print(json.dumps({"excluded": inv["excluded"], "counts": inv["counts"]}, indent=1, default=str))
     else:
-        out = run("decade1", "film_completion_v2_decade1", sys.argv[2], "pipeline/postgres/decade_batch1")
+        dec = int(sys.argv[sys.argv.index("--decade") + 1]) if "--decade" in sys.argv else None
+        n = sys.argv[sys.argv.index("--batch") + 1] if "--batch" in sys.argv else "1"
+        out = run(f"decade{n}", f"film_completion_v2_decade{n}", sys.argv[2], f"pipeline/postgres/decade_batch{n}", decade=dec)
         print(json.dumps({k: out[k] for k in ("production_unchanged", "elapsed_seconds")}))

@@ -1,0 +1,86 @@
+{
+ "fetched_at": "2026-12-01T20:28:37.335356+00:00",
+ "endpoint": "https://query.wikidata.org/sparql",
+ "response": {
+  "head": {
+   "vars": [
+    "item",
+    "imdb"
+   ]
+  },
+  "results": {
+   "bindings": [
+    {
+     "imdb": {
+      "type": "literal",
+      "value": "tt0139441"
+     },
+     "item": {
+      "type": "uri",
+      "value": "http://www.wikidata.org/entity/Q20495156"
+     }
+    },
+    {
+     "imdb": {
+      "type": "literal",
+      "value": "tt0201461"
+     },
+     "item": {
+      "type": "uri",
+      "value": "http://www.wikidata.org/entity/Q3637251"
+     }
+    },
+    {
+     "imdb": {
+      "type": "literal",
+      "value": "tt0448839"
+     },
+     "item": {
+      "type": "uri",
+      "value": "http://www.wikidata.org/entity/Q28122191"
+     }
+    },
+    {
+     "imdb": {
+      "type": "literal",
+      "value": "tt0476774"
+     },
+     "item": {
+      "type": "uri",
+      "value": "http://www.wikidata.org/entity/Q15990772"
+     }
+    },
+    {
+     "imdb": {
+      "type": "literal",
+      "value": "tt1064752"
+     },
+     "item": {
+      "type": "uri",
+      "value": "http://www.wikidata.org/entity/Q142143481"
+     }
+    },
+    {
+     "imdb": {
+      "type": "literal",
+      "value": "tt1080908"
+     },
+     "item": {
+      "type": "uri",
+      "value": "http://www.wikidata.org/entity/Q3821846"
+     }
+    },
+    {
+     "imdb": {
+      "type": "literal",
+      "value": "tt1548807"
+     },
+     "item": {
+      "type": "uri",
+      "value": "http://www.wikidata.org/entity/Q3878849"
+     }
+    }
+   ]
+  }
+ }
+}

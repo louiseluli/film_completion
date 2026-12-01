@@ -1,0 +1,201 @@
+{
+ "salt": "decade-enrich-1",
+ "group": "feature",
+ "decade": 1910,
+ "available_in_decade": 12944,
+ "selected": 25,
+ "titles": [
+  {
+   "tconst": "tt1080908",
+   "title": "La colpa del morto",
+   "year": 1915,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0010618",
+   "title": "The Redhead",
+   "year": 1919,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0201461",
+   "title": "Beatrice Faifax Episode 3: Billy's Romance",
+   "year": 1916,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt7340724",
+   "title": "Der Weg des Anton Schubart",
+   "year": 1916,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0448839",
+   "title": "Verrat und S\u00fchne",
+   "year": 1919,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0455184",
+   "title": "La pupilla",
+   "year": 1916,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0013225",
+   "title": "The Heart of Lincoln",
+   "year": 1915,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt1349458",
+   "title": "Die toten Augen",
+   "year": 1917,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0461136",
+   "title": "Das Auge des G\u00f6tzen",
+   "year": 1919,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt1045259",
+   "title": "Yoshida goten",
+   "year": 1916,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt1329258",
+   "title": "L'ultimo dei Cognac",
+   "year": 1918,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt1401220",
+   "title": "Il blasone maledetto",
+   "year": 1919,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0139441",
+   "title": "Et huskors",
+   "year": 1915,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt1548807",
+   "title": "Notte di nozze",
+   "year": 1917,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0008696",
+   "title": "A Trip Through China",
+   "year": 1917,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt1682315",
+   "title": "Miss Fluffy Ruffles",
+   "year": 1918,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0003613",
+   "title": "Alone in New York",
+   "year": 1914,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0009993",
+   "title": "Catalonian Pyrenees",
+   "year": 1919,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0010109",
+   "title": "A Fallen Idol",
+   "year": 1919,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0008798",
+   "title": "Your Obedient Servant",
+   "year": 1917,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0182436",
+   "title": "A Song of Sixpence",
+   "year": 1917,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0476774",
+   "title": "Die Fee von Saint M\u00e9nard",
+   "year": 1919,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0007935",
+   "title": "Fear Not",
+   "year": 1917,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt1064752",
+   "title": "Di farshtoysene tokhter",
+   "year": 1915,
+   "title_type": "movie",
+   "status": "available_to_import"
+  },
+  {
+   "tconst": "tt0010055",
+   "title": "Day Dreams",
+   "year": 1919,
+   "title_type": "movie",
+   "status": "available_to_import"
+  }
+ ],
+ "anchors": [
+  {
+   "tconst": "tt0003565",
+   "title": "Where Is Coletti?",
+   "year": 1913
+  },
+  {
+   "tconst": "tt0004457",
+   "title": "The Patchwork Girl of Oz",
+   "year": 1914
+  },
+  {
+   "tconst": "tt0004707",
+   "title": "Tillie's Punctured Romance",
+   "year": 1914
+  }
+ ]
+}

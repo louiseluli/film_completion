@@ -5,7 +5,7 @@ No candidate names (they come from a blind review). Reproduce with the scratch s
 
 The Review 2 diagnostic called a film *insufficient metadata* when it lacked **TMDB keywords or Wikidata genres**, the two sources
 that can document "horror comedy / satire / body horror" beyond IMDb's broad genres. Pool: the same 231 eligible unwatched films,
-frozen build `pg_watched_v12_ddd_mood_fix_20261003` (22 connected, 178 no documented connection, **31 insufficient**).
+frozen build `pg_watched_v12_ddd_mood_fix_20261003` (22 connected, 178 with no connection documented in the sources checked, **31 insufficient**).
 
 ## Where each missing signal stops
 
@@ -29,9 +29,11 @@ frozen build `pg_watched_v12_ddd_mood_fix_20261003` (22 connected, 178 no docume
    only learns a film's Wikidata id from TMDB's external ids; the same P345 lookup already used elsewhere in the repo would find items
    TMDB does not list. One network call per film; it adds genres only if the item has genre claims. Not run (existing data only).
 2. **Classification rule, not data**: "insufficient" required *both* keywords and Wikidata genres. 25 of the 31 have at least one
-   specific source (24 with Wikidata genres that show no horror-comedy/satire/body-horror connection, 1 with keywords). Counting a film as
+   specific source (24 with Wikidata genres in which no horror-comedy/satire/body-horror connection is documented, 1 with keywords). Counting a film as
    classifiable when *either* specific source exists would leave **6** truly unclassifiable — a change to the diagnostic, not to scoring.
 3. TMDB keywords cannot be recovered from any source the pipeline has (IMDb bulk files carry no keywords); for 28 films the honest state
    is "TMDB has none".
 
 Reproduce: `PYTHONPATH=. python <scratchpad>/audit31/audit.py` (uses `pilot.ranking_diagnostic.Scored` with its reveal guard).
+
+**Wording rule.** "No connection documented in that source" means only that the source's tags do not record one; it is never evidence that the film has no such connection.
