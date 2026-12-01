@@ -1,0 +1,9 @@
+{
+ "note": "Relationship facts from film catalogs, used only where Wikidata has no statement. Each carries its source.",
+ "facts": [
+  {"tconst": "tt0004099", "kind": "fictional_universe", "target_qid": "Q15912693", "target_label": "Land of Oz",
+   "source": "Silent Era PSFL; Wikipedia",
+   "source_url": "https://www.silentera.com/PSFL/data/H/HisMajestyTheScarecrow1914.html",
+   "note": "an original screen story by L. Frank Baum set in Oz (later novelised as The Scarecrow of Oz); not based on an earlier book"}
+ ]
+}

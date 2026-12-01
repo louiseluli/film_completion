@@ -4,7 +4,7 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-12-01. **§31 is the CURRENT checkpoint** (minimum-evidence rule test + check set); §30 (decade enrichment batch 2, 1910s); §29 (decade round closed unrun; 31-film audit; first decade enrichment batch in an isolated copy); §28 (the `live-minus-decade@1` blind round built and tested in the test database; not frozen anywhere real); §27 (variant fixed and verified); §26 (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
+Last updated: 2026-12-01. **§32 is the CURRENT checkpoint** (Related films preview); §31 (minimum-evidence rule test + check set); §30 (decade enrichment batch 2, 1910s); §29 (decade round closed unrun; 31-film audit; first decade enrichment batch in an isolated copy); §28 (the `live-minus-decade@1` blind round built and tested in the test database; not frozen anywhere real); §27 (variant fixed and verified); §26 (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
 comparison, blind ranking review); §22 (pool/copy clarity, first comparison) and §21 (Films/TV view, expand-all, closed) and §20 (audit completion, identity review, review set) and §19 remain accurate where §21
 doesn't say otherwise. Sections
 §3, §4 and §9 below are frozen August snapshots and are stale wherever they
@@ -5021,4 +5021,15 @@ Production, both blind reviews, watch history, live scoring and the feature buil
 - **Check set** (archive-verified links): *The Wizard of Oz* (1925, connected to *Patchwork Girl* via Baum) and *Traffic in Souls* (1913, unrelated). Both pass the rule; the scorer ranks the unrelated film **above** the connected one for *Patchwork Girl* (18 vs 20 with rule) and puts it in *Coletti*'s top five. Only the evidence split distinguishes them (*Wizard* shares keyword "magic" + fantasy/family genres). Conclusion: the rule fixes thin-record crowding, not relevance; proposed gating "watch next" on a specific connection and acquiring Wikidata P144/P179 (not done).
 - **Picks** (concrete reason + verified Internet Archive link): *His Majesty, the Scarecrow of Oz* and *The Wizard of Oz* (1925), both for *The Patchwork Girl of Oz*. None for *Coletti* or *Tillie*.
 - `watchability.json` (`watchability@1`): survival and access recorded separately, per source, conflicts kept; never a similarity signal. Classifier fix: shared "silent film" keyword is period/format, not specific.
+
+---
+
+## 32. "Related films" preview (1910s copy) — 2026-12-01 (CURRENT)
+
+`docs/RELATED_FILMS_PREVIEW.md`, `pipeline/postgres/related_films.py`, migration `052_title_relation_facts.sql` (applied to `film_completion_v2_decade2` and the test DB only; **not** production), `pipeline/postgres/decade_batch2/{related_preview,relations_catalog}.json`, `provenance_relations/`. Production, live scores, watch history, both blind reviews unchanged (checked). Minimum-evidence rule stays in staging. Not pushed.
+
+- Wikidata P144/P179/P155/P156/P1434/P8345/P272 + one hop (source's series/universe/author): 5,273 facts for 2,550 films; one cited catalog fact (*His Majesty, the Scarecrow of Oz* set in Oz). Types kept distinct: same source work / same series / shared fictional world / same franchise; production company and source author are context only. Missing link = unknown. Keywords/genres never used. "Series" must be classed as a series in Wikidata: 34 list-type targets rejected (22 from "BBC's 100 Greatest Films of the 21st Century").
+- **Oz test**: for *Patchwork Girl*, *Scarecrow* (shared world; context same company) and *Wizard of Oz* 1925 (shared world from a different Baum book in the same series) are related; *Traffic in Souls* has no documented relationship (broad similarity had ranked it above *Wizard*). **Non-Oz**: *Nosferatu* (1922) → *Nosferatu* (2024), *Dracula* (1992), *Legend of the 7 Golden Vampires* (same source work, as Wikidata states it; caveat noted). *Tillie*: none (no *based on* in Wikidata; follow-up not in pool). *Coletti*: no facts → all unknown.
+- Pool-wide: 30 watched→unwatched pairs, 26 unwatched films (series 22, world 15, franchise 10, source 9).
+- Next (not done): a separate Related films section in the pilot; cited catalog facts where Wikidata is silent; then another decade.
 

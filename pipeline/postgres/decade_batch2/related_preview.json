@@ -1,0 +1,236 @@
+{
+ "build_for_broad_ranks": "decade2_b3_checkset",
+ "pool": 258,
+ "previews": {
+  "tt0004457": {
+   "anchor": "tt0004457",
+   "anchor_title": "The Patchwork Girl of Oz",
+   "related": [
+    {
+     "tconst": "tt0004099",
+     "title": "His Majesty, the Scarecrow of Oz",
+     "year": 1914,
+     "relationships": [
+      {
+       "type": "shared_fictional_world",
+       "detail": "both set in Oz universe",
+       "sources": [
+        "Silent Era PSFL; Wikipedia <https://www.silentera.com/PSFL/data/H/HisMajestyTheScarecrow1914.html>",
+        "Wikidata <https://www.wikidata.org/wiki/Q3988652>"
+       ]
+      }
+     ],
+     "context_only": [
+      {
+       "type": "same_production_company",
+       "detail": "same production company, The Oz Film Manufacturing Company",
+       "sources": [
+        "Wikidata <https://www.wikidata.org/wiki/Q3007082>",
+        "Wikidata <https://www.wikidata.org/wiki/Q3988652>"
+       ]
+      }
+     ],
+     "viewing_access": [
+      {
+       "kind": "verified_copy_completeness_unverified",
+       "where": "Internet Archive, silent_films/feature_films (55 min vs 59 documented)",
+       "url": "https://archive.org/details/silent-his-majesty-the-scarecrow-of-oz",
+       "verified_on": "2026-12-01",
+       "notes": "a 4K-restored version premiered at the CharlOz festival (reported); not verified"
+      }
+     ],
+     "survival": [
+      {
+       "source": "Wikipedia (Oz Film Manufacturing Company)",
+       "claim": "survives in its entirety or very nearly so",
+       "url": "https://en.wikipedia.org/wiki/The_Oz_Film_Manufacturing_Company"
+      },
+      {
+       "source": "other source cited in search results",
+       "claim": "survives with missing footage",
+       "url": "https://en.wikipedia.org/wiki/His_Majesty,_the_Scarecrow_of_Oz"
+      }
+     ],
+     "broad_similarity_rank": 7
+    },
+    {
+     "tconst": "tt0016544",
+     "title": "The Wizard of Oz",
+     "year": 1925,
+     "relationships": [
+      {
+       "type": "shared_fictional_world",
+       "detail": "both set in Oz universe",
+       "sources": [
+        "Wikidata <https://www.wikidata.org/wiki/Q3227320>",
+        "Wikidata <https://www.wikidata.org/wiki/Q3988652>"
+       ]
+      },
+      {
+       "type": "shared_fictional_world",
+       "detail": "based on different works (The Patchwork Girl of Oz; The Wonderful Wizard of Oz) from the same series, Oz book series",
+       "sources": [
+        "Wikidata <https://www.wikidata.org/wiki/Q3227320>",
+        "Wikidata <https://www.wikidata.org/wiki/Q3988652>"
+       ]
+      }
+     ],
+     "context_only": [
+      {
+       "type": "same_source_author",
+       "detail": "source works by the same author, L. Frank Baum",
+       "sources": [
+        "Wikidata <https://www.wikidata.org/wiki/Q3227320>",
+        "Wikidata <https://www.wikidata.org/wiki/Q3988652>"
+       ]
+      }
+     ],
+     "viewing_access": [
+      {
+       "kind": "verified_copy_completeness_unverified",
+       "where": "Internet Archive, silent_films/feature_films (85 min, tinted, added soundtrack)",
+       "url": "https://archive.org/details/OliverHardyTheWizardOfOz1925",
+       "verified_on": "2026-12-01",
+       "notes": "length matches the 85-min cut edition"
+      }
+     ],
+     "survival": [
+      {
+       "source": "Silent Era PSFL",
+       "claim": "print exists (UCLA Film & Television Archive)",
+       "url": "https://www.silentera.com/PSFL/data/W/WizardOfOz1925.html"
+      },
+      {
+       "source": "Wikipedia",
+       "claim": "runtimes 93 min; 85 min cut edition",
+       "url": "https://en.wikipedia.org/wiki/The_Wizard_of_Oz_(1925_film)"
+      }
+     ],
+     "broad_similarity_rank": 35
+    }
+   ],
+   "candidates_with_no_documented_relationship": 177,
+   "candidates_unknown_no_relationship_data": 79,
+   "note": "no documented relationship means unknown, not unrelated; shared keywords or genres are never used here"
+  },
+  "tt0004707": {
+   "anchor": "tt0004707",
+   "anchor_title": "Tillie's Punctured Romance",
+   "related": [],
+   "candidates_with_no_documented_relationship": 179,
+   "candidates_unknown_no_relationship_data": 79,
+   "note": "no documented relationship means unknown, not unrelated; shared keywords or genres are never used here"
+  },
+  "tt0003565": {
+   "anchor": "tt0003565",
+   "anchor_title": "Where Is Coletti?",
+   "related": [],
+   "candidates_with_no_documented_relationship": 0,
+   "candidates_unknown_no_relationship_data": 258,
+   "note": "no documented relationship means unknown, not unrelated; shared keywords or genres are never used here"
+  },
+  "tt0013442": {
+   "anchor": "tt0013442",
+   "anchor_title": "Nosferatu",
+   "related": [
+    {
+     "tconst": "tt5040012",
+     "title": "Nosferatu",
+     "year": 2024,
+     "relationships": [
+      {
+       "type": "same_source_work",
+       "detail": "both based on Dracula",
+       "sources": [
+        "Wikidata <https://www.wikidata.org/wiki/Q116361132>",
+        "Wikidata <https://www.wikidata.org/wiki/Q151895>"
+       ]
+      }
+     ],
+     "context_only": [
+      {
+       "type": "same_source_author",
+       "detail": "source works by the same author, Bram Stoker",
+       "sources": [
+        "Wikidata <https://www.wikidata.org/wiki/Q116361132>",
+        "Wikidata <https://www.wikidata.org/wiki/Q151895>"
+       ]
+      }
+     ],
+     "viewing_access": "not checked",
+     "survival": "not checked",
+     "broad_similarity_rank": 9
+    },
+    {
+     "tconst": "tt0103874",
+     "title": "Dracula",
+     "year": 1992,
+     "relationships": [
+      {
+       "type": "same_source_work",
+       "detail": "both based on Dracula",
+       "sources": [
+        "Wikidata <https://www.wikidata.org/wiki/Q107325>",
+        "Wikidata <https://www.wikidata.org/wiki/Q151895>"
+       ]
+      }
+     ],
+     "context_only": [
+      {
+       "type": "same_source_author",
+       "detail": "source works by the same author, Bram Stoker",
+       "sources": [
+        "Wikidata <https://www.wikidata.org/wiki/Q107325>",
+        "Wikidata <https://www.wikidata.org/wiki/Q151895>"
+       ]
+      }
+     ],
+     "viewing_access": "not checked",
+     "survival": "not checked",
+     "broad_similarity_rank": 19
+    },
+    {
+     "tconst": "tt0070297",
+     "title": "The Legend of the 7 Golden Vampires",
+     "year": 1974,
+     "relationships": [
+      {
+       "type": "same_source_work",
+       "detail": "both based on Dracula",
+       "sources": [
+        "Wikidata <https://www.wikidata.org/wiki/Q131842>",
+        "Wikidata <https://www.wikidata.org/wiki/Q151895>"
+       ]
+      }
+     ],
+     "context_only": [
+      {
+       "type": "same_source_author",
+       "detail": "source works by the same author, Bram Stoker",
+       "sources": [
+        "Wikidata <https://www.wikidata.org/wiki/Q131842>",
+        "Wikidata <https://www.wikidata.org/wiki/Q151895>"
+       ]
+      }
+     ],
+     "viewing_access": "not checked",
+     "survival": "not checked",
+     "broad_similarity_rank": 48
+    }
+   ],
+   "candidates_with_no_documented_relationship": 176,
+   "candidates_unknown_no_relationship_data": 79,
+   "note": "no documented relationship means unknown, not unrelated; shared keywords or genres are never used here"
+  }
+ },
+ "watched_to_unwatched": {
+  "pairs": 30,
+  "distinct_unwatched": 26,
+  "by_type": {
+   "same_series": 22,
+   "same_source_work": 9,
+   "same_franchise": 10,
+   "shared_fictional_world": 15
+  }
+ }
+}
