@@ -1,0 +1,46 @@
+{
+ "chosen_on": "2026-12-01",
+ "chosen_before_scoring": true,
+ "selection_rule": "early features with an archive-verified viewing link; at least one with a DOCUMENTED story connection to an anchor and one from the same era with no documented connection; chosen from external sources only, before any score was computed",
+ "films": [
+  {
+   "tconst": "tt0016544",
+   "title": "The Wizard of Oz",
+   "year": 1925,
+   "role": "connected",
+   "anchor": "tt0004457",
+   "connection": "both adapt L. Frank Baum's Oz books (The Patchwork Girl of Oz, 1914, was produced by Baum's own Oz Film Manufacturing Company)",
+   "connection_sources": [
+    "https://en.wikipedia.org/wiki/The_Wizard_of_Oz_(1925_film)"
+   ]
+  },
+  {
+   "tconst": "tt0003471",
+   "title": "Traffic in Souls",
+   "year": 1913,
+   "role": "unrelated_same_era",
+   "anchor": null,
+   "connection": "none documented: a crime drama about forced prostitution, no shared source, cast or subject with the anchors",
+   "connection_sources": [
+    "https://en.wikipedia.org/wiki/Traffic_in_Souls"
+   ]
+  }
+ ],
+ "considered_and_excluded": [
+  {
+   "tconst": "tt0008679",
+   "title": "Tillie Wakes Up",
+   "why": "documented connection to Tillie's Punctured Romance (Dressler's Tillie), survives, but no verified viewing link"
+  },
+  {
+   "tconst": "tt0004286",
+   "title": "The Magic Cloak of Oz",
+   "why": "IMDb type 'short'; batch scope is features"
+  },
+  {
+   "tconst": "tt0004099",
+   "title": "His Majesty, the Scarecrow of Oz",
+   "why": "already in the pilot pool (not an import)"
+  }
+ ]
+}

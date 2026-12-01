@@ -1,0 +1,271 @@
+{
+ "schema": "watchability@1",
+ "rules": [
+  "survival and viewing access are recorded separately",
+  "every claim keeps its source; conflicting claims are all kept",
+  "access kinds: verified_full_copy | verified_copy_completeness_unverified | verified_fragment | clips_only | commercial_release_reported | none_found",
+  "never used as a similarity signal; the TMDB 'lost film' keyword is a survival claim, not content"
+ ],
+ "films": {
+  "tt0010055": {
+   "title": "Day Dreams",
+   "year": 1919,
+   "survival": [
+    {
+     "source": "Wikipedia",
+     "claim": "lost",
+     "url": "https://en.wikipedia.org/wiki/Day_Dreams_(1919_film)"
+    },
+    {
+     "source": "Silent Era PSFL",
+     "claim": "unknown",
+     "url": "https://silentera.com/PSFL/data/D/DayDreams1919.html"
+    }
+   ],
+   "access": [
+    {
+     "kind": "none_found",
+     "where": null,
+     "url": null,
+     "verified_on": null,
+     "notes": null
+    }
+   ]
+  },
+  "tt0008798": {
+   "title": "Your Obedient Servant",
+   "year": 1917,
+   "survival": [
+    {
+     "source": "web search (no archive record found)",
+     "claim": "unknown",
+     "url": null
+    },
+    {
+     "source": "TCM",
+     "claim": "footage re-edited into Black Beauty (1921)",
+     "url": "https://tcm.com/tcmdb/title/491528/black-beauty"
+    },
+    {
+     "source": "Silent Era PSFL (Black Beauty 1921)",
+     "claim": "print exists, 16mm reduction (of the 1921 re-edit)",
+     "url": "https://silentera.com/PSFL/data/B/BlackBeauty1921.html"
+    }
+   ],
+   "access": [
+    {
+     "kind": "none_found",
+     "where": null,
+     "url": null,
+     "verified_on": null,
+     "notes": null
+    }
+   ]
+  },
+  "tt0010109": {
+   "title": "A Fallen Idol",
+   "year": 1919,
+   "survival": [
+    {
+     "source": "Wikipedia",
+     "claim": "lost",
+     "url": "https://en.wikipedia.org/wiki/A_Fallen_Idol"
+    },
+    {
+     "source": "Silent Era PSFL",
+     "claim": "unknown",
+     "url": "https://silentera.com/PSFL/data/F/FallenIdol1919.html"
+    }
+   ],
+   "access": [
+    {
+     "kind": "none_found",
+     "where": null,
+     "url": null,
+     "verified_on": null,
+     "notes": null
+    }
+   ]
+  },
+  "tt0013225": {
+   "title": "The Heart of Lincoln",
+   "year": 1915,
+   "survival": [
+    {
+     "source": "Smithsonian",
+     "claim": "only known copy (16mm, 1922 recut) found 2024 at Historic Films Archive",
+     "url": "https://www.smithsonianmag.com/smart-news/intern-finds-only-known-surviving-copy-of-the-heart-of-lincoln-a-silent-film-thought-to-be-lost-to-history-180986041/"
+    },
+    {
+     "source": "Library of Congress (as reported)",
+     "claim": "previously listed as lost",
+     "url": "https://nbcnews.com/pop-culture/pop-culture-news/silent-film-feared-lost-100-years-found-intern-going-old-boxes-long-is-rcna190830"
+    }
+   ],
+   "access": [
+    {
+     "kind": "clips_only",
+     "where": "Historic Films Archive YouTube channel (reported)",
+     "url": "https://danspapers.com/2025/02/lost-lincoln-silent-film-greenport",
+     "verified_on": "2026-12-01",
+     "notes": "full film not publicly available as of the sources found"
+    }
+   ]
+  },
+  "tt0008696": {
+   "title": "A Trip Through China",
+   "year": 1917,
+   "survival": [
+    {
+     "source": "NFPF",
+     "claim": "incomplete: 108-min copy (Chinese Taipei Film Archive, restored 2013) and an 18-min reel (New Zealand Film Archive); both 'far from complete'",
+     "url": "https://www.filmpreservation.org/preserved-films/screening-room/a-trip-through-china"
+    }
+   ],
+   "access": [
+    {
+     "kind": "verified_fragment",
+     "where": "NFPF Screening Room (18 min, 1 reel of 10)",
+     "url": "https://www.filmpreservation.org/preserved-films/screening-room/a-trip-through-china",
+     "verified_on": "2026-12-01",
+     "notes": null
+    }
+   ]
+  },
+  "tt0007935": {
+   "title": "Fear Not",
+   "year": 1917,
+   "survival": [
+    {
+     "source": "TMDB keyword",
+     "claim": "lost film",
+     "url": null
+    }
+   ],
+   "access": [
+    {
+     "kind": "none_found",
+     "where": null,
+     "url": null,
+     "verified_on": null,
+     "notes": "not checked further"
+    }
+   ]
+  },
+  "tt0010618": {
+   "title": "The Redhead",
+   "year": 1919,
+   "survival": [
+    {
+     "source": "TMDB keyword",
+     "claim": "lost film",
+     "url": null
+    }
+   ],
+   "access": [
+    {
+     "kind": "none_found",
+     "where": null,
+     "url": null,
+     "verified_on": null,
+     "notes": "not checked further"
+    }
+   ]
+  },
+  "tt1349458": {
+   "title": "Die toten Augen",
+   "year": 1917,
+   "survival": [
+    {
+     "source": "TMDB keyword",
+     "claim": "lost film",
+     "url": null
+    }
+   ],
+   "access": [
+    {
+     "kind": "none_found",
+     "where": null,
+     "url": null,
+     "verified_on": null,
+     "notes": "not checked further"
+    }
+   ]
+  },
+  "tt0008679": {
+   "title": "Tillie Wakes Up",
+   "year": 1917,
+   "survival": [
+    {
+     "source": "AFI catalog / LoC survival database (as cited)",
+     "claim": "extant",
+     "url": "https://catalog.afi.com/catalog/moviedetails/16031"
+    },
+    {
+     "source": "Silent Era PSFL",
+     "claim": "16mm reduction print exists",
+     "url": "https://for.silentera.com/PSFL/data/T/TillieWakesUp1917.html"
+    }
+   ],
+   "access": [
+    {
+     "kind": "commercial_release_reported",
+     "where": "DVD release noted by Silent Era",
+     "url": "https://for.silentera.com/PSFL/data/T/TillieWakesUp1917.html",
+     "verified_on": "2026-12-01",
+     "notes": "no free copy found on the Internet Archive; not verified"
+    }
+   ]
+  },
+  "tt0016544": {
+   "title": "The Wizard of Oz",
+   "year": 1925,
+   "survival": [
+    {
+     "source": "Silent Era PSFL",
+     "claim": "print exists (UCLA Film & Television Archive)",
+     "url": "https://www.silentera.com/PSFL/data/W/WizardOfOz1925.html"
+    },
+    {
+     "source": "Wikipedia",
+     "claim": "runtimes 93 min; 85 min cut edition",
+     "url": "https://en.wikipedia.org/wiki/The_Wizard_of_Oz_(1925_film)"
+    }
+   ],
+   "access": [
+    {
+     "kind": "verified_copy_completeness_unverified",
+     "where": "Internet Archive, silent_films/feature_films (85 min, tinted, added soundtrack)",
+     "url": "https://archive.org/details/OliverHardyTheWizardOfOz1925",
+     "verified_on": "2026-12-01",
+     "notes": "length matches the 85-min cut edition"
+    }
+   ]
+  },
+  "tt0003471": {
+   "title": "Traffic in Souls",
+   "year": 1913,
+   "survival": [
+    {
+     "source": "Silent Era PSFL",
+     "claim": "prints at the Library of Congress and Film Preservation Associates",
+     "url": "https://silentera.com/PSFL/data/T/TrafficInSouls1913.html"
+    },
+    {
+     "source": "UCLA",
+     "claim": "35mm preserved print, 88 min",
+     "url": "https://www.cinema.ucla.edu/events/2012-05-10/traffic-souls-1913-where-are-my-children-1916"
+    }
+   ],
+   "access": [
+    {
+     "kind": "verified_copy_completeness_unverified",
+     "where": "Internet Archive, silent_films/feature_films",
+     "url": "https://archive.org/details/silent-traffic-in-souls",
+     "verified_on": "2026-12-01",
+     "notes": "file runs 68.5 min vs 88 min documented: projection speed or a cut; not resolved"
+    }
+   ]
+  }
+ }
+}

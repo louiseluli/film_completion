@@ -115,6 +115,25 @@ CONTENT_COMPONENTS = {
 }
 
 
+# Pre-declared before the rule test was run. Applies to NEWLY IMPORTED films only; films already in the pilot pool are unaffected.
+MIN_EVIDENCE_RULE = {
+    "id": "import-min-evidence@1",
+    "eligible_if": "a usable TMDB plot (overview of at least 80 characters; taglines do not count) AND at least one other content "
+                   "family available in the build: genres (IMDb, or TMDB/Wikidata -- one family), keywords in the scorer's vocabulary, or themes",
+    "not_content": "survival/format tags ('lost film', 'silent film', 'black and white', 'short film') never count as content",
+    "scope": "newly imported films only; scores and the candidate pool are unchanged -- ineligible imports are left out of the list",
+    "short_lists": "if fewer than five films qualify, the list is left short",
+}
+WATCHABILITY_TAGS = {"lost film", "silent film", "black and white", "short film"}
+
+
+def passes_min_evidence(readiness_row: dict) -> bool:
+    """`readiness_row` as produced by readiness(): usable plot plus any other content family. Survival tags never count:
+    the keyword/theme families are judged from the build's vectors, which never carry the watchability tags as content."""
+    other = readiness_row["broad_genres"] or bool(readiness_row["specific_signals"])
+    return bool(readiness_row["usable_plot"] and other)
+
+
 def isolated_db_guard(url: str) -> str:
     """Every write in this module goes to a database whose name says it is the decade experiment -- never production."""
     name = url.rsplit("/", 1)[-1].split("?")[0]
