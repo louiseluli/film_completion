@@ -4,7 +4,7 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-12-01. **§35 is the CURRENT checkpoint** (targeted 1920s pass; same-decade rule test); §34 (viewing labels; 1920s batch); §33 (Related films in the staging pilot); §32 (Related films preview); §31 (minimum-evidence rule test + check set); §30 (decade enrichment batch 2, 1910s); §29 (decade round closed unrun; 31-film audit; first decade enrichment batch in an isolated copy); §28 (the `live-minus-decade@1` blind round built and tested in the test database; not frozen anywhere real); §27 (variant fixed and verified); §26 (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
+Last updated: 2026-12-01. **§36 is the CURRENT checkpoint** (branch `full-catalogue` pushed; commit IDs remapped — see `docs/COMMIT_ID_MAP.md`); §35 (targeted 1920s pass; same-decade rule test); §34 (viewing labels; 1920s batch); §33 (Related films in the staging pilot); §32 (Related films preview); §31 (minimum-evidence rule test + check set); §30 (decade enrichment batch 2, 1910s); §29 (decade round closed unrun; 31-film audit; first decade enrichment batch in an isolated copy); §28 (the `live-minus-decade@1` blind round built and tested in the test database; not frozen anywhere real); §27 (variant fixed and verified); §26 (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
 comparison, blind ranking review); §22 (pool/copy clarity, first comparison) and §21 (Films/TV view, expand-all, closed) and §20 (audit completion, identity review, review set) and §19 remain accurate where §21
 doesn't say otherwise. Sections
 §3, §4 and §9 below are frozen August snapshots and are stale wherever they
@@ -5067,4 +5067,14 @@ Production, both blind reviews, watch history, live scoring and the feature buil
 - **Links**: curated Internet Archive public-domain uploads only (no commercial rips); completeness labelled (The Unknown = cut ~49-min version). Brazil: Lei 9.610/98 art. 44 puts 1920s films in the public domain; archive.org not region-locked; not tested from a Brazilian connection. A Woman of Paris: no link found.
 - **Picks**: Faust → Nosferatu (Murnau); The Unknown → The Circus (circus, darker tone; cut version); The Pilgrim → The Circus (Chaplin).
 - New: `shared_filmmakers` / `connection_kinds` in `related_films.py` (three kinds reported side by side). Proposed (not done): show the three kinds as separate rows on the Related card.
+
+---
+
+## 36. Branch `full-catalogue` pushed; commit IDs remapped — 2026-12-01 (CURRENT)
+
+- At the owner's request, all work is on a new branch, **`full-catalogue`**, pushed to `origin` (`git@github.com:louiseluli/film_completion.git`). `origin/main` is unchanged (still at the last pushed commit); local `main` is unchanged. No force-push.
+- The 195 previously unpushed commits were re-recorded on the branch **without `Co-Authored-By` trailers** (owner's request; `git filter-branch --msg-filter`, limited to `origin/main..full-catalogue`). Code is byte-identical to local `main` (same tree), and every commit keeps its subject, author and date. **Commit IDs changed**: every ID cited in this file from §19 onward refers to the original commit; `docs/COMMIT_ID_MAP.md` maps each original ID to its ID on `full-catalogue`. New commits on this branch carry no trailers.
+- The GitHub repository is **public**. `data/Watched-082026.csv` (the watch history) was already public before this push; the branch adds derived files (watched-cohort manifests, review notes, identity reports).
+- Production, live scores, watch history and blind reviews unchanged. Isolated copies `film_completion_v2_decade1/2/3` and the staging pilot (:8400, `scripts/run_staging_pilot.sh`) remain local only.
+- **Next: "full catalogue for the recommendation system"** — requested by the owner; scope not yet decided (see the owner conversation). Not started.
 
