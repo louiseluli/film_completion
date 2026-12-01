@@ -1,0 +1,90 @@
+{
+ "chosen_on": "2026-12-01",
+ "chosen_before_scoring": true,
+ "rule": "up to six unwatched 1920s features, each named for a sourced reason before any score was computed; links only from curated public-domain uploads (Internet Archive silent/feature film collections), never rips of commercial editions",
+ "anchors": [
+  {
+   "tconst": "tt0013442",
+   "title": "Nosferatu",
+   "year": 1922,
+   "watched": true
+  },
+  {
+   "tconst": "tt0018773",
+   "title": "The Circus",
+   "year": 1928,
+   "watched": true
+  }
+ ],
+ "candidates": [
+  {
+   "tconst": "tt0016847",
+   "title": "Faust",
+   "year": 1926,
+   "anchor": "tt0013442",
+   "reasons": {
+    "shared_filmmaker": "F. W. Murnau directed both (IMDb credits)",
+    "shared_subject": "a supernatural story (the Faust legend; Nosferatu is a vampire story) -- different stories"
+   }
+  },
+  {
+   "tconst": "tt0018455",
+   "title": "Sunrise",
+   "year": 1927,
+   "anchor": "tt0013442",
+   "reasons": {
+    "shared_filmmaker": "F. W. Murnau directed both (IMDb credits)",
+    "shared_subject": null
+   },
+   "note": "filmmaker only -- tests a filmmaker link without a shared subject"
+  },
+  {
+   "tconst": "tt0018528",
+   "title": "The Unknown",
+   "year": 1927,
+   "anchor": "tt0018773",
+   "reasons": {
+    "shared_subject": "a circus setting (Wikipedia; AFI)",
+    "shared_filmmaker": null
+   },
+   "note": "same setting, very different tone: a dark melodrama"
+  },
+  {
+   "tconst": "tt0014972",
+   "title": "He Who Gets Slapped",
+   "year": 1924,
+   "anchor": "tt0018773",
+   "reasons": {
+    "shared_subject": "a circus/clown setting (Wikipedia)",
+    "shared_filmmaker": null
+   }
+  },
+  {
+   "tconst": "tt0014358",
+   "title": "The Pilgrim",
+   "year": 1923,
+   "anchor": "tt0018773",
+   "reasons": {
+    "shared_filmmaker": "Charles Chaplin wrote, directed and starred in both (IMDb credits)",
+    "shared_subject": null
+   },
+   "already_in_pool": true
+  },
+  {
+   "tconst": "tt0014624",
+   "title": "A Woman of Paris: A Drama of Fate",
+   "year": 1923,
+   "anchor": "tt0018773",
+   "reasons": {
+    "shared_filmmaker": "Charles Chaplin wrote and directed both (IMDb credits); he does not star in it",
+    "shared_subject": null
+   },
+   "already_in_pool": true
+  }
+ ],
+ "excluded_as_watched": [
+  "tt0010323 The Cabinet of Dr. Caligari",
+  "tt0012349 The Kid",
+  "tt0015864 The Gold Rush"
+ ]
+}

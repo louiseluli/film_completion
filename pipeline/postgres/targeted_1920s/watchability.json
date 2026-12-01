@@ -1,0 +1,144 @@
+{
+ "schema": "watchability@1",
+ "rules": [
+  "survival and access recorded separately; claims keep their source; conflicts kept; never a similarity signal",
+  "completeness: complete | cut | fragment | unknown -- 'unknown' means the link is verified but not whether the copy is the whole film"
+ ],
+ "films": {
+  "tt0016847": {
+   "title": "Faust",
+   "year": 1926,
+   "survival": [
+    {
+     "source": "Internet Archive (multiple uploads)",
+     "claim": "survives; several versions circulate",
+     "url": "https://archive.org/details/faust.-1926"
+    }
+   ],
+   "access": [
+    {
+     "kind": "verified_copy_completeness_unverified",
+     "where": "Internet Archive (silent feature films collection)",
+     "url": "https://archive.org/details/faust.-1926",
+     "verified_on": "2026-12-01",
+     "completeness": "unknown",
+     "completeness_note": "106 min vs 107 documented; which release version is not identified",
+     "brazil": "Brazil: Lei 9.610/98 art. 44 -- audiovisual works are protected 70 years from 1 January after publication, so the 1920s film itself is public domain in Brazil (an added score or restoration may carry its own rights). The Internet Archive is not region-locked; not tested from a Brazilian connection."
+    }
+   ]
+  },
+  "tt0018455": {
+   "title": "Sunrise",
+   "year": 1927,
+   "survival": [
+    {
+     "source": "Internet Archive",
+     "claim": "survives",
+     "url": "https://archive.org/details/sunrise_1927"
+    }
+   ],
+   "access": [
+    {
+     "kind": "verified_copy_completeness_unverified",
+     "where": "Internet Archive (feature films collection)",
+     "url": "https://archive.org/details/sunrise_1927",
+     "verified_on": "2026-12-01",
+     "completeness": "unknown",
+     "completeness_note": "94 min vs 94 documented",
+     "brazil": "Brazil: Lei 9.610/98 art. 44 -- audiovisual works are protected 70 years from 1 January after publication, so the 1920s film itself is public domain in Brazil (an added score or restoration may carry its own rights). The Internet Archive is not region-locked; not tested from a Brazilian connection."
+    }
+   ]
+  },
+  "tt0018528": {
+   "title": "The Unknown",
+   "year": 1927,
+   "survival": [
+    {
+     "source": "George Eastman Museum",
+     "claim": "2022 restoration adds about 10 min from a Czech export print, close to the original length",
+     "url": "https://www.eastman.org/event/film-screenings/unknown-world-premiere-35mm-preservation"
+    },
+    {
+     "source": "MoMA",
+     "claim": "restoration based on the sole surviving tinted nitrate print (sourcing conflicts with Eastman's account)",
+     "url": "https://www.moma.org/calendar/events/8371"
+    }
+   ],
+   "access": [
+    {
+     "kind": "verified_copy_completeness_unverified",
+     "where": "Internet Archive (silent feature films collection)",
+     "url": "https://archive.org/details/the-unknown-1927-full-length",
+     "verified_on": "2026-12-01",
+     "completeness": "cut",
+     "completeness_note": "the long-circulating ~49-min shorter version; the ~68-min 2022 restoration is not freely available",
+     "brazil": "Brazil: Lei 9.610/98 art. 44 -- audiovisual works are protected 70 years from 1 January after publication, so the 1920s film itself is public domain in Brazil (an added score or restoration may carry its own rights). The Internet Archive is not region-locked; not tested from a Brazilian connection."
+    }
+   ]
+  },
+  "tt0014972": {
+   "title": "He Who Gets Slapped",
+   "year": 1924,
+   "survival": [
+    {
+     "source": "Internet Archive (multiple uploads)",
+     "claim": "survives",
+     "url": "https://archive.org/details/he-who-gets-slapped_202101"
+    }
+   ],
+   "access": [
+    {
+     "kind": "verified_copy_completeness_unverified",
+     "where": "Internet Archive (feature films collection)",
+     "url": "https://archive.org/details/he-who-gets-slapped_202101",
+     "verified_on": "2026-12-01",
+     "completeness": "unknown",
+     "completeness_note": "runs 72 min vs 95 documented: a faster projection speed or a cut, not resolved",
+     "brazil": "Brazil: Lei 9.610/98 art. 44 -- audiovisual works are protected 70 years from 1 January after publication, so the 1920s film itself is public domain in Brazil (an added score or restoration may carry its own rights). The Internet Archive is not region-locked; not tested from a Brazilian connection."
+    }
+   ]
+  },
+  "tt0014358": {
+   "title": "The Pilgrim",
+   "year": 1923,
+   "survival": [
+    {
+     "source": "Internet Archive",
+     "claim": "survives",
+     "url": "https://archive.org/details/the-pilgrim-1923-directed-by-charlie-chaplin"
+    }
+   ],
+   "access": [
+    {
+     "kind": "verified_copy_completeness_unverified",
+     "where": "Internet Archive (feature films collection)",
+     "url": "https://archive.org/details/the-pilgrim-1923-directed-by-charlie-chaplin",
+     "verified_on": "2026-12-01",
+     "completeness": "unknown",
+     "completeness_note": "41 min vs 47 documented",
+     "brazil": "Brazil: Lei 9.610/98 art. 44 -- audiovisual works are protected 70 years from 1 January after publication, so the 1920s film itself is public domain in Brazil (an added score or restoration may carry its own rights). The Internet Archive is not region-locked; not tested from a Brazilian connection."
+    }
+   ]
+  },
+  "tt0014624": {
+   "title": "A Woman of Paris: A Drama of Fate",
+   "year": 1923,
+   "survival": [
+    {
+     "source": "Internet Archive",
+     "claim": "survives (only trailers and short clips uploaded)",
+     "url": null
+    }
+   ],
+   "access": [
+    {
+     "kind": "clips_only",
+     "where": "Internet Archive: trailers and clips of 1-2 min only",
+     "url": null,
+     "verified_on": null,
+     "notes": "no full free copy found"
+    }
+   ]
+  }
+ }
+}
