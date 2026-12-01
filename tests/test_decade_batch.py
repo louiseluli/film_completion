@@ -90,3 +90,22 @@ def test_shared_evidence_is_split_into_specific_broad_period_and_production():
 def test_fiction_and_silent_labels_are_never_counted_as_specific_subjects():
     c = db.classify_shared({"shared_extended_genres": ["fiction film", "silent film", "drama film", "documentary film"]})
     assert c["specific"] == [] and c["period_format"] == ["silent film"]
+
+
+def test_the_rule_drops_only_ineligible_imports_and_never_pads():
+    ranked = [{"tconst": t} for t in ("imp_thin", "old1", "imp_ok", "imp_thin2", "old2", "old3", "old4")]
+    fam = {"imp_thin": {"eligible": False}, "imp_ok": {"eligible": True}, "imp_thin2": {"eligible": False}}
+    kept = [r["tconst"] for r in db.apply_rule(ranked, {"imp_thin", "imp_ok", "imp_thin2"}, fam)]
+    assert kept == ["old1", "imp_ok", "old2", "old3", "old4"]
+    assert [r["tconst"] for r in db.apply_rule(ranked[:3], {"imp_thin", "imp_ok", "imp_thin2"}, fam)] == ["old1", "imp_ok"]
+
+
+def test_the_rule_text_is_fixed_and_survival_tags_are_not_content():
+    assert db.MIN_EVIDENCE_RULE["id"] == "import-min-evidence@1"
+    assert {"lost film", "silent film"} <= db.WATCHABILITY_TAGS
+    assert "taglines do not count" in db.MIN_EVIDENCE_RULE["eligible_if"]
+
+
+def test_a_shared_format_or_survival_keyword_is_period_not_a_specific_connection():
+    c = db.classify_shared({"shared_keywords": ["silent film", "magic"], "shared_extended_genres": ["silent film"]})
+    assert c["specific"] == ["keyword: magic"] and "silent film" in c["period_format"]

@@ -127,11 +127,37 @@ MIN_EVIDENCE_RULE = {
 WATCHABILITY_TAGS = {"lost film", "silent film", "black and white", "short film"}
 
 
-def passes_min_evidence(readiness_row: dict) -> bool:
-    """`readiness_row` as produced by readiness(): usable plot plus any other content family. Survival tags never count:
-    the keyword/theme families are judged from the build's vectors, which never carry the watchability tags as content."""
-    other = readiness_row["broad_genres"] or bool(readiness_row["specific_signals"])
-    return bool(readiness_row["usable_plot"] and other)
+def content_families(cur, build_id: str, tconsts: list[str]) -> dict[str, dict]:
+    """Per title, the content families the rule looks at, judged from LABELS (so survival/format tags never count):
+    usable plot (overview only), genres (IMDb or TMDB/Wikidata), content keywords (in the scorer's top-500 vocabulary as the
+    builder computes it, minus watchability tags), themes; plus whether a subgenre/keyword/theme is SPECIFIC."""
+    cur.execute(f"SELECT tconst FROM enrichment.tmdb_detail WHERE tconst = ANY(%s) AND length(coalesce(overview,'')) >= {USABLE_PLOT_CHARS}", (tconsts,))
+    plot = {r[0] for r in cur.fetchall()}
+    cur.execute("SELECT DISTINCT tconst FROM core.title_genres_imdb WHERE tconst = ANY(%s)", (tconsts,))
+    imdb_g = {r[0] for r in cur.fetchall()}
+    cur.execute("SELECT tconst, genre FROM enrichment.tmdb_genres WHERE tconst = ANY(%s) UNION ALL "
+                "SELECT tconst, coalesce(genre_label, genre_qid) FROM enrichment.wikidata_genres WHERE tconst = ANY(%s)", (tconsts, tconsts))
+    ext: dict[str, list] = defaultdict(list)
+    for t, g in cur.fetchall():
+        ext[t].append(g)
+    cur.execute("SELECT keyword FROM enrichment.tmdb_keywords")
+    vocab = {k for k, _ in Counter(r[0] for r in cur.fetchall()).most_common(500)}
+    cur.execute("SELECT tconst, keyword FROM enrichment.tmdb_keywords WHERE tconst = ANY(%s)", (tconsts,))
+    kws: dict[str, list] = defaultdict(list)
+    for t, k in cur.fetchall():
+        if k in vocab and k.lower() not in WATCHABILITY_TAGS:
+            kws[t].append(k)
+    cur.execute("SELECT DISTINCT tconst FROM enrichment.wikidata_themes WHERE tconst = ANY(%s)", (tconsts,))
+    themes = {r[0] for r in cur.fetchall()}
+    out = {}
+    for t in tconsts:
+        genre_labels = [g for g in ext.get(t, []) if g.lower() not in WATCHABILITY_TAGS]
+        fams = [f for f, ok in (("genres", t in imdb_g or bool(genre_labels)), ("keywords", bool(kws.get(t))), ("themes", t in themes)) if ok]
+        specific = classify_shared({"shared_extended_genres": ext.get(t, [])})["specific"] + [f"keyword: {k}" for k in kws.get(t, [])] \
+            + (["themes"] if t in themes else [])
+        out[t] = {"usable_plot": t in plot, "other_families": fams, "specific": specific,
+                  "eligible": t in plot and bool(fams)}
+    return out
 
 
 def isolated_db_guard(url: str) -> str:
@@ -299,7 +325,9 @@ def classify_shared(shared: dict) -> dict:
             broad.append(g)
         else:
             specific.append(g)
-    specific += [f"keyword: {k}" for k in shared.get("shared_keywords", [])] + [f"theme: {t}" for t in shared.get("shared_themes", [])]
+    period += [k for k in shared.get("shared_keywords", []) if k.lower() in WATCHABILITY_TAGS]
+    specific += [f"keyword: {k}" for k in shared.get("shared_keywords", []) if k.lower() not in WATCHABILITY_TAGS] \
+        + [f"theme: {t}" for t in shared.get("shared_themes", [])]
     if shared.get("same_decade"):
         period.append(f"same decade ({shared.get('decade')}s)")
     production = ([f"language label {shared.get('language')}"] if shared.get("same_language") else []) + \
@@ -588,9 +616,122 @@ def run(label: str, iso_name: str, work_dir: str, out_dir: str, decade: int | No
     return rep
 
 
+
+# ---- minimum-evidence rule test (on an existing batch copy) --------------------------------------------------------
+def _top_entries(cur, anchor: str, rows: list[dict], imported: set, fam: dict) -> list[dict]:
+    cur.execute("SELECT tconst, primary_title, start_year FROM core.titles WHERE tconst = ANY(%s)", ([r["tconst"] for r in rows],))
+    meta = {t: (title, y) for t, title, y in cur.fetchall()}
+    out = []
+    for r in rows:
+        d = drivers(cur, anchor, r["tconst"], r["component_scores"])
+        out.append({"rank": r["rank"], "tconst": r["tconst"], "title": meta[r["tconst"]][0], "year": meta[r["tconst"]][1],
+                    "imported": r["tconst"] in imported, "components_used": r["n_components_used"], "score": round(r["score"], 4),
+                    "top_drivers": d["top_drivers"], "shared_evidence": d["evidence"],
+                    "specific_connection": bool(d["evidence"]["specific"]),
+                    "rule": fam.get(r["tconst"])})
+    return out
+
+
+def apply_rule(ranked: list[dict], imported: set, fam: dict, top: int = 5) -> list[dict]:
+    """Keeps every film already in the pool and only the imported films the rule admits; never pads a short list."""
+    return [r for r in ranked if r["tconst"] not in imported or fam[r["tconst"]]["eligible"]][:top]
+
+
+def _rule_lists(cur, build_id: str, anchors: list[dict], pool: list[str], imported: set, fam: dict) -> dict:
+    res = {}
+    for a in anchors:
+        ranked = rank(cur, build_id, a["tconst"], pool)
+        ruled = apply_rule(ranked, imported, fam)
+        res[a["tconst"]] = {"current_top5": _top_entries(cur, a["tconst"], ranked[:5], imported, fam),
+                            "with_rule_top5": _top_entries(cur, a["tconst"], ruled, imported, fam),
+                            "imported_removed_by_rule_in_current_top5": sum(1 for r in ranked[:5] if r["tconst"] in imported and not fam[r["tconst"]]["eligible"]),
+                            "ranks": {r["tconst"]: r["rank"] for r in ranked}}
+    return res
+
+
+def run_rule_test(work_dir: str, out_dir: str, iso_name: str = "film_completion_v2_decade2", label: str = "decade2") -> dict:
+    import psycopg2
+    from urllib.parse import quote, urlparse
+
+    from config import DATA_DIR
+    from pilot.recommendation_service import candidate_pool
+    from pipeline.postgres.build_candidate_manifest_a2 import PINNED_SNAPSHOT_DIR
+    from pipeline.postgres.import_imdb_candidates import import_candidate_titles
+
+    sqlite_src = os.path.join(DATA_DIR, "film_completion.db")
+    prod = psycopg2.connect(os.environ["FILM_COMPLETION_PG_DATABASE_URL"])
+    prod.set_session(readonly=True)
+    pc = prod.cursor()
+    rep: dict = {"rule": MIN_EVIDENCE_RULE, "protected_before": protected_state(pc, sqlite_src)}
+    base = json.load(open(os.path.join(out_dir, "report.json")))
+    check = json.load(open(os.path.join(out_dir, "check_set.json")))
+    anchors, batch = base["anchors"], [t["tconst"] for t in base["batch"]["titles"]]
+    u = urlparse(os.environ["FILM_COMPLETION_PG_DATABASE_URL"])
+    iso_url = f"postgresql://film_completion_admin:{quote(os.environ['FILM_COMPLETION_PG_ADMIN_PASSWORD'], safe='')}@{u.hostname}:{u.port or 5432}/{iso_name}"
+    isolated_db_guard(iso_url)
+    iso = psycopg2.connect(iso_url)
+    ic = iso.cursor()
+
+    # Part 1: the 25-film batch, existing enriched build, scorer and pool fixed
+    b2 = base["builds"]["B2_described"]
+    pool = candidate_pool(ic, "films", "unwatched", False)["eligible"]
+    rep["part1_pool"] = len(pool)
+    rep["part1_pool_equals_batch_report"] = len(pool) == base["B2"]["pool"]
+    fam = content_families(ic, b2, batch)
+    rep["part1_batch_eligibility"] = {"eligible": sum(v["eligible"] for v in fam.values()), "of": len(batch),
+                                      "with_specific_signal": sum(bool(v["specific"]) for v in fam.values()), "per_title": fam}
+    rep["part1"] = _rule_lists(ic, b2, anchors, pool, set(batch), fam)
+
+    # Part 2: the pre-registered check set, imported and enriched the same way, in a new build
+    check_t = [f["tconst"] for f in check["films"]]
+    pc.execute("SELECT DISTINCT tconst FROM personal.watch_sessions WHERE tconst = ANY(%s)", (check_t,))
+    if pc.fetchall():
+        raise RuntimeError("a check-set film is watched")
+    imp = import_candidate_titles(iso, PINNED_SNAPSHOT_DIR, PINNED_SNAPSHOT_ID, check_t, datetime.now(timezone.utc).isoformat())
+    iso.commit()
+    sconn = sqlite3.connect(os.path.join(work_dir, "acquisition_clone.db"))
+    enr = enrich_clone(sconn, [{"tconst": t} for t in check_t], os.path.join(out_dir, "provenance_check_set"))
+    sync_to_isolated(sconn, iso, check_t, enr["wikidata_p345"]["qids"])
+    sconn.close()
+    rep["part2_import"] = {"found": imp.tconsts_found_in_basics, "enrichment": enr, "coverage": field_coverage(ic, check_t)}
+    b3 = build(iso, f"{label}_b3_checkset")
+    pool3 = candidate_pool(ic, "films", "unwatched", False)["eligible"]
+    imported3 = set(batch) | set(check_t)
+    fam3 = content_families(ic, b3, sorted(imported3))
+    rep["part2_pool"] = len(pool3)
+    rep["part2_check_eligibility"] = {t: fam3[t] for t in check_t}
+    rep["part2"] = _rule_lists(ic, b3, anchors, pool3, imported3, fam3)
+    rep["part2_check_films"] = {}
+    for f in check["films"]:
+        t = f["tconst"]
+        per_anchor = {}
+        for a in anchors:
+            row = next(r for r in rank(ic, b3, a["tconst"], pool3) if r["tconst"] == t)
+            d = drivers(ic, a["tconst"], t, row["component_scores"])
+            ranked = rank(ic, b3, a["tconst"], pool3)
+            ruled = [r for r in ranked if r["tconst"] not in imported3 or fam3[r["tconst"]]["eligible"]]
+            per_anchor[a["tconst"]] = {"rank_current": row["rank"],
+                                       "rank_with_rule": next((i for i, r in enumerate(ruled, 1) if r["tconst"] == t), None),
+                                       "components_used": row["n_components_used"], "score": round(row["score"], 4),
+                                       "top_drivers": d["top_drivers"], "shared_evidence": d["evidence"],
+                                       "plot_similarity": None if row["component_scores"].get("combined_text_embedding") is None
+                                       else round(row["component_scores"]["combined_text_embedding"], 3)}
+        rep["part2_check_films"][t] = {"title": f["title"], "role": f["role"], "documented_anchor": f["anchor"], "per_anchor": per_anchor}
+    rep["builds"] = {"B2": b2, "B3": b3}
+    iso.close()
+    rep["protected_after"] = protected_state(pc, sqlite_src)
+    rep["production_unchanged"] = rep["protected_after"] == rep["protected_before"]
+    with open(os.path.join(out_dir, "rule_test_report.json"), "w") as f:
+        json.dump(rep, f, indent=1, default=str)
+    return rep
+
 if __name__ == "__main__":
     import sys
 
+    if len(sys.argv) > 2 and sys.argv[1] == "rule-test":
+        out = run_rule_test(sys.argv[2], "pipeline/postgres/decade_batch2")
+        print(json.dumps({"production_unchanged": out["production_unchanged"]}))
+        raise SystemExit(0)
     if len(sys.argv) < 2 or sys.argv[1] not in ("inventory", "run"):
         print("usage: python -m pipeline.postgres.decade_batch inventory | run <work_dir> [--batch N] [--decade YYYY]")
         raise SystemExit(1)

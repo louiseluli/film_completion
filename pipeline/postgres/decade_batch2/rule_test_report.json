@@ -1,0 +1,4399 @@
+{
+ "rule": {
+  "id": "import-min-evidence@1",
+  "eligible_if": "a usable TMDB plot (overview of at least 80 characters; taglines do not count) AND at least one other content family available in the build: genres (IMDb, or TMDB/Wikidata -- one family), keywords in the scorer's vocabulary, or themes",
+  "not_content": "survival/format tags ('lost film', 'silent film', 'black and white', 'short film') never count as content",
+  "scope": "newly imported films only; scores and the candidate pool are unchanged -- ineligible imports are left out of the list",
+  "short_lists": "if fewer than five films qualify, the list is left short"
+ },
+ "protected_before": {
+  "core_titles": 2591,
+  "watch_sessions": 2358,
+  "review_items": 34,
+  "review_labels": 23,
+  "revealed_items": 16,
+  "identity_corrections": 264,
+  "feature_builds": "12:pg_watched_v9_cinemorgue_claims_scoped_20261001",
+  "acquisition_sqlite": {
+   "size": 69922230272,
+   "mtime": 1791009442.2659192
+  }
+ },
+ "part1_pool": 256,
+ "part1_pool_equals_batch_report": true,
+ "part1_batch_eligibility": {
+  "eligible": 7,
+  "of": 25,
+  "with_specific_signal": 0,
+  "per_title": {
+   "tt1080908": {
+    "usable_plot": false,
+    "other_families": [],
+    "specific": [],
+    "eligible": false
+   },
+   "tt0010618": {
+    "usable_plot": true,
+    "other_families": [
+     "genres"
+    ],
+    "specific": [],
+    "eligible": true
+   },
+   "tt0201461": {
+    "usable_plot": false,
+    "other_families": [],
+    "specific": [],
+    "eligible": false
+   },
+   "tt7340724": {
+    "usable_plot": false,
+    "other_families": [
+     "genres"
+    ],
+    "specific": [],
+    "eligible": false
+   },
+   "tt0448839": {
+    "usable_plot": false,
+    "other_families": [],
+    "specific": [],
+    "eligible": false
+   },
+   "tt0455184": {
+    "usable_plot": false,
+    "other_families": [],
+    "specific": [],
+    "eligible": false
+   },
+   "tt0013225": {
+    "usable_plot": true,
+    "other_families": [
+     "genres"
+    ],
+    "specific": [],
+    "eligible": true
+   },
+   "tt1349458": {
+    "usable_plot": false,
+    "other_families": [],
+    "specific": [],
+    "eligible": false
+   },
+   "tt0461136": {
+    "usable_plot": false,
+    "other_families": [
+     "genres"
+    ],
+    "specific": [],
+    "eligible": false
+   },
+   "tt1045259": {
+    "usable_plot": false,
+    "other_families": [],
+    "specific": [],
+    "eligible": false
+   },
+   "tt1329258": {
+    "usable_plot": false,
+    "other_families": [
+     "genres"
+    ],
+    "specific": [],
+    "eligible": false
+   },
+   "tt1401220": {
+    "usable_plot": false,
+    "other_families": [],
+    "specific": [],
+    "eligible": false
+   },
+   "tt0139441": {
+    "usable_plot": false,
+    "other_families": [
+     "genres"
+    ],
+    "specific": [],
+    "eligible": false
+   },
+   "tt1548807": {
+    "usable_plot": false,
+    "other_families": [],
+    "specific": [],
+    "eligible": false
+   },
+   "tt0008696": {
+    "usable_plot": true,
+    "other_families": [
+     "genres"
+    ],
+    "specific": [],
+    "eligible": true
+   },
+   "tt1682315": {
+    "usable_plot": false,
+    "other_families": [],
+    "specific": [],
+    "eligible": false
+   },
+   "tt0003613": {
+    "usable_plot": false,
+    "other_families": [
+     "genres"
+    ],
+    "specific": [],
+    "eligible": false
+   },
+   "tt0009993": {
+    "usable_plot": false,
+    "other_families": [
+     "genres"
+    ],
+    "specific": [],
+    "eligible": false
+   },
+   "tt0010109": {
+    "usable_plot": true,
+    "other_families": [
+     "genres"
+    ],
+    "specific": [],
+    "eligible": true
+   },
+   "tt0008798": {
+    "usable_plot": true,
+    "other_families": [
+     "genres"
+    ],
+    "specific": [],
+    "eligible": true
+   },
+   "tt0182436": {
+    "usable_plot": false,
+    "other_families": [
+     "genres"
+    ],
+    "specific": [],
+    "eligible": false
+   },
+   "tt0476774": {
+    "usable_plot": false,
+    "other_families": [
+     "genres"
+    ],
+    "specific": [],
+    "eligible": false
+   },
+   "tt0007935": {
+    "usable_plot": true,
+    "other_families": [
+     "genres"
+    ],
+    "specific": [],
+    "eligible": true
+   },
+   "tt1064752": {
+    "usable_plot": false,
+    "other_families": [
+     "genres"
+    ],
+    "specific": [],
+    "eligible": false
+   },
+   "tt0010055": {
+    "usable_plot": true,
+    "other_families": [
+     "genres"
+    ],
+    "specific": [],
+    "eligible": true
+   }
+  }
+ },
+ "part1": {
+  "tt0003565": {
+   "current_top5": [
+    {
+     "rank": 1,
+     "tconst": "tt0056960",
+     "title": "The Cracksman",
+     "year": 1963,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.6813,
+     "top_drivers": [
+      {
+       "label": "Same original language (de)",
+       "share": 0.18
+      },
+      {
+       "label": "Shares the genre(s) Comedy, Crime",
+       "share": 0.18
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.18
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy",
+       "Crime",
+       "comedy film"
+      ],
+      "period_format": [],
+      "production": [
+       "language label de",
+       "country DE"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 2,
+     "tconst": "tt0461136",
+     "title": "Das Auge des G\u00f6tzen",
+     "year": 1919,
+     "imported": true,
+     "components_used": 7,
+     "score": 0.4358,
+     "top_drivers": [
+      {
+       "label": "Same original language (de)",
+       "share": 0.33
+      },
+      {
+       "label": "Same origin country (DE)",
+       "share": 0.33
+      },
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.33
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Crime"
+      ],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": [
+       "language label de",
+       "country DE"
+      ]
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [
+       "genres"
+      ],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 3,
+     "tconst": "tt0094797",
+     "title": "Brennende Betten",
+     "year": 1988,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.4303,
+     "top_drivers": [
+      {
+       "label": "Same original language (de)",
+       "share": 0.29
+      },
+      {
+       "label": "Same origin country (DE)",
+       "share": 0.29
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.23
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [],
+      "production": [
+       "language label de",
+       "country DE"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 4,
+     "tconst": "tt0114429",
+     "title": "Shirli-myrli",
+     "year": 1995,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.4171,
+     "top_drivers": [
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.29
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.23
+      },
+      {
+       "label": "Shares the genre(s) Comedy",
+       "share": 0.21
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy",
+       "comedy film"
+      ],
+      "period_format": [],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 5,
+     "tconst": "tt0057055",
+     "title": "Father Came Too!",
+     "year": 1964,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.3983,
+     "top_drivers": [
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.3
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.24
+      },
+      {
+       "label": "Shares the genre(s) Comedy",
+       "share": 0.22
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy",
+       "comedy film"
+      ],
+      "period_format": [],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": null
+    }
+   ],
+   "with_rule_top5": [
+    {
+     "rank": 1,
+     "tconst": "tt0056960",
+     "title": "The Cracksman",
+     "year": 1963,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.6813,
+     "top_drivers": [
+      {
+       "label": "Same original language (de)",
+       "share": 0.18
+      },
+      {
+       "label": "Shares the genre(s) Comedy, Crime",
+       "share": 0.18
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.18
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy",
+       "Crime",
+       "comedy film"
+      ],
+      "period_format": [],
+      "production": [
+       "language label de",
+       "country DE"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 3,
+     "tconst": "tt0094797",
+     "title": "Brennende Betten",
+     "year": 1988,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.4303,
+     "top_drivers": [
+      {
+       "label": "Same original language (de)",
+       "share": 0.29
+      },
+      {
+       "label": "Same origin country (DE)",
+       "share": 0.29
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.23
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [],
+      "production": [
+       "language label de",
+       "country DE"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 4,
+     "tconst": "tt0114429",
+     "title": "Shirli-myrli",
+     "year": 1995,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.4171,
+     "top_drivers": [
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.29
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.23
+      },
+      {
+       "label": "Shares the genre(s) Comedy",
+       "share": 0.21
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy",
+       "comedy film"
+      ],
+      "period_format": [],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 5,
+     "tconst": "tt0057055",
+     "title": "Father Came Too!",
+     "year": 1964,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.3983,
+     "top_drivers": [
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.3
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.24
+      },
+      {
+       "label": "Shares the genre(s) Comedy",
+       "share": 0.22
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy",
+       "comedy film"
+      ],
+      "period_format": [],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 6,
+     "tconst": "tt0073008",
+     "title": "The Fortune",
+     "year": 1975,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.3901,
+     "top_drivers": [
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.28
+      },
+      {
+       "label": "Shares the genre(s) Comedy, Crime",
+       "share": 0.26
+      },
+      {
+       "label": "Shares the extended classification(s) Comedy, Crime, comedy film, crime film",
+       "share": 0.23
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy",
+       "Crime",
+       "comedy film",
+       "crime film"
+      ],
+      "period_format": [],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": null
+    }
+   ],
+   "imported_removed_by_rule_in_current_top5": 1,
+   "ranks": {
+    "tt0056960": 1,
+    "tt0461136": 2,
+    "tt0094797": 3,
+    "tt0114429": 4,
+    "tt0057055": 5,
+    "tt0073008": 6,
+    "tt1349458": 7,
+    "tt0052545": 8,
+    "tt0050243": 9,
+    "tt0061523": 10,
+    "tt0040599": 11,
+    "tt0102603": 12,
+    "tt0039631": 13,
+    "tt0119214": 14,
+    "tt0087815": 15,
+    "tt0109959": 16,
+    "tt0071514": 17,
+    "tt0050598": 18,
+    "tt0120373": 19,
+    "tt0079367": 20,
+    "tt0008696": 21,
+    "tt0029675": 22,
+    "tt0074512": 23,
+    "tt0062759": 24,
+    "tt0041259": 25,
+    "tt0213322": 26,
+    "tt0430162": 27,
+    "tt0086625": 28,
+    "tt0029626": 29,
+    "tt0346484": 30,
+    "tt0113161": 31,
+    "tt0021759": 32,
+    "tt0106941": 33,
+    "tt0044916": 34,
+    "tt0058153": 35,
+    "tt0067589": 36,
+    "tt1893195": 37,
+    "tt0246464": 38,
+    "tt0091738": 39,
+    "tt22001304": 40,
+    "tt0010055": 41,
+    "tt0118836": 42,
+    "tt0017328": 43,
+    "tt4025514": 44,
+    "tt0082763": 45,
+    "tt0089652": 46,
+    "tt0104376": 47,
+    "tt0045897": 48,
+    "tt0078128": 49,
+    "tt0025164": 50,
+    "tt0031602": 51,
+    "tt0054473": 52,
+    "tt0068310": 53,
+    "tt0111400": 54,
+    "tt0080062": 55,
+    "tt0079484": 56,
+    "tt0120838": 57,
+    "tt0017075": 58,
+    "tt0057193": 59,
+    "tt0077541": 60,
+    "tt0069881": 61,
+    "tt0029058": 62,
+    "tt0219854": 63,
+    "tt0078723": 64,
+    "tt0056870": 65,
+    "tt0115697": 66,
+    "tt0110074": 67,
+    "tt0069518": 68,
+    "tt0081633": 69,
+    "tt0186016": 70,
+    "tt0033221": 71,
+    "tt0080025": 72,
+    "tt0114694": 73,
+    "tt0063105": 74,
+    "tt0043327": 75,
+    "tt0025163": 76,
+    "tt0024800": 77,
+    "tt0075439": 78,
+    "tt0076227": 79,
+    "tt0074747": 80,
+    "tt0019690": 81,
+    "tt0087910": 82,
+    "tt0110999": 83,
+    "tt0101452": 84,
+    "tt0113538": 85,
+    "tt0032049": 86,
+    "tt0098482": 87,
+    "tt0265087": 88,
+    "tt0449089": 89,
+    "tt1329258": 90,
+    "tt0037576": 91,
+    "tt0108308": 92,
+    "tt0192494": 93,
+    "tt0007935": 94,
+    "tt0004099": 95,
+    "tt0033150": 96,
+    "tt0058315": 97,
+    "tt0023277": 98,
+    "tt0080736": 99,
+    "tt1080908": 100,
+    "tt1548807": 101,
+    "tt0201461": 102,
+    "tt0023322": 103,
+    "tt0091059": 104,
+    "tt0037017": 105,
+    "tt0064265": 106,
+    "tt0022525": 107,
+    "tt0033076": 108,
+    "tt0019702": 109,
+    "tt0019288": 110,
+    "tt0445848": 111,
+    "tt0070297": 112,
+    "tt0050096": 113,
+    "tt0053084": 114,
+    "tt0020649": 115,
+    "tt0033792": 116,
+    "tt4383594": 117,
+    "tt0129119": 118,
+    "tt0029940": 119,
+    "tt0013225": 120,
+    "tt0054387": 121,
+    "tt0086491": 122,
+    "tt0066808": 123,
+    "tt0117731": 124,
+    "tt0017935": 125,
+    "tt0029171": 126,
+    "tt0106220": 127,
+    "tt0014358": 128,
+    "tt0016094": 129,
+    "tt0092530": 130,
+    "tt0476774": 131,
+    "tt0139441": 132,
+    "tt0092007": 133,
+    "tt5052474": 134,
+    "tt0133152": 135,
+    "tt0019377": 136,
+    "tt0020873": 137,
+    "tt0103874": 138,
+    "tt0021327": 139,
+    "tt1139797": 140,
+    "tt0024903": 141,
+    "tt0004558": 142,
+    "tt0003613": 143,
+    "tt5606664": 144,
+    "tt0111280": 145,
+    "tt0116367": 146,
+    "tt0012565": 147,
+    "tt0099088": 148,
+    "tt0365748": 149,
+    "tt0096928": 150,
+    "tt0020305": 151,
+    "tt0047577": 152,
+    "tt1798684": 153,
+    "tt0004207": 154,
+    "tt0176892": 155,
+    "tt0022006": 156,
+    "tt0120804": 157,
+    "tt5040012": 158,
+    "tt0120611": 159,
+    "tt0435625": 160,
+    "tt0363547": 161,
+    "tt0463854": 162,
+    "tt1077368": 163,
+    "tt0025580": 164,
+    "tt0103644": 165,
+    "tt0025366": 166,
+    "tt0014624": 167,
+    "tt0098480": 168,
+    "tt0120738": 169,
+    "tt0023659": 170,
+    "tt0025965": 171,
+    "tt0123755": 172,
+    "tt0015770": 173,
+    "tt0008798": 174,
+    "tt0010109": 175,
+    "tt9764362": 176,
+    "tt0110622": 177,
+    "tt0030685": 178,
+    "tt0010618": 179,
+    "tt1156398": 180,
+    "tt0090605": 181,
+    "tt0090192": 182,
+    "tt11378946": 183,
+    "tt2404435": 184,
+    "tt0293092": 185,
+    "tt0056869": 186,
+    "tt0120184": 187,
+    "tt0049964": 188,
+    "tt0134847": 189,
+    "tt0048554": 190,
+    "tt0023479": 191,
+    "tt15791034": 192,
+    "tt0408236": 193,
+    "tt0022043": 194,
+    "tt0455184": 195,
+    "tt0448839": 196,
+    "tt1682315": 197,
+    "tt1045259": 198,
+    "tt1401220": 199,
+    "tt0023278": 200,
+    "tt0053895": 201,
+    "tt0822854": 202,
+    "tt0019205": 203,
+    "tt0268695": 204,
+    "tt4972582": 205,
+    "tt0052002": 206,
+    "tt0110148": 207,
+    "tt0106308": 208,
+    "tt6823368": 209,
+    "tt0370263": 210,
+    "tt2302755": 211,
+    "tt5442430": 212,
+    "tt0024771": 213,
+    "tt0070047": 214,
+    "tt18412256": 215,
+    "tt0021988": 216,
+    "tt28015403": 217,
+    "tt0118583": 218,
+    "tt0023279": 219,
+    "tt0182436": 220,
+    "tt7340724": 221,
+    "tt0009993": 222,
+    "tt0018835": 223,
+    "tt0480249": 224,
+    "tt31193180": 225,
+    "tt0087800": 226,
+    "tt10954984": 227,
+    "tt0349683": 228,
+    "tt0078401": 229,
+    "tt11866324": 230,
+    "tt7984734": 231,
+    "tt1064752": 232,
+    "tt0077651": 233,
+    "tt1312221": 234,
+    "tt1179933": 235,
+    "tt8228288": 236,
+    "tt0816711": 237,
+    "tt0023842": 238,
+    "tt0023973": 239,
+    "tt0026956": 240,
+    "tt0187738": 241,
+    "tt2316204": 242,
+    "tt0048696": 243,
+    "tt0019983": 244,
+    "tt0053653": 245,
+    "tt0015903": 246,
+    "tt0024041": 247,
+    "tt0015866": 248,
+    "tt0046876": 249,
+    "tt1060277": 250,
+    "tt0024631": 251,
+    "tt0461193": 252,
+    "tt6253322": 253,
+    "tt1179904": 254,
+    "tt0185937": 255,
+    "tt0372213": 256
+   }
+  },
+  "tt0004457": {
+   "current_top5": [
+    {
+     "rank": 1,
+     "tconst": "tt0455184",
+     "title": "La pupilla",
+     "year": 1916,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8879,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.56
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.44
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 2,
+     "tconst": "tt0448839",
+     "title": "Verrat und S\u00fchne",
+     "year": 1919,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8879,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.56
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.44
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 3,
+     "tconst": "tt1682315",
+     "title": "Miss Fluffy Ruffles",
+     "year": 1918,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8879,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.56
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.44
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 4,
+     "tconst": "tt1045259",
+     "title": "Yoshida goten",
+     "year": 1916,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8879,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.56
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.44
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 5,
+     "tconst": "tt1401220",
+     "title": "Il blasone maledetto",
+     "year": 1919,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8879,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.56
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.44
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    }
+   ],
+   "with_rule_top5": [
+    {
+     "rank": 7,
+     "tconst": "tt0004099",
+     "title": "His Majesty, the Scarecrow of Oz",
+     "year": 1914,
+     "imported": false,
+     "components_used": 9,
+     "score": 0.7965,
+     "top_drivers": [
+      {
+       "label": "Shares the genre(s) Adventure, Comedy, Family",
+       "share": 0.14
+      },
+      {
+       "label": "Same original language (en)",
+       "share": 0.14
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.14
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Adventure",
+       "Comedy",
+       "Family",
+       "Fantasy"
+      ],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)"
+      ],
+      "production": [
+       "language label en",
+       "country US",
+       "director J. Farrell MacDonald"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 13,
+     "tconst": "tt0010055",
+     "title": "Day Dreams",
+     "year": 1919,
+     "imported": true,
+     "components_used": 8,
+     "score": 0.6958,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.18
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.18
+      },
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.18
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)"
+      ],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": true,
+      "other_families": [
+       "genres"
+      ],
+      "specific": [],
+      "eligible": true
+     }
+    },
+    {
+     "rank": 14,
+     "tconst": "tt0004207",
+     "title": "The Last Egyptian",
+     "year": 1914,
+     "imported": false,
+     "components_used": 4,
+     "score": 0.6634,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.38
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.29
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.21
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Adventure"
+      ],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": [
+       "director J. Farrell MacDonald"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 15,
+     "tconst": "tt0008798",
+     "title": "Your Obedient Servant",
+     "year": 1917,
+     "imported": true,
+     "components_used": 8,
+     "score": 0.6317,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.2
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.2
+      },
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.2
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)"
+      ],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": true,
+      "other_families": [
+       "genres"
+      ],
+      "specific": [],
+      "eligible": true
+     }
+    },
+    {
+     "rank": 16,
+     "tconst": "tt0010109",
+     "title": "A Fallen Idol",
+     "year": 1919,
+     "imported": true,
+     "components_used": 8,
+     "score": 0.6273,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.2
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.2
+      },
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.2
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)"
+      ],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": true,
+      "other_families": [
+       "genres"
+      ],
+      "specific": [],
+      "eligible": true
+     }
+    }
+   ],
+   "imported_removed_by_rule_in_current_top5": 5,
+   "ranks": {
+    "tt0455184": 1,
+    "tt0448839": 2,
+    "tt1682315": 3,
+    "tt1045259": 4,
+    "tt1401220": 5,
+    "tt1329258": 6,
+    "tt0004099": 7,
+    "tt1080908": 8,
+    "tt1548807": 9,
+    "tt0201461": 10,
+    "tt0003613": 11,
+    "tt0139441": 12,
+    "tt0010055": 13,
+    "tt0004207": 14,
+    "tt0008798": 15,
+    "tt0010109": 16,
+    "tt0023322": 17,
+    "tt0013225": 18,
+    "tt0010618": 19,
+    "tt0007935": 20,
+    "tt0016094": 21,
+    "tt0030685": 22,
+    "tt0113538": 23,
+    "tt0182436": 24,
+    "tt7340724": 25,
+    "tt0009993": 26,
+    "tt0033792": 27,
+    "tt0004558": 28,
+    "tt0012565": 29,
+    "tt0022525": 30,
+    "tt0019377": 31,
+    "tt0476774": 32,
+    "tt0087815": 33,
+    "tt0246464": 34,
+    "tt0073008": 35,
+    "tt0022006": 36,
+    "tt0053084": 37,
+    "tt0043327": 38,
+    "tt0019690": 39,
+    "tt0080062": 40,
+    "tt0021327": 41,
+    "tt0019288": 42,
+    "tt0020873": 43,
+    "tt0129119": 44,
+    "tt0020305": 45,
+    "tt0052545": 46,
+    "tt0066808": 47,
+    "tt0089652": 48,
+    "tt0017935": 49,
+    "tt0025965": 50,
+    "tt0025163": 51,
+    "tt0021988": 52,
+    "tt0098480": 53,
+    "tt0014358": 54,
+    "tt0115697": 55,
+    "tt0048554": 56,
+    "tt0015903": 57,
+    "tt0015770": 58,
+    "tt0053895": 59,
+    "tt0090192": 60,
+    "tt0025366": 61,
+    "tt0104376": 62,
+    "tt0029940": 63,
+    "tt0057055": 64,
+    "tt0449089": 65,
+    "tt0019205": 66,
+    "tt0021759": 67,
+    "tt0071514": 68,
+    "tt0108308": 69,
+    "tt0091059": 70,
+    "tt4383594": 71,
+    "tt0023479": 72,
+    "tt0049964": 73,
+    "tt0019983": 74,
+    "tt0023277": 75,
+    "tt0022043": 76,
+    "tt0082763": 77,
+    "tt0023279": 78,
+    "tt0048696": 79,
+    "tt0106308": 80,
+    "tt0020649": 81,
+    "tt0265087": 82,
+    "tt0176892": 83,
+    "tt0024771": 84,
+    "tt1349458": 85,
+    "tt0047577": 86,
+    "tt0029058": 87,
+    "tt0052002": 88,
+    "tt0018835": 89,
+    "tt0031602": 90,
+    "tt0026956": 91,
+    "tt0101452": 92,
+    "tt0023842": 93,
+    "tt0098482": 94,
+    "tt0015866": 95,
+    "tt0029171": 96,
+    "tt0046876": 97,
+    "tt0079367": 98,
+    "tt0023659": 99,
+    "tt0014624": 100,
+    "tt0025580": 101,
+    "tt0024903": 102,
+    "tt0023278": 103,
+    "tt0119214": 104,
+    "tt0219854": 105,
+    "tt0461193": 106,
+    "tt0106941": 107,
+    "tt0092530": 108,
+    "tt0024041": 109,
+    "tt0120838": 110,
+    "tt0041259": 111,
+    "tt0037576": 112,
+    "tt0024631": 113,
+    "tt0033150": 114,
+    "tt0110999": 115,
+    "tt0120373": 116,
+    "tt0053653": 117,
+    "tt0023973": 118,
+    "tt0040599": 119,
+    "tt0029626": 120,
+    "tt0058153": 121,
+    "tt0017328": 122,
+    "tt0078723": 123,
+    "tt0050096": 124,
+    "tt0118836": 125,
+    "tt0091738": 126,
+    "tt0096928": 127,
+    "tt0461136": 128,
+    "tt1156398": 129,
+    "tt0110622": 130,
+    "tt0008696": 131,
+    "tt1060277": 132,
+    "tt0061523": 133,
+    "tt0111400": 134,
+    "tt1064752": 135,
+    "tt0087910": 136,
+    "tt0054387": 137,
+    "tt0114694": 138,
+    "tt0078401": 139,
+    "tt0029675": 140,
+    "tt0293092": 141,
+    "tt0086625": 142,
+    "tt0080025": 143,
+    "tt0081633": 144,
+    "tt0032049": 145,
+    "tt0110074": 146,
+    "tt0054473": 147,
+    "tt0185937": 148,
+    "tt0109959": 149,
+    "tt0067589": 150,
+    "tt0039631": 151,
+    "tt0057193": 152,
+    "tt0133152": 153,
+    "tt0080736": 154,
+    "tt0268695": 155,
+    "tt0074512": 156,
+    "tt0106220": 157,
+    "tt0102603": 158,
+    "tt0086491": 159,
+    "tt0024800": 160,
+    "tt0045897": 161,
+    "tt0044916": 162,
+    "tt1179904": 163,
+    "tt0033221": 164,
+    "tt0113161": 165,
+    "tt0070297": 166,
+    "tt0117731": 167,
+    "tt0094797": 168,
+    "tt0037017": 169,
+    "tt0025164": 170,
+    "tt0033076": 171,
+    "tt0120738": 172,
+    "tt0050243": 173,
+    "tt0099088": 174,
+    "tt0056870": 175,
+    "tt0430162": 176,
+    "tt0092007": 177,
+    "tt0050598": 178,
+    "tt0111280": 179,
+    "tt0019702": 180,
+    "tt0120804": 181,
+    "tt5040012": 182,
+    "tt5606664": 183,
+    "tt0370263": 184,
+    "tt0186016": 185,
+    "tt0363547": 186,
+    "tt0077651": 187,
+    "tt0087800": 188,
+    "tt11866324": 189,
+    "tt1077368": 190,
+    "tt0816711": 191,
+    "tt0120184": 192,
+    "tt0123755": 193,
+    "tt0090605": 194,
+    "tt0062759": 195,
+    "tt9764362": 196,
+    "tt1798684": 197,
+    "tt2404435": 198,
+    "tt0103644": 199,
+    "tt0120611": 200,
+    "tt0435625": 201,
+    "tt0349683": 202,
+    "tt0480249": 203,
+    "tt0822854": 204,
+    "tt1312221": 205,
+    "tt28015403": 206,
+    "tt11378946": 207,
+    "tt1179933": 208,
+    "tt5442430": 209,
+    "tt0192494": 210,
+    "tt5052474": 211,
+    "tt4972582": 212,
+    "tt0070047": 213,
+    "tt0445848": 214,
+    "tt0056869": 215,
+    "tt0017075": 216,
+    "tt2316204": 217,
+    "tt0103874": 218,
+    "tt0056960": 219,
+    "tt0134847": 220,
+    "tt15791034": 221,
+    "tt7984734": 222,
+    "tt6253322": 223,
+    "tt0187738": 224,
+    "tt0118583": 225,
+    "tt6823368": 226,
+    "tt10954984": 227,
+    "tt18412256": 228,
+    "tt31193180": 229,
+    "tt2302755": 230,
+    "tt0116367": 231,
+    "tt0058315": 232,
+    "tt0074747": 233,
+    "tt0110148": 234,
+    "tt0064265": 235,
+    "tt0365748": 236,
+    "tt0078128": 237,
+    "tt0463854": 238,
+    "tt0346484": 239,
+    "tt0213322": 240,
+    "tt0077541": 241,
+    "tt0408236": 242,
+    "tt0079484": 243,
+    "tt0063105": 244,
+    "tt0076227": 245,
+    "tt0114429": 246,
+    "tt0075439": 247,
+    "tt1139797": 248,
+    "tt4025514": 249,
+    "tt0069881": 250,
+    "tt0069518": 251,
+    "tt1893195": 252,
+    "tt22001304": 253,
+    "tt8228288": 254,
+    "tt0068310": 255,
+    "tt0372213": 256
+   }
+  },
+  "tt0004707": {
+   "current_top5": [
+    {
+     "rank": 1,
+     "tconst": "tt0455184",
+     "title": "La pupilla",
+     "year": 1916,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8597,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.58
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.42
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 2,
+     "tconst": "tt0448839",
+     "title": "Verrat und S\u00fchne",
+     "year": 1919,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8597,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.58
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.42
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 3,
+     "tconst": "tt1682315",
+     "title": "Miss Fluffy Ruffles",
+     "year": 1918,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8597,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.58
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.42
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 4,
+     "tconst": "tt1045259",
+     "title": "Yoshida goten",
+     "year": 1916,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8597,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.58
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.42
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 5,
+     "tconst": "tt1401220",
+     "title": "Il blasone maledetto",
+     "year": 1919,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8597,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.58
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.42
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    }
+   ],
+   "with_rule_top5": [
+    {
+     "rank": 7,
+     "tconst": "tt0010055",
+     "title": "Day Dreams",
+     "year": 1919,
+     "imported": true,
+     "components_used": 8,
+     "score": 0.8017,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.16
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.16
+      },
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.16
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)"
+      ],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": true,
+      "other_families": [
+       "genres"
+      ],
+      "specific": [],
+      "eligible": true
+     }
+    },
+    {
+     "rank": 12,
+     "tconst": "tt0023322",
+     "title": "The Passionate Plumber",
+     "year": 1932,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.693,
+     "top_drivers": [
+      {
+       "label": "Shares the genre(s) Comedy",
+       "share": 0.18
+      },
+      {
+       "label": "Same original language (en)",
+       "share": 0.18
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.18
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 13,
+     "tconst": "tt0004099",
+     "title": "His Majesty, the Scarecrow of Oz",
+     "year": 1914,
+     "imported": false,
+     "components_used": 9,
+     "score": 0.6652,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.17
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.17
+      },
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.17
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)"
+      ],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 14,
+     "tconst": "tt0129119",
+     "title": "The Golden Age of Comedy",
+     "year": 1957,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.6515,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.19
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.19
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.19
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 15,
+     "tconst": "tt0019377",
+     "title": "Show Folks",
+     "year": 1928,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.6502,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.19
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.19
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.19
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [
+       "silent film"
+      ],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    }
+   ],
+   "imported_removed_by_rule_in_current_top5": 5,
+   "ranks": {
+    "tt0455184": 1,
+    "tt0448839": 2,
+    "tt1682315": 3,
+    "tt1045259": 4,
+    "tt1401220": 5,
+    "tt1329258": 6,
+    "tt0010055": 7,
+    "tt1080908": 8,
+    "tt1548807": 9,
+    "tt0201461": 10,
+    "tt0139441": 11,
+    "tt0023322": 12,
+    "tt0004099": 13,
+    "tt0129119": 14,
+    "tt0019377": 15,
+    "tt0017935": 16,
+    "tt0004558": 17,
+    "tt0033792": 18,
+    "tt0019288": 19,
+    "tt0016094": 20,
+    "tt0012565": 21,
+    "tt0003613": 22,
+    "tt0013225": 23,
+    "tt0020873": 24,
+    "tt0030685": 25,
+    "tt0246464": 26,
+    "tt0022525": 27,
+    "tt0066808": 28,
+    "tt0014358": 29,
+    "tt0115697": 30,
+    "tt0023277": 31,
+    "tt0073008": 32,
+    "tt0010109": 33,
+    "tt0057055": 34,
+    "tt0010618": 35,
+    "tt0476774": 36,
+    "tt0087815": 37,
+    "tt0025163": 38,
+    "tt0043327": 39,
+    "tt0182436": 40,
+    "tt7340724": 41,
+    "tt0009993": 42,
+    "tt0025366": 43,
+    "tt0071514": 44,
+    "tt0025965": 45,
+    "tt0052545": 46,
+    "tt0040599": 47,
+    "tt0022006": 48,
+    "tt0053084": 49,
+    "tt0021327": 50,
+    "tt0008798": 51,
+    "tt0029058": 52,
+    "tt0007935": 53,
+    "tt0029940": 54,
+    "tt0079367": 55,
+    "tt0015770": 56,
+    "tt0019690": 57,
+    "tt0015903": 58,
+    "tt0019205": 59,
+    "tt0018835": 60,
+    "tt0021988": 61,
+    "tt0015866": 62,
+    "tt0014624": 63,
+    "tt0029626": 64,
+    "tt0031602": 65,
+    "tt0104376": 66,
+    "tt0029171": 67,
+    "tt0024903": 68,
+    "tt0023278": 69,
+    "tt0023659": 70,
+    "tt0082763": 71,
+    "tt0023279": 72,
+    "tt0461193": 73,
+    "tt0025580": 74,
+    "tt0106941": 75,
+    "tt0020649": 76,
+    "tt0024771": 77,
+    "tt0053653": 78,
+    "tt0120373": 79,
+    "tt0023479": 80,
+    "tt0026956": 81,
+    "tt0050243": 82,
+    "tt0022043": 83,
+    "tt0090192": 84,
+    "tt0017328": 85,
+    "tt0021759": 86,
+    "tt0049964": 87,
+    "tt0048554": 88,
+    "tt0037576": 89,
+    "tt0089652": 90,
+    "tt0024041": 91,
+    "tt0004207": 92,
+    "tt0110622": 93,
+    "tt0033150": 94,
+    "tt0052002": 95,
+    "tt0020305": 96,
+    "tt0053895": 97,
+    "tt0047577": 98,
+    "tt0044916": 99,
+    "tt0019983": 100,
+    "tt0120838": 101,
+    "tt0113538": 102,
+    "tt0023973": 103,
+    "tt0119214": 104,
+    "tt0023842": 105,
+    "tt0106308": 106,
+    "tt0046876": 107,
+    "tt0118836": 108,
+    "tt0110999": 109,
+    "tt0080062": 110,
+    "tt0091059": 111,
+    "tt0029675": 112,
+    "tt0041259": 113,
+    "tt0050096": 114,
+    "tt0025164": 115,
+    "tt0067589": 116,
+    "tt0061523": 117,
+    "tt0091738": 118,
+    "tt0098480": 119,
+    "tt0114694": 120,
+    "tt0094797": 121,
+    "tt0219854": 122,
+    "tt0265087": 123,
+    "tt0048696": 124,
+    "tt0032049": 125,
+    "tt4383594": 126,
+    "tt0058153": 127,
+    "tt0078723": 128,
+    "tt0008696": 129,
+    "tt0430162": 130,
+    "tt0024631": 131,
+    "tt0033221": 132,
+    "tt0098482": 133,
+    "tt0096928": 134,
+    "tt1349458": 135,
+    "tt0057193": 136,
+    "tt0024800": 137,
+    "tt0092530": 138,
+    "tt0106220": 139,
+    "tt0449089": 140,
+    "tt1156398": 141,
+    "tt0054473": 142,
+    "tt0111400": 143,
+    "tt0102603": 144,
+    "tt0056870": 145,
+    "tt0101452": 146,
+    "tt0108308": 147,
+    "tt0176892": 148,
+    "tt0113161": 149,
+    "tt0039631": 150,
+    "tt0050598": 151,
+    "tt0045897": 152,
+    "tt0080025": 153,
+    "tt1060277": 154,
+    "tt0109959": 155,
+    "tt0087910": 156,
+    "tt0037017": 157,
+    "tt0070297": 158,
+    "tt0086625": 159,
+    "tt0293092": 160,
+    "tt0080736": 161,
+    "tt0074512": 162,
+    "tt0019702": 163,
+    "tt0185937": 164,
+    "tt1064752": 165,
+    "tt0110074": 166,
+    "tt0461136": 167,
+    "tt1179904": 168,
+    "tt0056960": 169,
+    "tt9764362": 170,
+    "tt0092007": 171,
+    "tt0114429": 172,
+    "tt0017075": 173,
+    "tt0186016": 174,
+    "tt0087800": 175,
+    "tt0445848": 176,
+    "tt0213322": 177,
+    "tt0086491": 178,
+    "tt0033076": 179,
+    "tt0054387": 180,
+    "tt0099088": 181,
+    "tt0077651": 182,
+    "tt0111280": 183,
+    "tt0192494": 184,
+    "tt1077368": 185,
+    "tt0268695": 186,
+    "tt0346484": 187,
+    "tt0078128": 188,
+    "tt0078401": 189,
+    "tt15791034": 190,
+    "tt0365748": 191,
+    "tt0363547": 192,
+    "tt0120738": 193,
+    "tt0120804": 194,
+    "tt0081633": 195,
+    "tt0133152": 196,
+    "tt0117731": 197,
+    "tt5040012": 198,
+    "tt0120611": 199,
+    "tt0056869": 200,
+    "tt0103874": 201,
+    "tt11866324": 202,
+    "tt0123755": 203,
+    "tt1798684": 204,
+    "tt5606664": 205,
+    "tt0079484": 206,
+    "tt11378946": 207,
+    "tt1179933": 208,
+    "tt0103644": 209,
+    "tt0120184": 210,
+    "tt28015403": 211,
+    "tt5052474": 212,
+    "tt0116367": 213,
+    "tt0370263": 214,
+    "tt0110148": 215,
+    "tt0187738": 216,
+    "tt0063105": 217,
+    "tt7984734": 218,
+    "tt5442430": 219,
+    "tt0134847": 220,
+    "tt0070047": 221,
+    "tt2404435": 222,
+    "tt0349683": 223,
+    "tt6253322": 224,
+    "tt0062759": 225,
+    "tt0480249": 226,
+    "tt18412256": 227,
+    "tt6823368": 228,
+    "tt4972582": 229,
+    "tt10954984": 230,
+    "tt0077541": 231,
+    "tt31193180": 232,
+    "tt0822854": 233,
+    "tt1312221": 234,
+    "tt0090605": 235,
+    "tt2316204": 236,
+    "tt0058315": 237,
+    "tt0816711": 238,
+    "tt0408236": 239,
+    "tt0118583": 240,
+    "tt2302755": 241,
+    "tt0069881": 242,
+    "tt0076227": 243,
+    "tt0069518": 244,
+    "tt0075439": 245,
+    "tt1893195": 246,
+    "tt0435625": 247,
+    "tt0074747": 248,
+    "tt0463854": 249,
+    "tt4025514": 250,
+    "tt22001304": 251,
+    "tt0064265": 252,
+    "tt0068310": 253,
+    "tt8228288": 254,
+    "tt1139797": 255,
+    "tt0372213": 256
+   }
+  }
+ },
+ "part2_import": {
+  "found": 2,
+  "enrichment": {
+   "tmdb_identity": {
+    "cached_match": 2
+   },
+   "tmdb_full_detail": {
+    "already_full": 2
+   },
+   "wikidata_tmdb_linked": {},
+   "wikidata_p345": {
+    "asked": 0,
+    "found_unique": 0,
+    "ambiguous_refused": 0,
+    "persisted": {},
+    "qids": {}
+   },
+   "provider_calls_note": "cached results reused; network only for gaps"
+  },
+  "coverage": {
+   "imdb_in_catalog": 2,
+   "imdb_runtime": 2,
+   "imdb_genres": 2,
+   "imdb_directors": 2,
+   "imdb_principal_cast": 2,
+   "imdb_rating": 2,
+   "tmdb_matched": 2,
+   "tmdb_plot_any": 2,
+   "tmdb_plot_usable": 2,
+   "tmdb_tagline": 1,
+   "tmdb_genres": 2,
+   "tmdb_keywords": 2,
+   "tmdb_language": 2,
+   "wikidata_item": 2,
+   "wikidata_genres": 2,
+   "wikidata_themes": 1,
+   "ddd_any": 0
+  }
+ },
+ "part2_pool": 258,
+ "part2_check_eligibility": {
+  "tt0016544": {
+   "usable_plot": true,
+   "other_families": [
+    "genres",
+    "keywords"
+   ],
+   "specific": [
+    "children's film",
+    "coming-of-age film",
+    "keyword: absurd",
+    "keyword: airplane",
+    "keyword: based on young adult novel",
+    "keyword: clich\u00e9",
+    "keyword: doll",
+    "keyword: dreams",
+    "keyword: falsely accused",
+    "keyword: fight",
+    "keyword: flashback",
+    "keyword: gun",
+    "keyword: letter",
+    "keyword: magic",
+    "keyword: missing person",
+    "keyword: mistaken identity",
+    "keyword: orphan",
+    "keyword: prince",
+    "keyword: prisoner",
+    "keyword: royalty",
+    "keyword: slapstick comedy",
+    "keyword: sword fight"
+   ],
+   "eligible": true
+  },
+  "tt0003471": {
+   "usable_plot": true,
+   "other_families": [
+    "genres",
+    "keywords",
+    "themes"
+   ],
+   "specific": [
+    "keyword: kidnapping",
+    "keyword: prostitution",
+    "themes"
+   ],
+   "eligible": true
+  }
+ },
+ "part2": {
+  "tt0003565": {
+   "current_top5": [
+    {
+     "rank": 1,
+     "tconst": "tt0056960",
+     "title": "The Cracksman",
+     "year": 1963,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.681,
+     "top_drivers": [
+      {
+       "label": "Same original language (de)",
+       "share": 0.18
+      },
+      {
+       "label": "Shares the genre(s) Comedy, Crime",
+       "share": 0.18
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.18
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy",
+       "Crime",
+       "comedy film"
+      ],
+      "period_format": [],
+      "production": [
+       "language label de",
+       "country DE"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 2,
+     "tconst": "tt0461136",
+     "title": "Das Auge des G\u00f6tzen",
+     "year": 1919,
+     "imported": true,
+     "components_used": 7,
+     "score": 0.4347,
+     "top_drivers": [
+      {
+       "label": "Same original language (de)",
+       "share": 0.33
+      },
+      {
+       "label": "Same origin country (DE)",
+       "share": 0.33
+      },
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.33
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Crime"
+      ],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": [
+       "language label de",
+       "country DE"
+      ]
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [
+       "genres"
+      ],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 3,
+     "tconst": "tt0094797",
+     "title": "Brennende Betten",
+     "year": 1988,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.429,
+     "top_drivers": [
+      {
+       "label": "Same original language (de)",
+       "share": 0.29
+      },
+      {
+       "label": "Same origin country (DE)",
+       "share": 0.29
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.23
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [],
+      "production": [
+       "language label de",
+       "country DE"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 4,
+     "tconst": "tt0114429",
+     "title": "Shirli-myrli",
+     "year": 1995,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.417,
+     "top_drivers": [
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.29
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.23
+      },
+      {
+       "label": "Shares the genre(s) Comedy",
+       "share": 0.21
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy",
+       "comedy film"
+      ],
+      "period_format": [],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 5,
+     "tconst": "tt0003471",
+     "title": "Traffic in Souls",
+     "year": 1913,
+     "imported": true,
+     "components_used": 9,
+     "score": 0.4162,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.27
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.26
+      },
+      {
+       "label": "Shares the extended classification(s) Crime, crime film, silent film",
+       "share": 0.18
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Crime",
+       "crime film"
+      ],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": true,
+      "other_families": [
+       "genres",
+       "keywords",
+       "themes"
+      ],
+      "specific": [
+       "keyword: kidnapping",
+       "keyword: prostitution",
+       "themes"
+      ],
+      "eligible": true
+     }
+    }
+   ],
+   "with_rule_top5": [
+    {
+     "rank": 1,
+     "tconst": "tt0056960",
+     "title": "The Cracksman",
+     "year": 1963,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.681,
+     "top_drivers": [
+      {
+       "label": "Same original language (de)",
+       "share": 0.18
+      },
+      {
+       "label": "Shares the genre(s) Comedy, Crime",
+       "share": 0.18
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.18
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy",
+       "Crime",
+       "comedy film"
+      ],
+      "period_format": [],
+      "production": [
+       "language label de",
+       "country DE"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 3,
+     "tconst": "tt0094797",
+     "title": "Brennende Betten",
+     "year": 1988,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.429,
+     "top_drivers": [
+      {
+       "label": "Same original language (de)",
+       "share": 0.29
+      },
+      {
+       "label": "Same origin country (DE)",
+       "share": 0.29
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.23
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [],
+      "production": [
+       "language label de",
+       "country DE"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 4,
+     "tconst": "tt0114429",
+     "title": "Shirli-myrli",
+     "year": 1995,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.417,
+     "top_drivers": [
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.29
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.23
+      },
+      {
+       "label": "Shares the genre(s) Comedy",
+       "share": 0.21
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy",
+       "comedy film"
+      ],
+      "period_format": [],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 5,
+     "tconst": "tt0003471",
+     "title": "Traffic in Souls",
+     "year": 1913,
+     "imported": true,
+     "components_used": 9,
+     "score": 0.4162,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.27
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.26
+      },
+      {
+       "label": "Shares the extended classification(s) Crime, crime film, silent film",
+       "share": 0.18
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Crime",
+       "crime film"
+      ],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": true,
+      "other_families": [
+       "genres",
+       "keywords",
+       "themes"
+      ],
+      "specific": [
+       "keyword: kidnapping",
+       "keyword: prostitution",
+       "themes"
+      ],
+      "eligible": true
+     }
+    },
+    {
+     "rank": 6,
+     "tconst": "tt0057055",
+     "title": "Father Came Too!",
+     "year": 1964,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.3981,
+     "top_drivers": [
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.3
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.24
+      },
+      {
+       "label": "Shares the genre(s) Comedy",
+       "share": 0.22
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy",
+       "comedy film"
+      ],
+      "period_format": [],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": null
+    }
+   ],
+   "imported_removed_by_rule_in_current_top5": 1,
+   "ranks": {
+    "tt0056960": 1,
+    "tt0461136": 2,
+    "tt0094797": 3,
+    "tt0114429": 4,
+    "tt0003471": 5,
+    "tt0057055": 6,
+    "tt0073008": 7,
+    "tt1349458": 8,
+    "tt0052545": 9,
+    "tt0050243": 10,
+    "tt0061523": 11,
+    "tt0040599": 12,
+    "tt0102603": 13,
+    "tt0039631": 14,
+    "tt0119214": 15,
+    "tt0087815": 16,
+    "tt0109959": 17,
+    "tt0071514": 18,
+    "tt0050598": 19,
+    "tt0120373": 20,
+    "tt0079367": 21,
+    "tt0008696": 22,
+    "tt0029675": 23,
+    "tt0074512": 24,
+    "tt0062759": 25,
+    "tt0041259": 26,
+    "tt0213322": 27,
+    "tt0430162": 28,
+    "tt0086625": 29,
+    "tt0029626": 30,
+    "tt0346484": 31,
+    "tt0021759": 32,
+    "tt0113161": 33,
+    "tt0106941": 34,
+    "tt0044916": 35,
+    "tt0058153": 36,
+    "tt0067589": 37,
+    "tt1893195": 38,
+    "tt0091738": 39,
+    "tt0246464": 40,
+    "tt22001304": 41,
+    "tt0010055": 42,
+    "tt0118836": 43,
+    "tt0017328": 44,
+    "tt4025514": 45,
+    "tt0089652": 46,
+    "tt0082763": 47,
+    "tt0045897": 48,
+    "tt0078128": 49,
+    "tt0104376": 50,
+    "tt0025164": 51,
+    "tt0031602": 52,
+    "tt0054473": 53,
+    "tt0068310": 54,
+    "tt0111400": 55,
+    "tt0079484": 56,
+    "tt0080062": 57,
+    "tt0120838": 58,
+    "tt0017075": 59,
+    "tt0016544": 60,
+    "tt0057193": 61,
+    "tt0077541": 62,
+    "tt0069881": 63,
+    "tt0029058": 64,
+    "tt0219854": 65,
+    "tt0056870": 66,
+    "tt0078723": 67,
+    "tt0115697": 68,
+    "tt0110074": 69,
+    "tt0069518": 70,
+    "tt0081633": 71,
+    "tt0033221": 72,
+    "tt0186016": 73,
+    "tt0080025": 74,
+    "tt0114694": 75,
+    "tt0063105": 76,
+    "tt0043327": 77,
+    "tt0024800": 78,
+    "tt0025163": 79,
+    "tt0075439": 80,
+    "tt0076227": 81,
+    "tt0074747": 82,
+    "tt0019690": 83,
+    "tt0087910": 84,
+    "tt0101452": 85,
+    "tt0110999": 86,
+    "tt0113538": 87,
+    "tt0032049": 88,
+    "tt0098482": 89,
+    "tt0265087": 90,
+    "tt0449089": 91,
+    "tt1329258": 92,
+    "tt0037576": 93,
+    "tt0108308": 94,
+    "tt0192494": 95,
+    "tt0004099": 96,
+    "tt0007935": 97,
+    "tt0033150": 98,
+    "tt0058315": 99,
+    "tt0023277": 100,
+    "tt0080736": 101,
+    "tt1080908": 102,
+    "tt1548807": 103,
+    "tt0201461": 104,
+    "tt0023322": 105,
+    "tt0091059": 106,
+    "tt0037017": 107,
+    "tt0064265": 108,
+    "tt0022525": 109,
+    "tt0033076": 110,
+    "tt0019702": 111,
+    "tt0019288": 112,
+    "tt0445848": 113,
+    "tt0070297": 114,
+    "tt0050096": 115,
+    "tt0053084": 116,
+    "tt0020649": 117,
+    "tt0033792": 118,
+    "tt0129119": 119,
+    "tt4383594": 120,
+    "tt0029940": 121,
+    "tt0013225": 122,
+    "tt0054387": 123,
+    "tt0086491": 124,
+    "tt0066808": 125,
+    "tt0117731": 126,
+    "tt0017935": 127,
+    "tt0106220": 128,
+    "tt0014358": 129,
+    "tt0029171": 130,
+    "tt0016094": 131,
+    "tt0092530": 132,
+    "tt0476774": 133,
+    "tt0139441": 134,
+    "tt0092007": 135,
+    "tt5052474": 136,
+    "tt0133152": 137,
+    "tt0019377": 138,
+    "tt0020873": 139,
+    "tt0103874": 140,
+    "tt1139797": 141,
+    "tt0021327": 142,
+    "tt0024903": 143,
+    "tt0004558": 144,
+    "tt5606664": 145,
+    "tt0003613": 146,
+    "tt0111280": 147,
+    "tt0116367": 148,
+    "tt0012565": 149,
+    "tt0099088": 150,
+    "tt0365748": 151,
+    "tt0096928": 152,
+    "tt0020305": 153,
+    "tt1798684": 154,
+    "tt0047577": 155,
+    "tt0176892": 156,
+    "tt0120804": 157,
+    "tt0022006": 158,
+    "tt0004207": 159,
+    "tt5040012": 160,
+    "tt0120611": 161,
+    "tt0435625": 162,
+    "tt0363547": 163,
+    "tt0463854": 164,
+    "tt1077368": 165,
+    "tt0025580": 166,
+    "tt0103644": 167,
+    "tt0025366": 168,
+    "tt0014624": 169,
+    "tt0098480": 170,
+    "tt0120738": 171,
+    "tt0023659": 172,
+    "tt0025965": 173,
+    "tt0123755": 174,
+    "tt0015770": 175,
+    "tt9764362": 176,
+    "tt0008798": 177,
+    "tt0010109": 178,
+    "tt0110622": 179,
+    "tt0030685": 180,
+    "tt0010618": 181,
+    "tt1156398": 182,
+    "tt0090605": 183,
+    "tt11378946": 184,
+    "tt0090192": 185,
+    "tt2404435": 186,
+    "tt0293092": 187,
+    "tt0056869": 188,
+    "tt0120184": 189,
+    "tt0049964": 190,
+    "tt0134847": 191,
+    "tt0048554": 192,
+    "tt0023479": 193,
+    "tt15791034": 194,
+    "tt0408236": 195,
+    "tt0022043": 196,
+    "tt0455184": 197,
+    "tt0448839": 198,
+    "tt1682315": 199,
+    "tt1045259": 200,
+    "tt1401220": 201,
+    "tt0822854": 202,
+    "tt0023278": 203,
+    "tt0053895": 204,
+    "tt0019205": 205,
+    "tt4972582": 206,
+    "tt0268695": 207,
+    "tt0110148": 208,
+    "tt0052002": 209,
+    "tt6823368": 210,
+    "tt0106308": 211,
+    "tt2302755": 212,
+    "tt5442430": 213,
+    "tt0370263": 214,
+    "tt0024771": 215,
+    "tt0070047": 216,
+    "tt18412256": 217,
+    "tt28015403": 218,
+    "tt0021988": 219,
+    "tt0118583": 220,
+    "tt0182436": 221,
+    "tt7340724": 222,
+    "tt0009993": 223,
+    "tt0018835": 224,
+    "tt0023279": 225,
+    "tt0480249": 226,
+    "tt31193180": 227,
+    "tt10954984": 228,
+    "tt0087800": 229,
+    "tt0349683": 230,
+    "tt11866324": 231,
+    "tt0078401": 232,
+    "tt7984734": 233,
+    "tt0077651": 234,
+    "tt1312221": 235,
+    "tt1064752": 236,
+    "tt1179933": 237,
+    "tt8228288": 238,
+    "tt0816711": 239,
+    "tt0023842": 240,
+    "tt0023973": 241,
+    "tt0026956": 242,
+    "tt0187738": 243,
+    "tt2316204": 244,
+    "tt0048696": 245,
+    "tt0019983": 246,
+    "tt0053653": 247,
+    "tt0024041": 248,
+    "tt0015866": 249,
+    "tt0015903": 250,
+    "tt0046876": 251,
+    "tt0024631": 252,
+    "tt1060277": 253,
+    "tt0461193": 254,
+    "tt6253322": 255,
+    "tt1179904": 256,
+    "tt0185937": 257,
+    "tt0372213": 258
+   }
+  },
+  "tt0004457": {
+   "current_top5": [
+    {
+     "rank": 1,
+     "tconst": "tt0455184",
+     "title": "La pupilla",
+     "year": 1916,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8897,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.56
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.44
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 2,
+     "tconst": "tt0448839",
+     "title": "Verrat und S\u00fchne",
+     "year": 1919,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8897,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.56
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.44
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 3,
+     "tconst": "tt1682315",
+     "title": "Miss Fluffy Ruffles",
+     "year": 1918,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8897,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.56
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.44
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 4,
+     "tconst": "tt1045259",
+     "title": "Yoshida goten",
+     "year": 1916,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8897,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.56
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.44
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 5,
+     "tconst": "tt1401220",
+     "title": "Il blasone maledetto",
+     "year": 1919,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8897,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.56
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.44
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    }
+   ],
+   "with_rule_top5": [
+    {
+     "rank": 7,
+     "tconst": "tt0004099",
+     "title": "His Majesty, the Scarecrow of Oz",
+     "year": 1914,
+     "imported": false,
+     "components_used": 9,
+     "score": 0.7967,
+     "top_drivers": [
+      {
+       "label": "Shares the genre(s) Adventure, Comedy, Family",
+       "share": 0.14
+      },
+      {
+       "label": "Same original language (en)",
+       "share": 0.14
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.14
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Adventure",
+       "Comedy",
+       "Family",
+       "Fantasy"
+      ],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)"
+      ],
+      "production": [
+       "language label en",
+       "country US",
+       "director J. Farrell MacDonald"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 13,
+     "tconst": "tt0010055",
+     "title": "Day Dreams",
+     "year": 1919,
+     "imported": true,
+     "components_used": 8,
+     "score": 0.6956,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.18
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.18
+      },
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.18
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)"
+      ],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": true,
+      "other_families": [
+       "genres"
+      ],
+      "specific": [],
+      "eligible": true
+     }
+    },
+    {
+     "rank": 14,
+     "tconst": "tt0004207",
+     "title": "The Last Egyptian",
+     "year": 1914,
+     "imported": false,
+     "components_used": 4,
+     "score": 0.6636,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.38
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.29
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.2
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Adventure"
+      ],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": [
+       "director J. Farrell MacDonald"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 15,
+     "tconst": "tt0008798",
+     "title": "Your Obedient Servant",
+     "year": 1917,
+     "imported": true,
+     "components_used": 8,
+     "score": 0.632,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.2
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.2
+      },
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.2
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)"
+      ],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": true,
+      "other_families": [
+       "genres"
+      ],
+      "specific": [],
+      "eligible": true
+     }
+    },
+    {
+     "rank": 16,
+     "tconst": "tt0010109",
+     "title": "A Fallen Idol",
+     "year": 1919,
+     "imported": true,
+     "components_used": 8,
+     "score": 0.6275,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.2
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.2
+      },
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.2
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)"
+      ],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": true,
+      "other_families": [
+       "genres"
+      ],
+      "specific": [],
+      "eligible": true
+     }
+    }
+   ],
+   "imported_removed_by_rule_in_current_top5": 5,
+   "ranks": {
+    "tt0455184": 1,
+    "tt0448839": 2,
+    "tt1682315": 3,
+    "tt1045259": 4,
+    "tt1401220": 5,
+    "tt1329258": 6,
+    "tt0004099": 7,
+    "tt1080908": 8,
+    "tt1548807": 9,
+    "tt0201461": 10,
+    "tt0003613": 11,
+    "tt0139441": 12,
+    "tt0010055": 13,
+    "tt0004207": 14,
+    "tt0008798": 15,
+    "tt0010109": 16,
+    "tt0023322": 17,
+    "tt0013225": 18,
+    "tt0010618": 19,
+    "tt0007935": 20,
+    "tt0016094": 21,
+    "tt0182436": 22,
+    "tt7340724": 23,
+    "tt0009993": 24,
+    "tt0030685": 25,
+    "tt0113538": 26,
+    "tt0033792": 27,
+    "tt0004558": 28,
+    "tt0012565": 29,
+    "tt0022525": 30,
+    "tt0019377": 31,
+    "tt0476774": 32,
+    "tt0003471": 33,
+    "tt0087815": 34,
+    "tt0016544": 35,
+    "tt0246464": 36,
+    "tt0073008": 37,
+    "tt0022006": 38,
+    "tt0053084": 39,
+    "tt0019690": 40,
+    "tt0043327": 41,
+    "tt0021327": 42,
+    "tt0080062": 43,
+    "tt0019288": 44,
+    "tt0020873": 45,
+    "tt0020305": 46,
+    "tt0129119": 47,
+    "tt0052545": 48,
+    "tt0066808": 49,
+    "tt0017935": 50,
+    "tt0089652": 51,
+    "tt0025965": 52,
+    "tt0025163": 53,
+    "tt0021988": 54,
+    "tt0098480": 55,
+    "tt0014358": 56,
+    "tt0115697": 57,
+    "tt0048554": 58,
+    "tt0015903": 59,
+    "tt0015770": 60,
+    "tt0053895": 61,
+    "tt0090192": 62,
+    "tt0025366": 63,
+    "tt0104376": 64,
+    "tt0029940": 65,
+    "tt0057055": 66,
+    "tt0449089": 67,
+    "tt0019205": 68,
+    "tt0071514": 69,
+    "tt0021759": 70,
+    "tt0108308": 71,
+    "tt4383594": 72,
+    "tt0091059": 73,
+    "tt0023479": 74,
+    "tt0049964": 75,
+    "tt0019983": 76,
+    "tt0022043": 77,
+    "tt0023277": 78,
+    "tt0023279": 79,
+    "tt0082763": 80,
+    "tt0048696": 81,
+    "tt0106308": 82,
+    "tt0020649": 83,
+    "tt0176892": 84,
+    "tt0265087": 85,
+    "tt0024771": 86,
+    "tt1349458": 87,
+    "tt0047577": 88,
+    "tt0029058": 89,
+    "tt0018835": 90,
+    "tt0052002": 91,
+    "tt0031602": 92,
+    "tt0026956": 93,
+    "tt0023842": 94,
+    "tt0101452": 95,
+    "tt0015866": 96,
+    "tt0098482": 97,
+    "tt0029171": 98,
+    "tt0046876": 99,
+    "tt0023659": 100,
+    "tt0079367": 101,
+    "tt0014624": 102,
+    "tt0025580": 103,
+    "tt0024903": 104,
+    "tt0023278": 105,
+    "tt0119214": 106,
+    "tt0219854": 107,
+    "tt0461193": 108,
+    "tt0106941": 109,
+    "tt0092530": 110,
+    "tt0024041": 111,
+    "tt0120838": 112,
+    "tt0041259": 113,
+    "tt0024631": 114,
+    "tt0037576": 115,
+    "tt0033150": 116,
+    "tt0110999": 117,
+    "tt0120373": 118,
+    "tt0053653": 119,
+    "tt0023973": 120,
+    "tt0040599": 121,
+    "tt0029626": 122,
+    "tt0058153": 123,
+    "tt0017328": 124,
+    "tt0078723": 125,
+    "tt0050096": 126,
+    "tt0118836": 127,
+    "tt0091738": 128,
+    "tt0461136": 129,
+    "tt1156398": 130,
+    "tt0096928": 131,
+    "tt0110622": 132,
+    "tt0008696": 133,
+    "tt1060277": 134,
+    "tt0061523": 135,
+    "tt1064752": 136,
+    "tt0111400": 137,
+    "tt0087910": 138,
+    "tt0054387": 139,
+    "tt0114694": 140,
+    "tt0078401": 141,
+    "tt0029675": 142,
+    "tt0293092": 143,
+    "tt0086625": 144,
+    "tt0080025": 145,
+    "tt0081633": 146,
+    "tt0110074": 147,
+    "tt0032049": 148,
+    "tt0054473": 149,
+    "tt0185937": 150,
+    "tt0039631": 151,
+    "tt0109959": 152,
+    "tt0067589": 153,
+    "tt0057193": 154,
+    "tt0133152": 155,
+    "tt0080736": 156,
+    "tt0074512": 157,
+    "tt0268695": 158,
+    "tt0106220": 159,
+    "tt0102603": 160,
+    "tt0086491": 161,
+    "tt0024800": 162,
+    "tt0045897": 163,
+    "tt1179904": 164,
+    "tt0044916": 165,
+    "tt0033221": 166,
+    "tt0113161": 167,
+    "tt0070297": 168,
+    "tt0117731": 169,
+    "tt0094797": 170,
+    "tt0037017": 171,
+    "tt0025164": 172,
+    "tt0033076": 173,
+    "tt0120738": 174,
+    "tt0050243": 175,
+    "tt0099088": 176,
+    "tt0056870": 177,
+    "tt0430162": 178,
+    "tt0092007": 179,
+    "tt0050598": 180,
+    "tt0111280": 181,
+    "tt0019702": 182,
+    "tt0120804": 183,
+    "tt5040012": 184,
+    "tt5606664": 185,
+    "tt0370263": 186,
+    "tt0186016": 187,
+    "tt0363547": 188,
+    "tt0077651": 189,
+    "tt0087800": 190,
+    "tt11866324": 191,
+    "tt1077368": 192,
+    "tt0816711": 193,
+    "tt0120184": 194,
+    "tt0123755": 195,
+    "tt0090605": 196,
+    "tt0062759": 197,
+    "tt9764362": 198,
+    "tt1798684": 199,
+    "tt2404435": 200,
+    "tt0103644": 201,
+    "tt0120611": 202,
+    "tt0435625": 203,
+    "tt0349683": 204,
+    "tt0480249": 205,
+    "tt0822854": 206,
+    "tt1312221": 207,
+    "tt28015403": 208,
+    "tt11378946": 209,
+    "tt1179933": 210,
+    "tt5442430": 211,
+    "tt0192494": 212,
+    "tt5052474": 213,
+    "tt4972582": 214,
+    "tt0070047": 215,
+    "tt0445848": 216,
+    "tt0056869": 217,
+    "tt0017075": 218,
+    "tt2316204": 219,
+    "tt0103874": 220,
+    "tt0134847": 221,
+    "tt0056960": 222,
+    "tt6253322": 223,
+    "tt15791034": 224,
+    "tt7984734": 225,
+    "tt0187738": 226,
+    "tt0118583": 227,
+    "tt6823368": 228,
+    "tt10954984": 229,
+    "tt18412256": 230,
+    "tt31193180": 231,
+    "tt2302755": 232,
+    "tt0116367": 233,
+    "tt0058315": 234,
+    "tt0074747": 235,
+    "tt0110148": 236,
+    "tt0064265": 237,
+    "tt0365748": 238,
+    "tt0078128": 239,
+    "tt0463854": 240,
+    "tt0346484": 241,
+    "tt0213322": 242,
+    "tt0077541": 243,
+    "tt0408236": 244,
+    "tt0079484": 245,
+    "tt0063105": 246,
+    "tt0076227": 247,
+    "tt0114429": 248,
+    "tt0075439": 249,
+    "tt1139797": 250,
+    "tt4025514": 251,
+    "tt0069881": 252,
+    "tt0069518": 253,
+    "tt1893195": 254,
+    "tt22001304": 255,
+    "tt8228288": 256,
+    "tt0068310": 257,
+    "tt0372213": 258
+   }
+  },
+  "tt0004707": {
+   "current_top5": [
+    {
+     "rank": 1,
+     "tconst": "tt0455184",
+     "title": "La pupilla",
+     "year": 1916,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8618,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.58
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.42
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 2,
+     "tconst": "tt0448839",
+     "title": "Verrat und S\u00fchne",
+     "year": 1919,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8618,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.58
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.42
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 3,
+     "tconst": "tt1682315",
+     "title": "Miss Fluffy Ruffles",
+     "year": 1918,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8618,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.58
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.42
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 4,
+     "tconst": "tt1045259",
+     "title": "Yoshida goten",
+     "year": 1916,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8618,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.58
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.42
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    },
+    {
+     "rank": 5,
+     "tconst": "tt1401220",
+     "title": "Il blasone maledetto",
+     "year": 1919,
+     "imported": true,
+     "components_used": 2,
+     "score": 0.8618,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.58
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.42
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": false,
+      "other_families": [],
+      "specific": [],
+      "eligible": false
+     }
+    }
+   ],
+   "with_rule_top5": [
+    {
+     "rank": 7,
+     "tconst": "tt0010055",
+     "title": "Day Dreams",
+     "year": 1919,
+     "imported": true,
+     "components_used": 8,
+     "score": 0.8021,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.16
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.16
+      },
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.16
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)"
+      ],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "specific_connection": false,
+     "rule": {
+      "usable_plot": true,
+      "other_families": [
+       "genres"
+      ],
+      "specific": [],
+      "eligible": true
+     }
+    },
+    {
+     "rank": 12,
+     "tconst": "tt0023322",
+     "title": "The Passionate Plumber",
+     "year": 1932,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.6931,
+     "top_drivers": [
+      {
+       "label": "Shares the genre(s) Comedy",
+       "share": 0.18
+      },
+      {
+       "label": "Same original language (en)",
+       "share": 0.18
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.18
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 13,
+     "tconst": "tt0004099",
+     "title": "His Majesty, the Scarecrow of Oz",
+     "year": 1914,
+     "imported": false,
+     "components_used": 9,
+     "score": 0.6651,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.17
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.17
+      },
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.17
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)"
+      ],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 14,
+     "tconst": "tt0129119",
+     "title": "The Golden Age of Comedy",
+     "year": 1957,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.6516,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.19
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.19
+      },
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.19
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    },
+    {
+     "rank": 15,
+     "tconst": "tt0019377",
+     "title": "Show Folks",
+     "year": 1928,
+     "imported": false,
+     "components_used": 8,
+     "score": 0.6504,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.19
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.19
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.19
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [
+       "silent film"
+      ],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "specific_connection": false,
+     "rule": null
+    }
+   ],
+   "imported_removed_by_rule_in_current_top5": 5,
+   "ranks": {
+    "tt0455184": 1,
+    "tt0448839": 2,
+    "tt1682315": 3,
+    "tt1045259": 4,
+    "tt1401220": 5,
+    "tt1329258": 6,
+    "tt0010055": 7,
+    "tt1080908": 8,
+    "tt1548807": 9,
+    "tt0201461": 10,
+    "tt0139441": 11,
+    "tt0023322": 12,
+    "tt0004099": 13,
+    "tt0129119": 14,
+    "tt0019377": 15,
+    "tt0017935": 16,
+    "tt0004558": 17,
+    "tt0033792": 18,
+    "tt0019288": 19,
+    "tt0016094": 20,
+    "tt0012565": 21,
+    "tt0003613": 22,
+    "tt0013225": 23,
+    "tt0020873": 24,
+    "tt0030685": 25,
+    "tt0246464": 26,
+    "tt0022525": 27,
+    "tt0066808": 28,
+    "tt0003471": 29,
+    "tt0014358": 30,
+    "tt0023277": 31,
+    "tt0115697": 32,
+    "tt0073008": 33,
+    "tt0010109": 34,
+    "tt0010618": 35,
+    "tt0057055": 36,
+    "tt0476774": 37,
+    "tt0182436": 38,
+    "tt7340724": 39,
+    "tt0009993": 40,
+    "tt0087815": 41,
+    "tt0025163": 42,
+    "tt0043327": 43,
+    "tt0025366": 44,
+    "tt0071514": 45,
+    "tt0025965": 46,
+    "tt0052545": 47,
+    "tt0022006": 48,
+    "tt0040599": 49,
+    "tt0053084": 50,
+    "tt0021327": 51,
+    "tt0008798": 52,
+    "tt0029058": 53,
+    "tt0007935": 54,
+    "tt0029940": 55,
+    "tt0079367": 56,
+    "tt0015770": 57,
+    "tt0019690": 58,
+    "tt0015903": 59,
+    "tt0019205": 60,
+    "tt0018835": 61,
+    "tt0021988": 62,
+    "tt0015866": 63,
+    "tt0014624": 64,
+    "tt0029626": 65,
+    "tt0031602": 66,
+    "tt0104376": 67,
+    "tt0029171": 68,
+    "tt0024903": 69,
+    "tt0023278": 70,
+    "tt0023659": 71,
+    "tt0082763": 72,
+    "tt0023279": 73,
+    "tt0461193": 74,
+    "tt0025580": 75,
+    "tt0020649": 76,
+    "tt0106941": 77,
+    "tt0024771": 78,
+    "tt0053653": 79,
+    "tt0120373": 80,
+    "tt0023479": 81,
+    "tt0026956": 82,
+    "tt0022043": 83,
+    "tt0050243": 84,
+    "tt0090192": 85,
+    "tt0017328": 86,
+    "tt0021759": 87,
+    "tt0049964": 88,
+    "tt0048554": 89,
+    "tt0037576": 90,
+    "tt0089652": 91,
+    "tt0024041": 92,
+    "tt0004207": 93,
+    "tt0016544": 94,
+    "tt0110622": 95,
+    "tt0033150": 96,
+    "tt0052002": 97,
+    "tt0020305": 98,
+    "tt0053895": 99,
+    "tt0047577": 100,
+    "tt0044916": 101,
+    "tt0019983": 102,
+    "tt0023973": 103,
+    "tt0120838": 104,
+    "tt0113538": 105,
+    "tt0119214": 106,
+    "tt0023842": 107,
+    "tt0106308": 108,
+    "tt0046876": 109,
+    "tt0118836": 110,
+    "tt0110999": 111,
+    "tt0091059": 112,
+    "tt0080062": 113,
+    "tt0029675": 114,
+    "tt0050096": 115,
+    "tt0041259": 116,
+    "tt0025164": 117,
+    "tt0067589": 118,
+    "tt0061523": 119,
+    "tt0091738": 120,
+    "tt0098480": 121,
+    "tt0114694": 122,
+    "tt0094797": 123,
+    "tt0219854": 124,
+    "tt0265087": 125,
+    "tt0048696": 126,
+    "tt0032049": 127,
+    "tt4383594": 128,
+    "tt0058153": 129,
+    "tt0430162": 130,
+    "tt0078723": 131,
+    "tt0008696": 132,
+    "tt0024631": 133,
+    "tt0033221": 134,
+    "tt0098482": 135,
+    "tt0096928": 136,
+    "tt1349458": 137,
+    "tt0057193": 138,
+    "tt0024800": 139,
+    "tt0092530": 140,
+    "tt0106220": 141,
+    "tt1156398": 142,
+    "tt0449089": 143,
+    "tt0054473": 144,
+    "tt0111400": 145,
+    "tt0102603": 146,
+    "tt0056870": 147,
+    "tt0101452": 148,
+    "tt0108308": 149,
+    "tt0176892": 150,
+    "tt0113161": 151,
+    "tt0039631": 152,
+    "tt0050598": 153,
+    "tt0045897": 154,
+    "tt0080025": 155,
+    "tt1060277": 156,
+    "tt0109959": 157,
+    "tt0087910": 158,
+    "tt0037017": 159,
+    "tt0070297": 160,
+    "tt0086625": 161,
+    "tt0293092": 162,
+    "tt0080736": 163,
+    "tt0019702": 164,
+    "tt0074512": 165,
+    "tt0185937": 166,
+    "tt1064752": 167,
+    "tt0461136": 168,
+    "tt0110074": 169,
+    "tt1179904": 170,
+    "tt0056960": 171,
+    "tt9764362": 172,
+    "tt0092007": 173,
+    "tt0114429": 174,
+    "tt0186016": 175,
+    "tt0017075": 176,
+    "tt0087800": 177,
+    "tt0445848": 178,
+    "tt0213322": 179,
+    "tt0086491": 180,
+    "tt0033076": 181,
+    "tt0054387": 182,
+    "tt0099088": 183,
+    "tt0077651": 184,
+    "tt0111280": 185,
+    "tt0192494": 186,
+    "tt1077368": 187,
+    "tt0268695": 188,
+    "tt0346484": 189,
+    "tt0078128": 190,
+    "tt0078401": 191,
+    "tt15791034": 192,
+    "tt0365748": 193,
+    "tt0363547": 194,
+    "tt0120738": 195,
+    "tt0120804": 196,
+    "tt0081633": 197,
+    "tt0133152": 198,
+    "tt0117731": 199,
+    "tt5040012": 200,
+    "tt0120611": 201,
+    "tt0056869": 202,
+    "tt0103874": 203,
+    "tt11866324": 204,
+    "tt0123755": 205,
+    "tt1798684": 206,
+    "tt5606664": 207,
+    "tt0079484": 208,
+    "tt11378946": 209,
+    "tt1179933": 210,
+    "tt0103644": 211,
+    "tt0120184": 212,
+    "tt28015403": 213,
+    "tt5052474": 214,
+    "tt0116367": 215,
+    "tt0370263": 216,
+    "tt0110148": 217,
+    "tt0187738": 218,
+    "tt7984734": 219,
+    "tt0063105": 220,
+    "tt0070047": 221,
+    "tt0134847": 222,
+    "tt5442430": 223,
+    "tt2404435": 224,
+    "tt0349683": 225,
+    "tt6253322": 226,
+    "tt0062759": 227,
+    "tt0480249": 228,
+    "tt18412256": 229,
+    "tt6823368": 230,
+    "tt10954984": 231,
+    "tt4972582": 232,
+    "tt0077541": 233,
+    "tt31193180": 234,
+    "tt0822854": 235,
+    "tt1312221": 236,
+    "tt0090605": 237,
+    "tt2316204": 238,
+    "tt0058315": 239,
+    "tt0816711": 240,
+    "tt0408236": 241,
+    "tt0118583": 242,
+    "tt2302755": 243,
+    "tt0069881": 244,
+    "tt0076227": 245,
+    "tt0069518": 246,
+    "tt0075439": 247,
+    "tt1893195": 248,
+    "tt0435625": 249,
+    "tt0074747": 250,
+    "tt0463854": 251,
+    "tt4025514": 252,
+    "tt22001304": 253,
+    "tt0064265": 254,
+    "tt0068310": 255,
+    "tt8228288": 256,
+    "tt1139797": 257,
+    "tt0372213": 258
+   }
+  }
+ },
+ "part2_check_films": {
+  "tt0016544": {
+   "title": "The Wizard of Oz",
+   "role": "connected",
+   "documented_anchor": "tt0004457",
+   "per_anchor": {
+    "tt0003565": {
+     "rank_current": 60,
+     "rank_with_rule": 58,
+     "components_used": 9,
+     "score": 0.2437,
+     "top_drivers": [
+      {
+       "label": "Similar runtime and title format",
+       "share": 0.43
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.26
+      },
+      {
+       "label": "Shares the genre(s) Comedy",
+       "share": 0.19
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [
+       "silent film"
+      ],
+      "production": []
+     },
+     "plot_similarity": -0.056
+    },
+    "tt0004457": {
+     "rank_current": 35,
+     "rank_with_rule": 20,
+     "components_used": 9,
+     "score": 0.541,
+     "top_drivers": [
+      {
+       "label": "Shares the genre(s) Adventure, Comedy, Family",
+       "share": 0.21
+      },
+      {
+       "label": "Same original language (en)",
+       "share": 0.21
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.21
+      }
+     ],
+     "shared_evidence": {
+      "specific": [
+       "keyword: magic"
+      ],
+      "broad_genres": [
+       "Adventure",
+       "Comedy",
+       "Family",
+       "Fantasy"
+      ],
+      "period_format": [
+       "silent film"
+      ],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "plot_similarity": 0.271
+    },
+    "tt0004707": {
+     "rank_current": 94,
+     "rank_with_rule": 79,
+     "components_used": 9,
+     "score": 0.4333,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.26
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.26
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.16
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Comedy"
+      ],
+      "period_format": [
+       "silent film",
+       "silent film"
+      ],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "plot_similarity": 0.26
+    }
+   }
+  },
+  "tt0003471": {
+   "title": "Traffic in Souls",
+   "role": "unrelated_same_era",
+   "documented_anchor": null,
+   "per_anchor": {
+    "tt0003565": {
+     "rank_current": 5,
+     "rank_with_rule": 4,
+     "components_used": 9,
+     "score": 0.4162,
+     "top_drivers": [
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.27
+      },
+      {
+       "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+       "share": 0.26
+      },
+      {
+       "label": "Shares the extended classification(s) Crime, crime film, silent film",
+       "share": 0.18
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [
+       "Crime",
+       "crime film"
+      ],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)"
+      ],
+      "production": []
+     },
+     "plot_similarity": 0.214
+    },
+    "tt0004457": {
+     "rank_current": 33,
+     "rank_with_rule": 18,
+     "components_used": 9,
+     "score": 0.5501,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.2
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.2
+      },
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.2
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)"
+      ],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "plot_similarity": 0.217
+    },
+    "tt0004707": {
+     "rank_current": 29,
+     "rank_with_rule": 18,
+     "components_used": 9,
+     "score": 0.5977,
+     "top_drivers": [
+      {
+       "label": "Same original language (en)",
+       "share": 0.19
+      },
+      {
+       "label": "Same origin country (US)",
+       "share": 0.19
+      },
+      {
+       "label": "From the same decade (1910s)",
+       "share": 0.19
+      }
+     ],
+     "shared_evidence": {
+      "specific": [],
+      "broad_genres": [],
+      "period_format": [
+       "silent film",
+       "same decade (1910s)",
+       "silent film"
+      ],
+      "production": [
+       "language label en",
+       "country US"
+      ]
+     },
+     "plot_similarity": 0.309
+    }
+   }
+  }
+ },
+ "builds": {
+  "B2": "decade2_b2_described",
+  "B3": "decade2_b3_checkset"
+ },
+ "protected_after": {
+  "core_titles": 2591,
+  "watch_sessions": 2358,
+  "review_items": 34,
+  "review_labels": 23,
+  "revealed_items": 16,
+  "identity_corrections": 264,
+  "feature_builds": "12:pg_watched_v9_cinemorgue_claims_scoped_20261001",
+  "acquisition_sqlite": {
+   "size": 69922230272,
+   "mtime": 1791009442.2659192
+  }
+ },
+ "production_unchanged": true,
+ "correction": "2026-12-01: shared format/survival keywords ('silent film', 'lost film', ...) re-split from 'specific' to 'period_format' after a classifier fix; ranks and scores unaffected"
+}

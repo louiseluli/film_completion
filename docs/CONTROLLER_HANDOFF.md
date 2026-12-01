@@ -4,7 +4,7 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-12-01. **§30 is the CURRENT checkpoint** (decade enrichment batch 2, 1910s); §29 (decade round closed unrun; 31-film audit; first decade enrichment batch in an isolated copy); §28 (the `live-minus-decade@1` blind round built and tested in the test database; not frozen anywhere real); §27 (variant fixed and verified); §26 (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
+Last updated: 2026-12-01. **§31 is the CURRENT checkpoint** (minimum-evidence rule test + check set); §30 (decade enrichment batch 2, 1910s); §29 (decade round closed unrun; 31-film audit; first decade enrichment batch in an isolated copy); §28 (the `live-minus-decade@1` blind round built and tested in the test database; not frozen anywhere real); §27 (variant fixed and verified); §26 (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
 comparison, blind ranking review); §22 (pool/copy clarity, first comparison) and §21 (Films/TV view, expand-all, closed) and §20 (audit completion, identity review, review set) and §19 remain accurate where §21
 doesn't say otherwise. Sections
 §3, §4 and §9 below are frozen August snapshots and are stale wherever they
@@ -5010,4 +5010,15 @@ Production, both blind reviews, watch history, live scoring and the feature buil
 - **Thin records dominate**: for *Patchwork Girl* and *Tillie*, the top five are batch films scored on 2 of 11 components (decade + runtime), IMDb-only and enriched alike. Scoreable ≠ worth recommending; proposed (not done) a minimum-evidence eligibility rule for imported films.
 - **Survival/access (5 picks, sourced)**: *Day Dreams* and *A Fallen Idol* lost per Wikipedia / unknown per Silent Era; *Your Obedient Servant* unknown (footage reused in *Black Beauty* 1921, partial LoC reels); *The Heart of Lincoln* survives (2024 find, clips only); *A Trip Through China* survives incomplete, 18-min fragment streams at NFPF. **No suggestion qualifies**; *A Trip Through China* offered only as a period piece.
 - Code: `decade_batch.py` gains a decade option, overview-only plot rule with taglines counted apart, a control-vs-frozen check, specific/broad/period/production evidence split (subgenres judged by label), silent-era language flag. Tests: `tests/test_decade_batch.py` (13).
+
+---
+
+## 31. Minimum-evidence rule test and check set (1910s copy) — 2026-12-01 (CURRENT)
+
+`docs/DECADE_RULE_TEST.md`, `pipeline/postgres/decade_batch2/{rule_test_report,check_set,watchability}.json`. Rule, check set and survival/access record committed before scoring (`d8700ba`). Production, live scoring, watch history, both blind reviews unchanged (checked). Not pushed.
+
+- **Rule `import-min-evidence@1`** (imports only: usable overview + one more content family; survival/format tags never content; pool and scores fixed; short lists stay short): removes all 11 two-component picks (5 + 5 + 1). Replacements are #7–#16 eligible films; **none has a specific connection** beyond broad genre/era/production labels.
+- **Check set** (archive-verified links): *The Wizard of Oz* (1925, connected to *Patchwork Girl* via Baum) and *Traffic in Souls* (1913, unrelated). Both pass the rule; the scorer ranks the unrelated film **above** the connected one for *Patchwork Girl* (18 vs 20 with rule) and puts it in *Coletti*'s top five. Only the evidence split distinguishes them (*Wizard* shares keyword "magic" + fantasy/family genres). Conclusion: the rule fixes thin-record crowding, not relevance; proposed gating "watch next" on a specific connection and acquiring Wikidata P144/P179 (not done).
+- **Picks** (concrete reason + verified Internet Archive link): *His Majesty, the Scarecrow of Oz* and *The Wizard of Oz* (1925), both for *The Patchwork Girl of Oz*. None for *Coletti* or *Tillie*.
+- `watchability.json` (`watchability@1`): survival and access recorded separately, per source, conflicts kept; never a similarity signal. Classifier fix: shared "silent film" keyword is period/format, not specific.
 

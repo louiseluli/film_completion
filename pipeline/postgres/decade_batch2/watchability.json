@@ -266,6 +266,31 @@
      "notes": "file runs 68.5 min vs 88 min documented: projection speed or a cut; not resolved"
     }
    ]
+  },
+  "tt0004099": {
+   "title": "His Majesty, the Scarecrow of Oz",
+   "year": 1914,
+   "survival": [
+    {
+     "source": "Wikipedia (Oz Film Manufacturing Company)",
+     "claim": "survives in its entirety or very nearly so",
+     "url": "https://en.wikipedia.org/wiki/The_Oz_Film_Manufacturing_Company"
+    },
+    {
+     "source": "other source cited in search results",
+     "claim": "survives with missing footage",
+     "url": "https://en.wikipedia.org/wiki/His_Majesty,_the_Scarecrow_of_Oz"
+    }
+   ],
+   "access": [
+    {
+     "kind": "verified_copy_completeness_unverified",
+     "where": "Internet Archive, silent_films/feature_films (55 min vs 59 documented)",
+     "url": "https://archive.org/details/silent-his-majesty-the-scarecrow-of-oz",
+     "verified_on": "2026-12-01",
+     "notes": "a 4K-restored version premiered at the CharlOz festival (reported); not verified"
+    }
+   ]
   }
  }
 }
