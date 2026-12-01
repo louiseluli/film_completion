@@ -4,7 +4,7 @@ This file is the primary continuity mechanism for the dual-LLM audit
 workflow on this project. It must be readable and actionable by a brand
 new conversation with no access to prior chat history.
 
-Last updated: 2026-12-01. **§34 is the CURRENT checkpoint** (viewing labels; 1920s batch); §33 (Related films in the staging pilot); §32 (Related films preview); §31 (minimum-evidence rule test + check set); §30 (decade enrichment batch 2, 1910s); §29 (decade round closed unrun; 31-film audit; first decade enrichment batch in an isolated copy); §28 (the `live-minus-decade@1` blind round built and tested in the test database; not frozen anywhere real); §27 (variant fixed and verified); §26 (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
+Last updated: 2026-12-01. **§35 is the CURRENT checkpoint** (targeted 1920s pass; same-decade rule test); §34 (viewing labels; 1920s batch); §33 (Related films in the staging pilot); §32 (Related films preview); §31 (minimum-evidence rule test + check set); §30 (decade enrichment batch 2, 1910s); §29 (decade round closed unrun; 31-film audit; first decade enrichment batch in an isolated copy); §28 (the `live-minus-decade@1` blind round built and tested in the test database; not frozen anywhere real); §27 (variant fixed and verified); §26 (Review 2 complete; read-only ranking diagnostic); §25 (identity-count reconciliation, click/keyboard QA); §24 (navigation fix, second blind review); §23 (navigable discovery, minimum-evidence comparison, first blind review) remains accurate. Formerly: **§23 was the CURRENT checkpoint** (navigable discovery, minimum-evidence
 comparison, blind ranking review); §22 (pool/copy clarity, first comparison) and §21 (Films/TV view, expand-all, closed) and §20 (audit completion, identity review, review set) and §19 remain accurate where §21
 doesn't say otherwise. Sections
 §3, §4 and §9 below are frozen August snapshots and are stale wherever they
@@ -5055,4 +5055,16 @@ Production, both blind reviews, watch history, live scoring and the feature buil
 - **1920s batch**: 25 of 22,071 (fixed hash order). Rebuilt control = frozen live build exactly. TMDB 13, usable plot 7, taglines 0, Wikidata 12 (3 via P345). **Useful descriptions: 0 → 7** pass the minimum-evidence rule; **2** have a specific subject. **Documented relationships: 2 of 25 have any data; 0 link to a watched or any other catalog film.** No thin-record takeover (anchors are 1913–14). *The Street* (1923) enters *Coletti*'s top five on language/country/rating only.
 - **Picks: none qualifies.** The two specific-subject films fail on viewing: *The Great Circus Mystery* presumed lost; *The Luck of the Navy* survival unknown, no link.
 - Classifier: "historical film" is broad; production keywords ("woman director") are not shared subjects. Loader skips facts for films absent from a copy.
+
+---
+
+## 35. Targeted 1920s pass and same-decade rule test — 2026-12-01 (CURRENT)
+
+`docs/TARGETED_1920S_PASS.md`, `pipeline/postgres/targeted_1920s/` (candidates + viewing records committed before scoring, `d25a3fb`), `pipeline/postgres/decade_batch3/same_decade_rule_test.json`. Work in `film_completion_v2_decade3` only. Production, live scoring, watch history, both blind reviews unchanged (checked); candidates still unwatched. Not pushed.
+
+- **Same-decade anchors (Nosferatu, The Circus)**: for *The Circus*, 5 of 5 top picks are 2-component imports both IMDb-only and enriched; the minimum-evidence rule removes all 5. *Nosferatu*: 3 thin imports IMDb-only, 0 once enriched. The takeover recurs whenever the anchor's decade matches.
+- **Targeted six** (ledger-checked; Caligari/The Kid/The Gold Rush already watched): Faust, Sunrise (Murnau), The Unknown, He Who Gets Slapped (circus), The Pilgrim, A Woman of Paris (Chaplin). Connections labelled separately: documented relationships **none**; shared subjects (circus, unrelated love, German expressionism keyword); shared filmmakers (Murnau, Chaplin from IMDb credits). Scorer ranks Faust/Sunrise #1/#2 for Nosferatu on language/country/decade (no director component).
+- **Links**: curated Internet Archive public-domain uploads only (no commercial rips); completeness labelled (The Unknown = cut ~49-min version). Brazil: Lei 9.610/98 art. 44 puts 1920s films in the public domain; archive.org not region-locked; not tested from a Brazilian connection. A Woman of Paris: no link found.
+- **Picks**: Faust → Nosferatu (Murnau); The Unknown → The Circus (circus, darker tone; cut version); The Pilgrim → The Circus (Chaplin).
+- New: `shared_filmmakers` / `connection_kinds` in `related_films.py` (three kinds reported side by side). Proposed (not done): show the three kinds as separate rows on the Related card.
 

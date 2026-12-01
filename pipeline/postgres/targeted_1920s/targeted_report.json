@@ -1,0 +1,403 @@
+{
+ "build": "decade3_b3_targeted",
+ "pool": 260,
+ "anchors": {
+  "tt0013442": {
+   "top5": [
+    [
+     1,
+     "tt0016847"
+    ],
+    [
+     2,
+     "tt0018455"
+    ],
+    [
+     3,
+     "tt0014972"
+    ],
+    [
+     4,
+     "tt0014516"
+    ],
+    [
+     5,
+     "tt1312221"
+    ]
+   ],
+   "top5_with_rule": [
+    [
+     1,
+     "tt0016847"
+    ],
+    [
+     2,
+     "tt0018455"
+    ],
+    [
+     3,
+     "tt0014972"
+    ],
+    [
+     4,
+     "tt0014516"
+    ],
+    [
+     5,
+     "tt1312221"
+    ]
+   ]
+  },
+  "tt0018773": {
+   "top5": [
+    [
+     1,
+     "tt1086867"
+    ],
+    [
+     2,
+     "tt1682250"
+    ],
+    [
+     3,
+     "tt5050768"
+    ],
+    [
+     4,
+     "tt1104786"
+    ],
+    [
+     5,
+     "tt0445407"
+    ]
+   ],
+   "top5_with_rule": [
+    [
+     7,
+     "tt0017935"
+    ],
+    [
+     9,
+     "tt0018528"
+    ],
+    [
+     10,
+     "tt0018835"
+    ],
+    [
+     11,
+     "tt0014358"
+    ],
+    [
+     12,
+     "tt0012565"
+    ]
+   ]
+  }
+ },
+ "candidates": {
+  "tt0016847": {
+   "title": "Faust",
+   "anchor": "tt0013442",
+   "rank": 1,
+   "components": 9,
+   "plot_similarity": 0.194,
+   "rule_eligible": true,
+   "connections": {
+    "documented_relationships": [],
+    "shared_subjects": [
+     "keyword: german expressionism"
+    ],
+    "broad_or_period": [
+     "Fantasy",
+     "Horror",
+     "drama film",
+     "silent film",
+     "silent film",
+     "same decade (1920s)"
+    ],
+    "shared_filmmakers": [
+     {
+      "nconst": "nm0003638",
+      "name": "F.W. Murnau",
+      "roles": [
+       "director"
+      ],
+      "source": "IMDb credits"
+     }
+    ],
+    "score_drivers": [
+     {
+      "label": "Same original language (de)",
+      "share": 0.15
+     },
+     {
+      "label": "Same origin country (DE)",
+      "share": 0.15
+     },
+     {
+      "label": "From the same decade (1920s)",
+      "share": 0.15
+     }
+    ]
+   },
+   "access": {
+    "state": "verified_copy",
+    "completeness": "unknown",
+    "label": "Viewing link verified \u00b7 completeness unknown",
+    "url": "https://archive.org/details/faust.-1926",
+    "where": "Internet Archive (silent feature films collection)",
+    "note": "106 min vs 107 documented; which release version is not identified"
+   }
+  },
+  "tt0018455": {
+   "title": "Sunrise",
+   "anchor": "tt0013442",
+   "rank": 2,
+   "components": 9,
+   "plot_similarity": 0.353,
+   "rule_eligible": true,
+   "connections": {
+    "documented_relationships": [],
+    "shared_subjects": [
+     "keyword: german expressionism"
+    ],
+    "broad_or_period": [
+     "drama film",
+     "silent film",
+     "black and white",
+     "silent film",
+     "same decade (1920s)"
+    ],
+    "shared_filmmakers": [
+     {
+      "nconst": "nm0003638",
+      "name": "F.W. Murnau",
+      "roles": [
+       "director"
+      ],
+      "source": "IMDb credits"
+     }
+    ],
+    "score_drivers": [
+     {
+      "label": "From the same decade (1920s)",
+      "share": 0.26
+     },
+     {
+      "label": "Similar runtime and title format",
+      "share": 0.26
+     },
+     {
+      "label": "Similar rating/vote-count/popularity profile (not necessarily similar critical reception)",
+      "share": 0.22
+     }
+    ]
+   },
+   "access": {
+    "state": "verified_copy",
+    "completeness": "unknown",
+    "label": "Viewing link verified \u00b7 completeness unknown",
+    "url": "https://archive.org/details/sunrise_1927",
+    "where": "Internet Archive (feature films collection)",
+    "note": "94 min vs 94 documented"
+   }
+  },
+  "tt0018528": {
+   "title": "The Unknown",
+   "anchor": "tt0018773",
+   "rank": 9,
+   "components": 10,
+   "plot_similarity": 0.273,
+   "rule_eligible": true,
+   "connections": {
+    "documented_relationships": [],
+    "shared_subjects": [
+     "keyword: circus"
+    ],
+    "broad_or_period": [
+     "Drama",
+     "Romance",
+     "drama film",
+     "silent film",
+     "black and white",
+     "silent film",
+     "same decade (1920s)"
+    ],
+    "shared_filmmakers": [],
+    "score_drivers": [
+     {
+      "label": "Same original language (en)",
+      "share": 0.13
+     },
+     {
+      "label": "Same origin country (US)",
+      "share": 0.13
+     },
+     {
+      "label": "From the same decade (1920s)",
+      "share": 0.13
+     }
+    ]
+   },
+   "access": {
+    "state": "verified_copy",
+    "completeness": "cut",
+    "label": "Viewing link verified \u00b7 cut version",
+    "url": "https://archive.org/details/the-unknown-1927-full-length",
+    "where": "Internet Archive (silent feature films collection)",
+    "note": "the long-circulating ~49-min shorter version; the ~68-min 2022 restoration is not freely available"
+   }
+  },
+  "tt0014972": {
+   "title": "He Who Gets Slapped",
+   "anchor": "tt0018773",
+   "rank": 23,
+   "components": 10,
+   "plot_similarity": 0.427,
+   "rule_eligible": true,
+   "connections": {
+    "documented_relationships": [],
+    "shared_subjects": [
+     "keyword: circus",
+     "keyword: unrequited love"
+    ],
+    "broad_or_period": [
+     "Drama",
+     "Romance",
+     "drama film",
+     "silent film",
+     "silent film",
+     "same decade (1920s)"
+    ],
+    "shared_filmmakers": [],
+    "score_drivers": [
+     {
+      "label": "Same original language (en)",
+      "share": 0.16
+     },
+     {
+      "label": "Same origin country (US)",
+      "share": 0.16
+     },
+     {
+      "label": "From the same decade (1920s)",
+      "share": 0.16
+     }
+    ]
+   },
+   "access": {
+    "state": "verified_copy",
+    "completeness": "unknown",
+    "label": "Viewing link verified \u00b7 completeness unknown",
+    "url": "https://archive.org/details/he-who-gets-slapped_202101",
+    "where": "Internet Archive (feature films collection)",
+    "note": "runs 72 min vs 95 documented: a faster projection speed or a cut, not resolved"
+   }
+  },
+  "tt0014358": {
+   "title": "The Pilgrim",
+   "anchor": "tt0018773",
+   "rank": 11,
+   "components": 10,
+   "plot_similarity": 0.421,
+   "rule_eligible": true,
+   "connections": {
+    "documented_relationships": [],
+    "shared_subjects": [],
+    "broad_or_period": [
+     "Comedy",
+     "comedy film",
+     "silent film",
+     "silent film",
+     "same decade (1920s)"
+    ],
+    "shared_filmmakers": [
+     {
+      "nconst": "nm0000122",
+      "name": "Charles Chaplin",
+      "roles": [
+       "director",
+       "writer"
+      ],
+      "source": "IMDb credits"
+     }
+    ],
+    "score_drivers": [
+     {
+      "label": "Same original language (en)",
+      "share": 0.13
+     },
+     {
+      "label": "Same origin country (US)",
+      "share": 0.13
+     },
+     {
+      "label": "From the same decade (1920s)",
+      "share": 0.13
+     }
+    ]
+   },
+   "access": {
+    "state": "verified_copy",
+    "completeness": "unknown",
+    "label": "Viewing link verified \u00b7 completeness unknown",
+    "url": "https://archive.org/details/the-pilgrim-1923-directed-by-charlie-chaplin",
+    "where": "Internet Archive (feature films collection)",
+    "note": "41 min vs 47 documented"
+   }
+  },
+  "tt0014624": {
+   "title": "A Woman of Paris: A Drama of Fate",
+   "anchor": "tt0018773",
+   "rank": 13,
+   "components": 9,
+   "plot_similarity": 0.177,
+   "rule_eligible": true,
+   "connections": {
+    "documented_relationships": [],
+    "shared_subjects": [],
+    "broad_or_period": [
+     "Drama",
+     "Romance",
+     "drama film",
+     "silent film",
+     "black and white",
+     "silent film",
+     "same decade (1920s)"
+    ],
+    "shared_filmmakers": [
+     {
+      "nconst": "nm0000122",
+      "name": "Charles Chaplin",
+      "roles": [
+       "director",
+       "writer"
+      ],
+      "source": "IMDb credits"
+     }
+    ],
+    "score_drivers": [
+     {
+      "label": "Same original language (en)",
+      "share": 0.15
+     },
+     {
+      "label": "Same origin country (US)",
+      "share": 0.15
+     },
+     {
+      "label": "From the same decade (1920s)",
+      "share": 0.15
+     }
+    ]
+   },
+   "access": {
+    "state": "no_link_found",
+    "label": "No link found",
+    "url": null,
+    "note": "Internet Archive: trailers and clips of 1-2 min only"
+   }
+  }
+ }
+}

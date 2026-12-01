@@ -323,3 +323,35 @@ def batch_relationship_report(cur, batch: list[str]) -> dict:
                 (to_w if other in watched else to_o).append(entry)
         out[b] = {"has_relationship_data": True, "to_watched": to_w, "to_other": to_o}
     return out
+
+
+# ---- three separately-labelled kinds of connection ----------------------------------------------------------------
+FILMMAKER_ROLES = ("director", "writer")
+
+
+def shared_filmmakers(cur, a: str, b: str) -> list[dict]:
+    """People credited as director or writer on BOTH films (IMDb canonical credits). Never merged with relationships or subjects."""
+    cur.execute("SELECT c1.nconst, p.primary_name, c1.role, c2.role FROM core.title_crew_members c1 "
+                "JOIN core.title_crew_members c2 ON c2.nconst = c1.nconst AND c2.tconst = %s "
+                "JOIN core.persons p ON p.nconst = c1.nconst WHERE c1.tconst = %s AND c1.role = ANY(%s) AND c2.role = ANY(%s)",
+                (b, a, list(FILMMAKER_ROLES), list(FILMMAKER_ROLES)))
+    out: dict[str, dict] = {}
+    for n, name, r1, r2 in cur.fetchall():
+        e = out.setdefault(n, {"nconst": n, "name": name, "roles": set()})
+        e["roles"] |= {r1, r2}
+    return [{"nconst": e["nconst"], "name": e["name"], "roles": sorted(e["roles"]), "source": "IMDb credits"} for e in out.values()]
+
+
+def connection_kinds(cur, anchor: str, cand: str, component_scores: dict) -> dict:
+    """documented_relationships (Wikidata / cited catalog), shared_subjects (specific shared labels: keywords, themes, subgenres beyond
+    broad genre/period/production), shared_filmmakers (IMDb director/writer credits) -- reported side by side, never combined."""
+    from pipeline.postgres.decade_batch import drivers
+
+    by_t, qid = facts_from_db(cur)
+    rels = []
+    if by_t.get(anchor) and by_t.get(cand):
+        rels = [r for r in relationships(qid.get(anchor, anchor), by_t[anchor], qid.get(cand, cand), by_t[cand]) if r["type"] in QUALIFYING]
+    ev = drivers(cur, anchor, cand, component_scores)
+    return {"documented_relationships": rels, "shared_subjects": ev["evidence"]["specific"],
+            "broad_or_period": ev["evidence"]["broad_genres"] + ev["evidence"]["period_format"],
+            "shared_filmmakers": shared_filmmakers(cur, anchor, cand), "score_drivers": ev["top_drivers"]}

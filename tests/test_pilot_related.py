@@ -54,3 +54,26 @@ class TestRelatedPayload:
     def test_unknown_title_is_refused(self, facts):
         with pytest.raises(LookupError):
             pr.related_payload(facts, "tt0000000", watchability={})
+
+
+@requires_pg
+class TestSharedFilmmakers:
+    def test_a_person_who_directed_or_wrote_both_films_is_reported_with_roles_and_source(self, pg_conn):
+        from pipeline.postgres.related_films import shared_filmmakers
+        cur = pg_conn.cursor()
+        cur.execute("SELECT snapshot_id FROM core.titles WHERE tconst=%s", (ANCHOR,))
+        snap = cur.fetchone()[0]
+        cur.executemany("INSERT INTO core.persons (nconst, primary_name, snapshot_id) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+                        [("nm9900001", "Shared Director", snap), ("nm9900002", "Only On One", snap)])
+        cur.executemany("INSERT INTO core.title_crew_members (tconst, nconst, role) VALUES (%s,%s,%s)",
+                        [(ANCHOR, "nm9900001", "director"), (FOLLOW_UP, "nm9900001", "writer"), (ANCHOR, "nm9900002", "director")])
+        pg_conn.commit()
+        try:
+            got = shared_filmmakers(cur, ANCHOR, FOLLOW_UP)
+            assert got == [{"nconst": "nm9900001", "name": "Shared Director", "roles": ["director", "writer"], "source": "IMDb credits"}]
+            assert shared_filmmakers(cur, ANCHOR, LONELY) == []
+        finally:
+            pg_conn.rollback()
+            cur.execute("DELETE FROM core.title_crew_members WHERE nconst IN ('nm9900001','nm9900002')")
+            cur.execute("DELETE FROM core.persons WHERE nconst IN ('nm9900001','nm9900002')")
+            pg_conn.commit()
